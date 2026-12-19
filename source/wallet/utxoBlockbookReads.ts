@@ -1,24 +1,44 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+
 import {
   boundedResponseText,
   cancelResponseBody,
   checkAborted,
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
+import {
+  SENTRY_NETWORKS,
+  type SentryNetwork,
+} from '../shared/sentryNetworks.ts';
 import {
   UTXO_FUNDING_UNAVAILABLE,
   UTXO_REVIEW_FUNDING_CHANGED,
 } from '../shared/utxoSendErrors.ts';
 import { UTXO_DETAIL_RESPONSE_BYTES } from '../shared/utxoTransactionDetailCache.ts';
 
-import { fetchUtxoRead } from './utxoReadRetry.ts';
+import {
+  readIndexedShrincsStatus,
+  readSentryOwnerActivation,
+} from './shrincsActivation.ts';
+import {
+  createCompactDiscovery,
+  type createCompactHistoryCache,
+  type VerifiedCompactOutput,
+  type CompactHistoryCheckpointStore,
+} from './utxoCompactDiscovery.ts';
+import { fetchUtxoRead, isUtxoOriginPaced } from './utxoReadRetry.ts';
 
 export type UtxoBlockbookReadScope =
-  | Readonly<{ kind: 'fee'; url: string }>
+  | Readonly<{ kind: 'fee' | 'status'; url: string }>
   | Readonly<{ kind: 'detail'; txid: string; url: string }>
   | Readonly<{ assetGuid: string; kind: 'asset'; url: string }>
   | Readonly<{
       address: string;
+      compactHistoryCache?: ReturnType<typeof createCompactHistoryCache>;
+      compactHistoryCheckpoint?: CompactHistoryCheckpointStore;
       kind: 'wallet';
+      paymentNetwork?: SentryNetwork;
       reuseAddressDiscovery?: true;
       url: string;
       xpub: string;
@@ -101,11 +121,15 @@ export function createOwnedUtxoBlockbookRead(
     if (!/^[a-f0-9]{64}$/.test(scope.txid))
       throw new Error('Invalid owned Blockbook transaction');
     allowed.add(`/api/v2/tx/${scope.txid}`);
-  } else {
+  } else if (scope.kind !== 'status') {
     allowed.add(FEE);
   }
   let addressDiscovery: string | undefined;
   let walletFunding: string | undefined;
+  const paymentFunding = new Set<string>();
+  const paymentPages = new Set<string>();
+  const paymentRoots = new Set<string>();
+  const changeRoots = new Set<string>();
   if (scope.kind === 'wallet') {
     if (scope.address)
       allowed.add(`/api/v2/utxo/${encodeURIComponent(scope.address)}`);
@@ -120,13 +144,14 @@ export function createOwnedUtxoBlockbookRead(
   }
   const wallet = scope.kind === 'wallet';
   let consumed = 0;
+  let discoveryConsumed = 0;
   const check = () => {
     assertCurrent();
     checkAborted(signal);
   };
   check();
 
-  async function read(url: string, funding = false) {
+  async function read(url: string, funding = false, discovery = false) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
@@ -176,8 +201,14 @@ export function createOwnedUtxoBlockbookRead(
           ? 64 * 1024
           : RESPONSE_BYTES,
         (bytes) => {
-          consumed += bytes;
-          if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+          if (discovery) {
+            discoveryConsumed += bytes;
+            if (discoveryConsumed > RESPONSE_BYTES * 16)
+              throw new ResponseSizeLimitError();
+          } else {
+            consumed += bytes;
+            if (consumed > OPERATION_BYTES) throw new ResponseSizeLimitError();
+          }
         }
       );
       check();
@@ -205,11 +236,170 @@ export function createOwnedUtxoBlockbookRead(
   const reads = new Map<string, ReturnType<typeof read>>();
   signal.addEventListener('abort', () => reads.clear(), { once: true });
 
+  async function readStatusJson(path: string) {
+    const { status, body } = await read(base + path);
+    return status === 200 && body ? JSON.parse(body) : undefined;
+  }
+
+  function getPublicShrincsPaymentStatus(genesisHash: string) {
+    const network = [SENTRY_NETWORKS.mainnet, SENTRY_NETWORKS.testnet].find(
+      (candidate) => candidate.genesisHash === genesisHash
+    );
+    if (network)
+      return readIndexedShrincsStatus(network.chainId, readStatusJson, check);
+    return Promise.resolve(undefined);
+  }
+
+  async function getP2MRPaymentActive(genesisHash: string): Promise<boolean> {
+    if (genesisHash !== REGTEST_SHRINCS_GENESIS)
+      return (await getPublicShrincsPaymentStatus(genesisHash)) !== undefined;
+    const { body, status } = await read(base + '/api/v2/');
+    check();
+    const backend =
+      status === 200 && body ? JSON.parse(body)?.backend : undefined;
+    const rules = backend?.p2mr;
+    if (
+      !rules ||
+      backend.error ||
+      !Number.isSafeInteger(backend.blocks) ||
+      backend.blocks < 0 ||
+      rules.genesisHash !== genesisHash ||
+      rules.nextBlockHeight !== backend.blocks + 1 ||
+      typeof rules.preparationActive !== 'boolean'
+    )
+      throw new Error(
+        'P2MR payment requires active PQ preparation on the selected network.'
+      );
+    return (
+      backend.chain === 'regtest' &&
+      rules.preparationActive === true &&
+      rules.shrincsPaymentActive === true
+    );
+  }
+
+  const quotedPages = new Map<string, Map<string, unknown>>();
+  function authorizeP2MRWatchPage(descriptor: string) {
+    check();
+    if (scope.kind !== 'wallet' || !scope.xpub.startsWith('p2mrw1:'))
+      throw new Error('Select a P2MR HD wallet');
+    if (paymentPages.has(descriptor)) return;
+    // Select the captured wallet network, not the descriptor being read.
+    const selected = SENTRY_NETWORKS[scope.paymentNetwork ?? 'regtest'];
+    const page = parsePaymentWindow(
+      descriptor,
+      selected.genesisHash,
+      selected.encoding.bech32Hrp
+    );
+    paymentPages.add(descriptor);
+    for (const child of [...page.receive, ...page.change])
+      paymentRoots.add(child.root);
+    for (const child of page.change) changeRoots.add(child.root);
+    const encoded = encodeURIComponent(descriptor);
+    const funding = '/api/v2/utxo/' + encoded;
+    paymentFunding.add(funding);
+    allowed.add(funding);
+    allowed.add('/api/v2/xpub/' + encoded + '?tokens=used&details=tokens');
+  }
+  if (wallet && scope.xpub.startsWith('p2mrw1:'))
+    authorizeP2MRWatchPage(scope.xpub);
+  const network =
+    wallet && scope.paymentNetwork && scope.paymentNetwork !== 'regtest'
+      ? SENTRY_NETWORKS[scope.paymentNetwork]
+      : undefined;
+  const compact =
+    wallet && network && paymentPages.size
+      ? createCompactDiscovery(
+          network.genesisHash,
+          network.encoding.bech32Hrp,
+          () => Array.from(paymentPages),
+          async (path) => {
+            const { status, body } = await read(base + path, false, true);
+            return status === 200 && body ? JSON.parse(body) : undefined;
+          },
+          check,
+          async () => {
+            const status = await getPublicShrincsPaymentStatus(
+              network.genesisHash
+            );
+            return (
+              status && { height: status.blocks, hash: status.bestBlockHash }
+            );
+          },
+          JSON.stringify([base, network.genesisHash, scope.xpub]),
+          scope.compactHistoryCheckpoint,
+          scope.compactHistoryCache,
+          () => isUtxoOriginPaced(endpoint.origin)
+        )
+      : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;
   return Object.freeze({
     signal,
+    authorizeP2MRWatchPage,
+    discoverCompactOutputs: async (
+      ...args: Parameters<
+        ReturnType<typeof createCompactDiscovery>['discoverCompactOutputs']
+      >
+    ) => (compact ? compact.discoverCompactOutputs(...args) : []),
+    observeCompactOutput: async (
+      output: Parameters<
+        ReturnType<typeof createCompactDiscovery>['observeCompactOutput']
+      >[0]
+    ) => {
+      try {
+        return (await compact?.observeCompactOutput(output)) ?? 'unknown';
+      } catch {
+        check();
+        return 'unknown' as const;
+      }
+    },
+    paymentSuccessorAddresses: (options?: { allowPartial?: boolean }) =>
+      compact?.paymentSuccessorAddresses(options) ?? [],
+    paymentSuccessors: () => compact?.paymentSuccessors() ?? [],
+    compactDiscoveryPending: () => compact?.compactDiscoveryPending() ?? false,
+    canContinueCompactSweep: () => compact?.canContinueCompactSweep() ?? false,
+    successorBalance: () =>
+      compact?.successorBalance() ?? {
+        confirmedUnits: '0',
+        pendingDeltaUnits: '0',
+      },
+    getPaymentSuccessorOrigin: async (txid: string, vout: number) =>
+      compact?.getPaymentSuccessorOrigin(txid, vout),
+    authorizeReviewedPaymentSuccessors(
+      outputs: readonly VerifiedCompactOutput[]
+    ) {
+      if (outputs.length && !compact)
+        throw Error('Select a canonical SHRINCS payment wallet');
+      compact?.authorizeReviewedPaymentSuccessors(outputs);
+    },
+    paymentWatchPages: () => Array.from(paymentPages),
+    paymentOriginForScript: async (script: string) =>
+      compact?.paymentOriginForScript(script),
+    ownsPaymentWindowScript(script: Uint8Array) {
+      return (
+        script.length === 34 &&
+        script[0] === 0x52 &&
+        script[1] === 0x20 &&
+        paymentRoots.has(Buffer.from(script.subarray(2)).toString('hex'))
+      );
+    },
+    ownsPaymentScript(script: Uint8Array, change = false) {
+      if (script.length !== 34 || script[0] !== 0x52 || script[1] !== 0x20)
+        return false;
+      const root = Array.from(script.subarray(2), (byte) =>
+        byte.toString(16).padStart(2, '0')
+      ).join('');
+      return (
+        (change ? changeRoots : paymentRoots).has(root) ||
+        compact?.ownsScript('5220' + root) === true
+      );
+    },
     quotedNativeValue(point: string): bigint {
-      const value = quotedFunding?.get(point);
+      const recovered = compact
+        ?.paymentSuccessors()
+        .find((o) => o.txid + ':' + o.vout === point);
+      const value = quotedFunding?.has(point)
+        ? quotedFunding.get(point)
+        : recovered?.value;
       if (typeof value === 'number')
         return Number.isSafeInteger(value) && value > 0
           ? BigInt(value)
@@ -220,12 +410,47 @@ export function createOwnedUtxoBlockbookRead(
       return sats <= BigInt('0xffffffffffffffff') ? sats : BigInt(0);
     },
     assertCurrent: check,
+    getP2MRPaymentActive,
+    getPublicShrincsPaymentStatus,
+    async getShrincsOwnerAndPaymentActive(chainId: number) {
+      const profile = await readSentryOwnerActivation(
+        chainId,
+        readStatusJson,
+        check
+      );
+      return !!profile;
+    },
+    async assertP2MRPaymentActive(genesisHash: string) {
+      if (!(await getP2MRPaymentActive(genesisHash)))
+        throw new Error(
+          genesisHash === REGTEST_SHRINCS_GENESIS
+            ? 'Regtest SHRINCS payments are inactive on the selected endpoint.'
+            : 'P2MR payment requires active PQ preparation on the selected network.'
+        );
+    },
     async assertReviewedInputsAvailable(outpoints: readonly string[]) {
       check();
       if (!walletFunding || !outpoints.length)
         throw fundingError(UTXO_FUNDING_UNAVAILABLE);
       // One fresh snapshot for the reviewed account, with bounded GET retries.
-      const { outpoints: available } = await readFunding(base + walletFunding);
+      const available = new Set<string>();
+      const repeated = new Set<string>();
+      for (const path of paymentFunding.size
+        ? paymentFunding
+        : [walletFunding]) {
+        const { outpoints: page } = await readFunding(base + path);
+        for (const [key, value] of page) {
+          if (
+            available.has(key) ||
+            (paymentFunding.size && value === undefined)
+          )
+            repeated.add(key);
+          available.add(key);
+        }
+      }
+      for (const point of (await compact?.freshReviewedPoints(outpoints)) ?? [])
+        available.add(point);
+      for (const key of repeated) available.delete(key);
       check();
       if (outpoints.some((point) => !available.has(point)))
         throw fundingError(UTXO_REVIEW_FUNDING_CHANGED);
@@ -253,7 +478,15 @@ export function createOwnedUtxoBlockbookRead(
         quotedFunding = undefined;
         const { body, outpoints } = await readFunding(url);
         check();
-        quotedFunding = outpoints;
+        if (paymentFunding.has(path)) {
+          quotedPages.set(path, outpoints);
+          const combined = new Map<string, unknown>();
+          for (const page of quotedPages.values()) {
+            for (const [point, value] of page)
+              combined.set(point, combined.has(point) ? undefined : value);
+          }
+          quotedFunding = combined;
+        } else quotedFunding = outpoints;
         return new Response(body);
       }
 

@@ -116,12 +116,14 @@ test('short-window navigation keeps actions, instructions and errors unobscured'
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     await wallet.ensureOnHome();
     for (const route of [
       'settings/about',

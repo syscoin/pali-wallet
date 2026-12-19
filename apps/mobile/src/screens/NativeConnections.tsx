@@ -1,3 +1,6 @@
+import type { NativeAccountView } from '../custody/accounts';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { useNativeTranslation } from '../platform/localization';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -34,11 +37,11 @@ function permissionRows(methods: readonly string[]) {
   const groups = new Set<string>(['viewAddress']);
   for (const method of methods) {
     if (['eth_accounts', 'eth_requestAccounts', 'sys_requestAccounts'].includes(method)) continue;
-    if (['eth_sendTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
-    else if (/^(personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
+    if (['eth_sendTransaction', 'pali_sendFrameTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
+    else if (/^(pali_signFrameMessage|personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
     else if (['eth_getEncryptionPublicKey', 'eth_decrypt'].includes(method)) groups.add('requestEncryption');
     else if (['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'sys_switchChain', 'eth_changeUTXOEVM', 'sys_changeUTXOEVM'].includes(method)) groups.add('requestNetwork');
-    else if (['wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
+    else if (['pali_getFrameAccount', 'wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
     else if (/^(eth_get|eth_(blockNumber|gasPrice|protocolVersion|syncing|call|estimateGas|coinbase|hashrate|mining|new|uninstall)|net_|web3_|personal_ecRecover|sys_(get|is|transaction)|wallet_(get|showCallsStatus))/.test(method)) groups.add('readNetwork');
     else groups.add('requestOther');
   }
@@ -139,11 +142,12 @@ export function NativeCallsStatus({
 }
 
 /** Receives public state only. Transport keys and signing handles stay in custody. */
-export function NativeConnections({ controller, onBack, incomingPairing, onPairingHandled, initialScan = false, onScanStarted, onScanFinished }: {
+export function NativeConnections({ controller, getP2MRPaymentActive, onBack, incomingPairing, onPairingHandled, initialScan = false, onScanStarted, onScanFinished }: {
   controller: NativeConnectionsView;
+  getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
   onBack(): void;
   incomingPairing?: NativePairingEntry | null;
-  onPairingHandled?(id: string): void;
+  onPairingHandled?(id: string, paired?: boolean): void;
   initialScan?: boolean;
   onScanStarted?(): void;
   onScanFinished?(): void;
@@ -170,6 +174,9 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
   const selectedPermissions = proposal?.methodsByAccount.find(account => account.accountId === selectedAccountId);
   const selectedSession = snapshot.status !== 'locked' && !proposal && sessionSelection?.controller === controller && snapshot.sessions.find(session => session.id === sessionSelection.id);
   const sessionKey = selectedSession ? sessionIdentity(selectedSession) : null;
+  const selectedAddress = selectedSession ? selectedSession.address : undefined;
+  const paymentAddress = (p2mrAddressChain(selectedAddress) && selectedAddress) || snapshot.accounts.find(account => p2mrAddressChain(account.address))?.address;
+  const { canShow: mayShowAddress } = useNativeP2MRPublication(paymentAddress || undefined, JSON.stringify([snapshot.revision, sessionKey, proposalId]), getP2MRPaymentActive);
   const sessionOwner = useMemo(() => ({ controller, selection: sessionSelection, key: sessionKey }), [controller, sessionSelection, sessionKey]);
   const sessionLife = useRef<{ owner: typeof sessionOwner; active: boolean; pending: boolean } | null>(null);
   const [sessionFeedback, setSessionFeedback] = useState<{ owner: typeof sessionOwner; busy: boolean; error: NativeConnectionError | null } | null>(null);
@@ -217,22 +224,28 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
 
   useEffect(() => {
     if (!incomingPairing || !onPairingHandled || handledEntry.current === incomingPairing.id ||
-        scanning || !snapshot.connectionsEnabled || snapshot.connectionSettingsBusy || snapshot.status !== 'ready' || !snapshot.network || proposal || snapshot.accountChangeReview || snapshot.preparationReview || snapshot.signingReview || snapshot.psbtReview) return;
+        scanning || !snapshot.connectionsEnabled || snapshot.connectionSettingsBusy || snapshot.status !== 'ready' || !snapshot.network || proposal || snapshot.accountChangeReview || snapshot.signingReview || snapshot.psbtReview) return;
     const current = lifetime.current;
     const revision = ++current.revision;
     let active = true;
     queueMicrotask(() => {
       const latest = controller.getSnapshot();
       if (!active || !current.active || current.revision !== revision || !latest.connectionsEnabled || latest.connectionSettingsBusy || latest.status !== 'ready' ||
-          !latest.network || latest.proposals.length || latest.accountChangeReview || latest.preparationReview || latest.signingReview || latest.psbtReview) return;
+          !latest.network || latest.proposals.length || latest.accountChangeReview || latest.signingReview || latest.psbtReview) return;
       handledEntry.current = incomingPairing.id;
-      onPairingHandled(incomingPairing.id);
       const expired = incomingPairing.expiresAt <= Date.now();
       setEntryExpired(expired);
-      if (!expired) void controller.pair(incomingPairing.uri).catch(() => undefined);
+      if (expired) {
+        onPairingHandled(incomingPairing.id);
+        return;
+      }
+      void controller.pair(incomingPairing.uri).then(
+        () => onPairingHandled(incomingPairing.id, true),
+        () => onPairingHandled(incomingPairing.id)
+      );
     });
     return () => { active = false; };
-  }, [controller, incomingPairing, onPairingHandled, proposal, scanning, snapshot.accountChangeReview, snapshot.preparationReview, snapshot.signingReview, snapshot.psbtReview, snapshot.network, snapshot.status, snapshot.connectionsEnabled, snapshot.connectionSettingsBusy]);
+  }, [controller, incomingPairing, onPairingHandled, proposal, scanning, snapshot.accountChangeReview, snapshot.signingReview, snapshot.psbtReview, snapshot.network, snapshot.status, snapshot.connectionsEnabled, snapshot.connectionSettingsBusy]);
 
   const close = () => { lifetime.current.active = false; if (sessionLife.current) sessionLife.current.active = false; lifetime.current.revision++; onScanFinished?.(); controller.cancel(); onBack(); };
   const finishScan = () => { setScanning(false); onScanFinished?.(); };
@@ -323,7 +336,7 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
       </View>
       <Card style={s.facts}>
         <View style={s.fact}><Text style={s.factLabel}>{t('mobile.connections.connectionNetwork')}</Text><Text style={s.factValue}>{selectedSession.networkLabel}</Text></View>
-        <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.connectionAccount')}</Text><View style={s.factContent}><Text style={s.factValue}>{selectedSession.accountLabel}</Text>{selectedSession.address !== null && <Text selectable accessibilityLabel={selectedSession.address} numberOfLines={1} ellipsizeMode="middle" style={s.address}>{selectedSession.address}</Text>}</View></View>
+        <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.connectionAccount')}</Text><View style={s.factContent}><Text style={s.factValue}>{selectedSession.accountLabel}</Text>{selectedSession.address !== null && mayShowAddress(selectedSession.address) && <Text selectable accessibilityLabel={selectedSession.address} numberOfLines={1} ellipsizeMode="middle" style={s.address}>{selectedSession.address}</Text>}</View></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('settings.permissions')}</Text><View style={s.factContent}>{permissionRows(selectedSession.methods).map(({ key }) => <Text key={key} style={s.factValue}>{t(`mobile.connections.${key}`)}</Text>)}</View></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.expires')}</Text><Text style={s.factValue}>{new Date(selectedSession.expiresAt).toLocaleString(i18n.resolvedLanguage ?? i18n.language)}</Text></View>
       </Card>
@@ -344,7 +357,7 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
 
   return <SafeAreaView edges={['top']} style={s.container}><Screen gap={14} scrollResetKey={proposal ? `proposal:${proposal.id}` : 'connections'} footer={proposal ? <View style={s.actions}>
     <Button title={t('buttons.reject')} variant="secondary" style={s.action} onPress={() => invoke(() => controller.reject(proposal.id))} />
-    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : t('buttons.connect')}
+    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : selectedPermissions?.frameSender === null ? t('mobile.importAccount.review') : t('buttons.connect')}
       style={s.action} disabled={busy || expired || !selectedPermissions?.canApprove || !selectedAccountId || !snapshot.network}
       onPress={() => {
         if (selectedAccountId && selectedPermissions?.canApprove && snapshot.network && !expired) invoke(() => controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision));
@@ -366,14 +379,18 @@ export function NativeConnections({ controller, onBack, incomingPairing, onPairi
         <Text style={s.cardTitle}>{t('mobile.connections.account')}</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel={t('mobile.connections.account')} style={s.accounts}>
           {snapshot.accounts.map((account) => <IdlePressable key={account.id} accessibilityRole="radio"
-            accessibilityLabel={`${account.label}, ${account.address}`} accessibilityState={{ checked: account.id === selectedAccountId, disabled: busy }}
+            accessibilityLabel={mayShowAddress(account.address) ? `${account.label}, ${account.address}` : account.label} accessibilityState={{ checked: account.id === selectedAccountId, disabled: busy }}
             disabled={busy} onPress={() => setSelection({ owner: proposalOwner, accountId: account.id })}
             style={({ pressed }) => [s.account, account.id === selectedAccountId && s.selected, pressed && s.pressed]}>
             <View style={s.accountText}><Text style={s.accountLabel}>{account.label}</Text>
-              <Text numberOfLines={1} ellipsizeMode="middle" style={s.address}>{account.address}</Text></View>
+              {mayShowAddress(account.address) && <Text numberOfLines={1} ellipsizeMode="middle" style={s.address}>{account.address}</Text>}</View>
             {account.id === selectedAccountId && <Icon name="check" color={colors.blue} size={20} />}
           </IdlePressable>)}
         </View>
+        {selectedPermissions?.frameSender !== undefined && <View style={s.fact}>
+          <Text style={s.factLabel}>{t('settings.pqFrameAccount')}</Text>
+          <Text selectable style={s.factValue}>{selectedPermissions.frameSender ?? t('mobile.importAccount.review')}</Text>
+        </View>}
         {renderPermissions(selectedPermissions?.methods ?? [], proposal)}
         {!selectedPermissions?.canApprove && proposal.verification.validation !== 'INVALID' && !proposal.verification.isScam && <Notice title={t('mobile.connections.unsupportedTitle')} body={t('mobile.connections.unsupportedBody')} />}
       </> : <Card style={s.card}>

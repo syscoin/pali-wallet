@@ -166,6 +166,7 @@ test('zkSYS cold reopen reviews an authenticated unsigned intent and broadcasts 
     await authority.importPhrase(PHRASE);
     await disk.runtime.backup.confirm(await disk.runtime.backup.fingerprint());
     await authority.refreshAuthenticatedMetadata();
+    await authority.selectNetwork('ethereum', authority.getSnapshot().revision, authority.getCatalogue()!.revision, () => {});
     for (let index = 1; index <= 3; index++)
       await authority.manageAccounts({ kind: 'create', label: `Qualification HD${index}` },
         authority.getSnapshot().revision, authority.getCatalogue()!.revision);

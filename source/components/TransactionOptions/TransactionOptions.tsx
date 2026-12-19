@@ -173,11 +173,13 @@ const TransactionOptionsBase: React.FC<TransactionOptionsProps> = ({
     transaction.historySource === EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned;
   const mined = isTransactionInBlock(transaction);
   const speedUpAvailable =
+    !!handleUpdateTransaction &&
     !mined &&
     (!local ||
       ('speedUpAvailable' in transaction &&
         transaction.speedUpAvailable === true));
   const cancellationUnavailable =
+    (!smartCancellation.available && !handleUpdateTransaction) ||
     (transaction as { cancellationUnavailable?: unknown })
       .cancellationUnavailable === true ||
     (smartCancellation.available &&
@@ -208,6 +210,7 @@ const TransactionOptionsBase: React.FC<TransactionOptionsProps> = ({
   ]);
 
   const previewReplacement = async (actionType: UpdateTxAction) => {
+    if (!handleUpdateTransaction) return;
     const isCancel = actionType === UpdateTxAction.Cancel;
     preview.current?.cancel();
     const startingScope = getWalletNavigationScope();
@@ -402,6 +405,7 @@ export const TransactionOptions = React.memo(
     return (
       prev.chainId === next.chainId &&
       prev.canCancelSmart === next.canCancelSmart &&
+      prev.handleUpdateTransaction === next.handleUpdateTransaction &&
       prev.cancellationRetry === next.cancellationRetry &&
       isTransactionInBlock(prevTx) === isTransactionInBlock(nextTx) &&
       prevTx?.isCancel === nextTx?.isCancel &&

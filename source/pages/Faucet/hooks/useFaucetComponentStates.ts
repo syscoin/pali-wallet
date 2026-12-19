@@ -164,8 +164,6 @@ export const useFaucetComponentStates = () => {
         request.signal
       );
       if (!isCurrent()) return;
-      // claimFaucet returns Axios errors; preserve the response status before
-      // converting other failed responses to the existing message path.
       if (data instanceof Error || data?.response?.status === 429) throw data;
       if (!data?.data?.status) {
         const message = data?.data?.message || data?.message;

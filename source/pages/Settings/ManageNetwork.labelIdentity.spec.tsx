@@ -18,6 +18,7 @@ import {
   useNavigate,
 } from 'react-router-dom';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import en from 'assets/locales/en.json';
 import ManageNetwork from 'pages/Settings/ManageNetwork';
 import MainController from 'scripts/Background/controllers/MainController';
@@ -111,7 +112,7 @@ const active: INetwork = {
   url: 'https://active.synthetic.invalid',
   default: true,
 };
-const ids = [5, 11155111] as const;
+const ids = [57, 5700] as const;
 const identity = (label: string, chainId: number) =>
   `${label} (EVM · ${en.settings.chainNumber.replace(
     '{{chainId}}',
@@ -247,7 +248,7 @@ async function exercise(labels: readonly string[]) {
         chainId: ids[index],
         label: labels[index],
         default: false,
-        url: 'https://rpc-' + ids[index] + '.synthetic.invalid',
+        url: createExtensionEvmNetworks()[ids[index]].url,
       })
     );
   }
@@ -369,7 +370,10 @@ async function exercise(labels: readonly string[]) {
 }
 
 it('healthy distinct labels remain distinguishable and Edit/keyboard Cancel preserve exact registrations', async () => {
-  const result = await exercise(['Goerli control', 'Sepolia control']);
+  const result = await exercise([
+    'NEVM mainnet control',
+    'NEVM testnet control',
+  ]);
   expect(new Set(result.map((row) => row.rowText)).size).toBe(2);
   expect(new Set(result.map((row) => row.editName)).size).toBe(2);
   expect(new Set(result.map((row) => row.dialogName)).size).toBe(2);

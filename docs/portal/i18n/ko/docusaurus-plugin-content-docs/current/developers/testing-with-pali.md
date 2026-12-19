@@ -12,8 +12,6 @@ Syscoin test dapp은 다음 위치에 hosted되어 있습니다.
 https://syscoin-test-dapp.vercel.app/
 ```
 
-여기에는 `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, 일반적인 wallet request가 포함되어 있습니다.
-
 ## Local test dapp
 
 공개되지 않은 변경 사항을 테스트해야 하는 경우:
@@ -36,11 +34,10 @@ yarn dev:chrome
 
 그런 다음 browser extension developer page를 통해 `build/chrome`을 로드하세요.
 
-## 스마트 계정 테스트
+## EVM 요청
 
-1. 기본 provider selector를 통해 Pali에 연결합니다.
-2. 스마트 계정을 만들거나 기존 계정을 복구하세요.
-3. 테스트에 필요하면 계정을 배포하고 자금을 넣으세요.
-4. ERC-20 approve와 `transferFrom` batch를 만듭니다.
-5. `wallet_sendCalls`로 batch를 전송합니다.
-6. 디코딩된 호출을 확인한 뒤 Pali에서 전체 배치를 한 번에 승인하세요.
+Ethereum(1)과 NEVM(57 또는 5700)에서는 연결된 사이트가 일반 계정에 트랜잭션 전송이나 메시지 서명을 요청할 수 있습니다. 각 요청을 개별적으로 검토하세요. zkSYS(5757 및 57057)에서는 Pali가 dapp의 메시지 및 트랜잭션 서명 요청과 서명된 트랜잭션의 중계 요청을 거부합니다.
+
+단일 트랜잭션에는 `eth_sendTransaction`, 메시지에는 `personal_sign`, 구조화된 데이터에는 `eth_signTypedData_v4`를 사용하세요. 토큰 사용 승인과 브리지를 통한 전송은 각각 확인해야 합니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

@@ -1,4 +1,7 @@
-import { decodeApprovalData } from '../shared/approval';
+import {
+  APPROVAL_METHOD_SIGNATURES,
+  decodeApprovalData,
+} from '../shared/approval';
 import { decodeAssetTransfer } from '../shared/assetTransfer';
 import { IDecodedTx, ITransactionParams } from 'types/transactions';
 import { defaultAbiCoder, Interface } from 'utils/ethersV6Compat';
@@ -321,6 +324,21 @@ export const decodeTransactionData = async (
           approvalType: approvalInfo.approvalType,
           tokenStandard: approvalInfo.tokenStandard,
           standardVerified: approvalInfo.standardVerified,
+        };
+      }
+
+      // Do not let the permissive fallback ABI decoder turn a rejected
+      // permission call back into a reassuring approval summary.
+      if (
+        Object.values(APPROVAL_METHOD_SIGNATURES).some(
+          (selector) => selector === validatedData.slice(0, 10).toLowerCase()
+        )
+      ) {
+        return {
+          method: 'Contract Interaction',
+          types: [],
+          inputs: [],
+          names: [],
         };
       }
 

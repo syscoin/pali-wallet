@@ -430,7 +430,19 @@ it('keeps the exact admitted transaction ID and block hash copy bytes', async ()
 
 it('healthy multiple inputs from the same address do not duplicate the sender', async () => {
   await mountFromBlockbook([[FROM_A], [FROM_A]]);
+  expect(screen.getByText('ts...dx9f')).toBeTruthy();
   expect(copyFrom()).toBe(FROM_A);
+});
+
+it('previews each sender and output separately while copying full addresses', async () => {
+  await mountFromBlockbook([[FROM_A], [FROM_B]]);
+  expect(screen.getByText('tsys1q…mtdx9f, tsys1q…20trwl')).toBeTruthy();
+  expect(screen.getByText('tsys1q…tl2zy7, tsys1q…t0d8rz')).toBeTruthy();
+  expect(copyFrom()).toBe(`${FROM_A}, ${FROM_B}`);
+  fireEvent.click(
+    within(screen.getByText('To').parentElement!).getByRole('button')
+  );
+  expect(mockCopy).toHaveBeenLastCalledWith(`${TO}, ${CHANGE}`);
 });
 
 it('healthy one multi-address input preserves all its source addresses', async () => {

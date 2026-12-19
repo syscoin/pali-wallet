@@ -6,14 +6,14 @@ Pali 支持基于账户的 EVM 网络和基于 UTXO 的网络。由于账户模�
 
 ## EVM 模式
 
-EVM 模式用于使用 `window.ethereum` 的 dapp。它支持 MetaMask 风格的账户请求、交易、签名、权限、token watch 请求和网络管理。
+通过 `window.ethereum` 连接网站、切换网络并查询余额或交易回执。
 
 示例：
 
-- Rollux 和 Syscoin NEVM dapp
+- Ethereum 主网和 Syscoin NEVM 上的 dapp
 - ERC-20、ERC-721 和 ERC-1155 交互
-- EIP-712 typed data 签名
-- 创建智能账户
+
+你可以在 zkSYS 及其测试网（zkTanenbaum）上查看余额和交易回执。目前，Pali 在这两个网络上都会拦截网站发起的消息签名和交易提交请求，包括来自 Earn 的请求。
 
 ## UTXO 模式
 
@@ -43,3 +43,5 @@ await window.pali.request({
 ```
 
 在 UTXO 和 EVM 上下文之间切换可能需要重新连接 dapp，因为活跃账户家族会发生变化。
+
+[Frame 与守护人提醒](../users/frames-and-guardians.md)

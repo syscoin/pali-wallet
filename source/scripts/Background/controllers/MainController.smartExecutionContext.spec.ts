@@ -109,7 +109,7 @@ describe('smart-account signing and outer broadcast context', () => {
         activeNetwork: {
           chainId: 1,
           kind: INetworkType.Ethereum,
-          url: 'rpc-a',
+          url: 'https://ethereum-rpc.publicnode.com',
         },
         activeAccount: smartAccount,
         accounts: {
@@ -397,12 +397,17 @@ describe('smart-account signing and outer broadcast context', () => {
             documentAuthority()
           )
         ).rejects.toThrow('Prove the proposed');
+        expect(fixture.controller).not.toHaveProperty(
+          'submitSmartAccountExecution'
+        );
         await expect(
-          fixture.controller.submitSmartAccountExecution(
-            { executionContextId: EXECUTION_CONTEXT_ID },
-            () => undefined
-          )
-        ).rejects.toThrow('Prove the proposed');
+          wallet.submitSmartAccountExecution({
+            executionContextId: EXECUTION_CONTEXT_ID,
+          })
+        ).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+          message: expect.stringContaining('post-quantum Frame account'),
+        });
         expect(sign).not.toHaveBeenCalled();
         expect(send).not.toHaveBeenCalled();
         expect(fixture.context.compositePossession.accepted).toBe(false);
@@ -885,7 +890,10 @@ describe('smart-account signing and outer broadcast context', () => {
   it('rejects a context change at the explicitly bound owner SDK boundary', async () => {
     wallet.smartAccount.assertSmartAccountExecutionContext.mockImplementation(
       () => {
-        if (currentState.vault.activeNetwork.url !== 'rpc-a')
+        if (
+          currentState.vault.activeNetwork.url !==
+          'https://ethereum-rpc.publicnode.com'
+        )
           throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
       }
     );
@@ -1000,7 +1008,8 @@ describe('smart-account signing and outer broadcast context', () => {
 
   const contextGuard = () => {
     if (
-      currentState.vault.activeNetwork.url !== 'rpc-a' ||
+      currentState.vault.activeNetwork.url !==
+        'https://ethereum-rpc.publicnode.com' ||
       currentState.vault.activeAccount.id !== smartAccount.id ||
       wallet.walletSessionGeneration !== 5
     )
@@ -1020,7 +1029,7 @@ describe('smart-account signing and outer broadcast context', () => {
         }
       )
     ).rejects.toMatchObject({
-      message: 'Smart account payer approval is required',
+      message: expect.stringContaining('post-quantum Frame account'),
       transactionNotBroadcast: true,
     });
     expect(send).not.toHaveBeenCalled();
@@ -1061,7 +1070,7 @@ describe('smart-account signing and outer broadcast context', () => {
       const expectedContext = {
         account: { ...smartAccount, address: SMART_ACCOUNT_ADDRESS },
         chainId: 1,
-        rpcUrl: 'rpc-a',
+        rpcUrl: 'https://ethereum-rpc.publicnode.com',
         sessionGeneration: wallet.getWalletSessionGeneration(),
         slip44: 60,
       };

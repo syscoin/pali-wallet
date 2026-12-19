@@ -1,7 +1,11 @@
 import { utils as syscoinUtils } from 'syscoinjs-lib';
+import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 import { isSentryKeyValidationBusy } from '../core/sentryKeyValidation.ts';
 
-import type { SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
+import {
+  CORE_SHRINCS_OWNER_PREFIX, CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END,
+} from '../../../../source/shared/sentryOwnerBackup.ts';
+import { SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
 import {
   normalizeSentryKeyImportEntries,
   parseSentryKeyBatch,
@@ -19,11 +23,19 @@ import {
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { normalizeSentryServiceSettings, readSentryServiceSettings, type SentryServiceSettings } from '../../../../source/shared/sentrySettings.ts';
 
+import { createLocalSentryOwner, exportLocalSentryOwner, retireImportedSentryOwner } from '../../../../source/wallet/sentryOwnerCustody.ts';
+import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
+
 type Role = SentryAuthorityKey['role'];
 type PublicKey = Readonly<SentryKeySummary>;
 type Secret = Uint8Array<ArrayBuffer>;
-type KeyDetails = Readonly<Omit<SentryAuthorityKey, 'secretKey'>>;
-type PreparedKey = Readonly<{ key: KeyDetails; label: string; secret: Secret }>;
+type KeyDetails = Readonly<Omit<SentryAuthorityKey, 'secretKey' | 'ownerBackupPath' | 'initialOwnerOpened'>>;
+type PreparedKey = Readonly<{
+  key: KeyDetails;
+  label: string;
+  secret: Secret;
+  owner?: Pick<SentryAuthorityKey, 'initialOwnerOpened' | 'ownerBackupPath'>;
+}>;
 export type SentryKeyImportReview = Readonly<{
   expiresAt: number;
   network: SentryNetwork;
@@ -88,6 +100,8 @@ type Ports = Readonly<{
   assertCurrent(): void;
   authenticate(check: () => void, signal: AbortSignal): Promise<void>;
   derivePublicKey: DeriveSentryPublicKey;
+  runCrypto?: RunSentryCrypto;
+  ownerActive?(check: () => void, signal: AbortSignal): Promise<boolean>;
   lifetime: AbortSignal;
   network: SentryNetwork;
   readSeed(check: () => void, signal: AbortSignal): Promise<string>;
@@ -217,16 +231,17 @@ export function createNativeSentryKeyManagement(ports: Ports) {
   function readEntries(
     input: string,
     scheme: SentryAuthorityScheme,
-    approval: Approval
+    approval: Approval,
+    ownerMaster: boolean
   ) {
-    const parsed = parseSentryKeyBatch(input, scheme);
+    const parsed = parseSentryKeyBatch(input, scheme, undefined, ownerMaster);
     if (!parsed.entries.length || parsed.issues.length)
       throw invalid(parsed.issues);
     try {
       return normalizeSentryKeyImportEntries(parsed.entries, scheme, (wif) => {
         const privateKey = syscoinUtils.bitcoinjs.ECPair.fromWIF(
           wif,
-          syscoinUtils.syscoinNetworks[network]
+          network === 'regtest' ? syscoinUtils.bitcoinjs.networks.regtest : syscoinUtils.syscoinNetworks[network]
         ).privateKey;
         if (!privateKey) throw invalid();
         try {
@@ -234,15 +249,18 @@ export function createNativeSentryKeyManagement(ports: Ports) {
         } finally {
           privateKey.fill(0);
         }
-      }).map(({ label, secretKey }, index) => {
-        const secret = new Uint8Array(secretKey.length / 2);
+      }, ownerMaster).map(({ label, secretKey }, index) => {
+        const prefix = CORE_SHRINCS_OWNER_PREFIX;
+        const portable = secretKey.startsWith(prefix);
+        const hex = portable ? secretKey.slice(prefix.length) : secretKey;
+        const secret = new Uint8Array(hex.length / 2);
         approval.secrets.push(secret);
         for (let offset = 0; offset < secret.length; offset++)
           secret[offset] = Number.parseInt(
-            secretKey.slice(offset * 2, offset * 2 + 2),
+            hex.slice(offset * 2, offset * 2 + 2),
             16
           );
-        return { label, line: parsed.entries[index]!.line, secret };
+        return { label, line: parsed.entries[index]!.line, secret, portable };
       });
     } catch {
       throw invalid();
@@ -276,6 +294,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
   }
 
   return Object.freeze({
+    network,
     isAuthenticating: () => !disposed && !lifetime.aborted && !!authentication && !authentication.signal.aborted,
     getSettings(assertCurrent: () => void) {
       checkSettings(assertCurrent);
@@ -312,27 +331,85 @@ export function createNativeSentryKeyManagement(ports: Ports) {
     list() {
       return ports.run(() => inventory());
     },
-    prepareImport(input: string, role: Role, scheme: SentryAuthorityScheme) {
+    exportOwner(id: string) {
+      return ports.run(async () => {
+        if (!ports.runCrypto) throw invalid();
+        const assertCurrent = () => check();
+        assertCurrent();
+        const seed = await authenticating(lifetime, () => ports.readSeed(assertCurrent, lifetime));
+        assertCurrent();
+        return exportLocalSentryOwner({vaultId, network, seed, id, assertCurrent},
+          ports.runCrypto, vault.loadSentryKey, nativeSentryOwnerSlots());
+      });
+    },
+    generateOwner(label: string) {
+      return ports.run(async () => {
+        if (!ports.runCrypto) throw invalid();
+        const assertCurrent = () => check();
+        const seed = await authenticating(lifetime, () => ports.readSeed(assertCurrent, lifetime));
+        assertCurrent();
+        return createLocalSentryOwner({ vaultId, network, seed, assertCurrent }, label,
+          ports.runCrypto, vault.saveSentryKeys, nativeSentryOwnerSlots(),
+          () => ports.ownerActive?.(assertCurrent, lifetime) ?? Promise.resolve(false));
+      });
+    },
+    prepareImport(input: string, role: Role, scheme: SentryAuthorityScheme, ownerMaster = false) {
       return ports.run(() =>
         prepare(async (approval) => {
           let entries: ReturnType<typeof readEntries>;
           try {
             if (
               typeof input !== 'string' ||
+              (ownerMaster && (role !== 'owner' || scheme !== 'shrincs-sha256' || !ports.runCrypto)) ||
+              (scheme === 'shrincs-sha256' && (network === 'regtest' || !ports.runCrypto)) ||
               !isAllowedSentryKeyRoleScheme(role, scheme)
             )
               throw invalid();
-            entries = readEntries(input, scheme, approval);
+            entries = readEntries(input, scheme, approval, ownerMaster);
           } finally {
             input = '';
           }
-          const known = new Set((await inventory(approval)).map(keyIdentity));
+          const known = new Map((await inventory(approval)).map(key => [keyIdentity(key), key]));
+          const seen = new Set<string>();
           const keys: PreparedKey[] = [];
-          for (const { label, line, secret } of entries) {
+          for (const { label, line, secret, portable } of entries) {
             check(approval);
             let publicKey: unknown;
+            let signingSecret = secret;
+            let owner: PreparedKey['owner'];
             try {
-              publicKey = await derive(role, scheme, secret, approval);
+              if (ownerMaster) {
+                const key = await ports.runCrypto!<SentryAuthorityKey>({
+                  type: 'importOwnerMaster',
+                  scheme: 'shrincs-sha256',
+                  secretKey: (portable ? CORE_SHRINCS_OWNER_PREFIX : '') + toSecretHex(secret),
+                  genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                }, () => check(approval));
+                publicKey = key.publicKey;
+                owner = { initialOwnerOpened: key.initialOwnerOpened, ownerBackupPath: key.ownerBackupPath };
+                key.secretKey = '';
+              } else if (scheme === 'shrincs-sha256') {
+                const key = await ports.runCrypto!<SentryAuthorityKey>({
+                  type: 'import', role, scheme, genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  secretKey: (portable ? CORE_SHRINCS_OWNER_PREFIX : '') + toSecretHex(secret),
+                }, () => check(approval));
+                try {
+                  check(approval);
+                  publicKey = key.publicKey;
+                  // A portable voting backup contains the master. Keep only its role-specific seed.
+                  if (portable) {
+                    if (role !== 'voting' || !/^[0-9a-f]{96}$/.test(key.secretKey)) throw invalid();
+                    signingSecret = new Uint8Array(48);
+                    approval.secrets.push(signingSecret);
+                    for (let i = 0; i < signingSecret.length; i++)
+                      signingSecret[i] = Number.parseInt(key.secretKey.slice(2 * i, 2 * i + 2), 16);
+                  }
+                } finally {
+                  key.secretKey = '';
+                }
+              } else {
+                publicKey = await derive(role, scheme, secret, approval);
+              }
             } catch (error) {
               check(approval);
               if (isSentryKeyValidationBusy(error)) throw new NativeSentryKeysError('BUSY');
@@ -341,12 +418,16 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             check(approval);
             if (!isSentryAuthorityPublicKey(scheme, publicKey))
               throw invalid([{ line, reason: 'key' }]);
-            const key = { role, scheme, publicKey };
+            const key = { role, scheme, publicKey, ...(ownerMaster && { ownerMaster: true as const }) };
             const identity = keyIdentity(key);
-            if (known.has(identity))
+            const existing = known.get(identity);
+            if (seen.has(identity) || (existing && !(existing.ownerMaster && owner?.ownerBackupPath)))
               throw new NativeSentryKeysError('DUPLICATE');
-            known.add(identity);
-            keys.push({ key, label, secret });
+            seen.add(identity);
+            // Keep the authenticated path out of the public approval summary.
+            if (ownerMaster && portable)
+              signingSecret = secret.subarray(CORE_SHRINCS_MASTER_OFFSET, CORE_SHRINCS_MASTER_END);
+            keys.push({ key, label: existing?.label ?? label, secret: signingSecret, owner });
           }
           const review: SentryKeyImportReview = Object.freeze({
             expiresAt: approval.deadline,
@@ -355,9 +436,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
               keys.map(({ label, key }) =>
                 Object.freeze({
                   label,
-                  role: key.role,
-                  scheme: key.scheme,
-                  publicKey: key.publicKey,
+                  ...key,
                 })
               )
             ),
@@ -373,14 +452,17 @@ export function createNativeSentryKeyManagement(ports: Ports) {
         try {
           const seed = await authenticating(owned.approval.controller.signal, () => ports.readSeed(assertCurrent, owned.approval.controller.signal));
           assertCurrent();
-          const entries = owned.keys.map(({ key, label, secret }) => ({
+          const entries = owned.keys.map(({ key, label, secret, owner }) => ({
             label,
             key: {
               ...key,
+              ...owner,
               secretKey: toSecretHex(secret),
             },
           }));
           eraseSecrets(owned.approval);
+          for (const { key } of entries)
+            await retireImportedSentryOwner(key, nativeSentryOwnerSlots(), assertCurrent);
           const saved = await vault.saveSentryKeys({
             assertCurrent,
             entries,

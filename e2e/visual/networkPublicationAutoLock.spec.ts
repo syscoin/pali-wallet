@@ -22,8 +22,8 @@ import {
 } from '../harness/utxoFixture';
 
 const NETWORK_A = 'Syscoin NEVM Testnet';
-const NETWORK_B = 'Public Network Publication B';
-const RPC_B = 'https://network-publication-b.invalid/';
+const NETWORK_B = 'Syscoin NEVM';
+const RPC_B = 'https://rpc.syscoin.org';
 const ALARM = 'pali_auto_lock_timer';
 const FIVE_MINUTES = 5 * 60 * 1000;
 
@@ -143,7 +143,7 @@ test('normal connected network publication and route activity preserve the auto-
       server.url
     );
     // One explicit second EVM endpoint, not a blanket successful RPC stub.
-    await wallet.context.route(RPC_B, async (route) => {
+    await wallet.context.route(new URL(RPC_B).href, async (route) => {
       let payload: any;
       try {
         payload = route.request().postDataJSON();
@@ -162,10 +162,10 @@ test('normal connected network publication and route activity preserve the auto-
         let result: unknown;
         switch (call.method) {
           case 'eth_chainId':
-            result = '0x1645';
+            result = '0x39';
             break;
           case 'net_version':
-            result = '5701';
+            result = '57';
             break;
           case 'eth_blockNumber':
             result = '0x1';
@@ -234,30 +234,11 @@ test('normal connected network publication and route activity preserve the auto-
     });
 
     await wallet.step(
-      'publication-alarm: prepare normal custom network',
+      'publication-alarm: open the registered NEVM test network',
       async () => {
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork(NETWORK_A, 'EVM');
-        const page = wallet!.page;
-        await page
-          .getByRole('button')
-          .filter({ hasText: /EVM/ })
-          .first()
-          .click();
-        await page.getByText(en.networkMenu.customRpc, { exact: true }).click();
-        await expect(page).toHaveURL(/#\/settings\/networks\/custom-rpc$/);
-        await page
-          .getByRole('combobox', { name: en.settings.label, exact: true })
-          .fill(NETWORK_B);
-        await page.locator('#rpc_chainId').fill('5701');
-        await page.locator('#rpc_symbol').fill('PUB');
-        await page.locator('#rpc_url').fill(RPC_B);
-        await page
-          .getByRole('button', { name: en.buttons.save, exact: true })
-          .click();
-        await expect(page).toHaveURL(/#\/home(?:\?.*)?$/);
         await wallet!.ensureOnHome();
-        await wallet!.switchNetwork(NETWORK_A, 'EVM');
       }
     );
 
@@ -319,7 +300,7 @@ test('normal connected network publication and route activity preserve the auto-
         const initialNotifications = (await publicNetwork(dapp))
           .networkNotifications.length;
         for (const [label, chainId, url] of [
-          [NETWORK_B, 5701, RPC_B],
+          [NETWORK_B, 57, RPC_B],
           [NETWORK_A, 5700, 'https://rpc.tanenbaum.io'],
         ] as const) {
           const notificationOffset = (await publicNetwork(dapp))
@@ -365,7 +346,7 @@ test('normal connected network publication and route activity preserve the auto-
           });
         }
         const final = await publicNetwork(dapp);
-        expect(final.chainEvents).toContain('0x1645');
+        expect(final.chainEvents).toContain('0x39');
         expect(final.chainEvents.at(-1)).toBe('0x1644');
         const explorerNotifications = final.networkNotifications
           .slice(initialNotifications)

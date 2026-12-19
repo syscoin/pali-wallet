@@ -9,6 +9,7 @@ import {
 } from '../../shared/dappRpcReads.ts';
 import { normalizeDappTransaction } from '../../shared/dappTransaction.ts';
 import { snapshotSmartAccountDappTransaction } from '../../shared/smartAccountDappTransaction.ts';
+import { assertZksysDappPolicy } from '../../shared/syscoinNetworkPolicy';
 import { getController } from 'scripts/Background';
 import { getUnrestrictedMethods } from 'scripts/Background/controllers/message-handler/method-registry';
 import { popupPromise } from 'scripts/Background/controllers/message-handler/popup-promise';
@@ -67,6 +68,7 @@ export const EthProvider = (host: string, context: IEnhancedRequestContext) => {
     }
     const { vault, vaultGlobal } = store.getState();
     const { activeNetwork, activeAccount: accountMeta, accounts } = vault;
+    assertZksysDappPolicy('eth_sendTransaction', activeNetwork);
     if (
       tx.chainId !== undefined &&
       BigInt(tx.chainId) !== BigInt(activeNetwork.chainId)
@@ -232,7 +234,7 @@ export const EthProvider = (host: string, context: IEnhancedRequestContext) => {
     }
   };
 
-  const send = async (args: any[]) => {
+  const send = async (method: string, params: any[]) => {
     const { ethereumTransaction } = getController().wallet;
 
     // Safety check: ensure web3Provider exists for EVM networks
@@ -244,7 +246,8 @@ export const EthProvider = (host: string, context: IEnhancedRequestContext) => {
       );
     }
 
-    return ethereumTransaction.web3Provider.send(args[0], args);
+    assertZksysDappPolicy(method, store.getState().vault.activeNetwork);
+    return ethereumTransaction.web3Provider.send(method, params);
   };
 
   const unrestrictedRPCMethods = async (method: string, params: any[]) => {
@@ -323,38 +326,13 @@ export const EthProvider = (host: string, context: IEnhancedRequestContext) => {
     });
   };
 
-  const restrictedRPCMethods = async (method: string, params: any[]) => {
-    // Get ethereumTransaction once at the beginning
-    const { ethereumTransaction } = getController().wallet;
-    switch (method) {
-      case 'eth_sendTransaction':
-        return await sendTransaction(params[0]);
-      // Popup-based methods are now handled by the method handler with coordinator
-      default:
-        try {
-          // Safety check: ensure web3Provider exists for EVM networks
-          if (!ethereumTransaction?.web3Provider) {
-            throw cleanErrorStack(
-              ethErrors.provider.unauthorized(
-                'EthProvider methods are not available on UTXO networks'
-              )
-            );
-          }
-          const requestResult = await ethereumTransaction.web3Provider.send(
-            method,
-            params
-          );
-          return requestResult;
-        } catch (error) {
-          console.error({ requestError: error, method, params });
-          // Preserve RPC codes/data and ordinary transport errors alike.
-          throw error;
-        }
-    }
-  };
+  const restrictedRPCMethods = (method: string, params: any[]) =>
+    method === 'eth_sendTransaction'
+      ? sendTransaction(params[0])
+      : send(method, params);
 
   return {
-    send,
+    send: (args: any[]) => send(args[0], args),
     sendTransaction,
     unrestrictedRPCMethods,
     restrictedRPCMethods,

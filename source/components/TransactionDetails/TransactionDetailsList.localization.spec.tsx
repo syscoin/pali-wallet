@@ -34,7 +34,7 @@ afterEach(cleanup);
 it('shows a complete timestamp while keeping long identifiers abbreviated', async () => {
   const instance = createInstance();
   await instance.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'en',
     react: { useSuspense: false },
     resources: { en: { translation: en } },
@@ -70,7 +70,7 @@ it.each(locales)(
   async (locale) => {
     const instance = createInstance();
     await instance.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       fallbackLng: 'en',
       react: { useSuspense: false },
@@ -133,7 +133,7 @@ it.each(locales)(
   async (locale) => {
     const instance = createInstance();
     await instance.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       fallbackLng: 'en',
       react: { useSuspense: false },

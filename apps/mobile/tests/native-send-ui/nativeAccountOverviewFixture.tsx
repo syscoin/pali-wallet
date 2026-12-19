@@ -8,7 +8,7 @@ import { getNativeNetwork } from '../../src/custody/networkContext';
 import type { CustodySnapshot } from '../../src/custody/types';
 import type { NativeWalletCatalogueSnapshot } from '../../src/custody/walletCatalogue';
 
-const networks = ['ethereum', 'base', 'syscoin-nevm-testnet'].map(id => getNativeNetwork(id));
+const networks = ['ethereum', 'syscoin-nevm', 'syscoin-nevm-testnet'].map(id => getNativeNetwork(id));
 const accounts = Array.from({ length: 15 }, (_, index) => ({ id: `hd:60:${index}`, type: 'HDAccount' as const, index, slip44: 60,
   address: `0x${(index + 1).toString(16).padStart(40, '0')}`, label: `Account ${index + 1}` }));
 let selected = 0, backups = 0;
@@ -32,7 +32,7 @@ const filter = createPortfolioFilter({ get: async () => localStorage.getItem('pa
   if (rejectFilter) throw Error('Fixture filter write failed');
   localStorage.setItem('pali.fixture.portfolio-filter', value);
 } });
-const reader = { async readBalance(network: string, address: string) { reads.push(`${network}:${address}`); if (rejectBalances) throw Error('Fixture balance read failed'); return { chainId: Number(getNativeNetwork(network).chainId), units: network === 'base' ? '2000000000000000000' : '1000000000000000000' }; } };
+const reader = { async readBalance(network: string, address: string) { reads.push(`${network}:${address}`); if (rejectBalances) throw Error('Fixture balance read failed'); return { chainId: Number(getNativeNetwork(network).chainId), units: network === 'syscoin-nevm' ? '2000000000000000000' : '1000000000000000000' }; } };
 const model = new AccountPortfolioController({ source, choices, reader, filter,
   async assets(scope, _signal, check) { check(); assets.push(`${scope.network.id}:${scope.accountId}`); const extreme = new URLSearchParams(window.location.search).has('extreme'); return { tokens: [{ metadata: { contractAddress: '0x' + 'ab'.repeat(20), name: 'USD Coin', symbol: 'USDC', decimals: extreme ? 255 : 6 }, status: 'available', units: extreme ? '1' : '12000000' }], collectibles: [] }; },
   async nativePrice(choice) { prices.push(choice.scope.network.id); return 1000; }, async tokenPrice(choice) { prices.push(`token:${choice.scope.network.id}`); return 1; },

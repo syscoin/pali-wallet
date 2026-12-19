@@ -118,6 +118,7 @@ export function NativeGuardianRecoveryFixture() {
         chainId: 1,
         currency: 'ETH',
         hasIntent: query.has('resume'),
+        readOnly: false,
         async openRecoveryAlerts() {
           events.push('recovery-alerts');
         },

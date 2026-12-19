@@ -12,6 +12,10 @@ import {
   PALI_CREATE2_DEPLOYER_ADDRESS,
   PALI_MULTICALL3_CANONICAL_ADDRESS,
 } from '../../source/utils/smartAccount/deployment';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
@@ -341,7 +345,7 @@ for (const viewport of [
   { width: 320, height: 360 },
 ]) {
   test(`pending Activity options remain readable with ordinary pointer and keyboard use at ${viewport.width}x${viewport.height}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
@@ -694,6 +698,7 @@ for (const viewport of [
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           unknownHttpFailures.push({
@@ -707,8 +712,6 @@ for (const viewport of [
       const itemNames = [
         en.transactions.seeDetails,
         en.transactions.seeOnBlockExplorer,
-        en.header.speedUp,
-        en.buttons.cancel,
       ];
       // Registry images may contribute an alt name to a menuitem. Match its
       // actual exact visible label instead of assuming that label is its
@@ -724,6 +727,7 @@ for (const viewport of [
         async () => {
           // This existing helper's seed-field text-security mask is secret
           // sanitation only; no candidate layout or viewport style is altered.
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();
@@ -816,7 +820,9 @@ for (const viewport of [
       );
       const readyMenu = async () => {
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole('menuitem')).toHaveCount(4);
+        await expect(menu.getByRole('menuitem')).toHaveCount(itemNames.length);
+        for (const hidden of [en.header.speedUp, en.buttons.cancel])
+          await expect(menu.getByText(hidden, { exact: true })).toHaveCount(0);
         for (let index = 0; index < itemNames.length; index += 1)
           await expect(item(index)).toHaveCount(1);
         await page.evaluate(async () => {
@@ -873,7 +879,7 @@ for (const viewport of [
         }
       );
       await wallet.step(
-        `${viewport.width}x${viewport.height} ordinary keyboard reaches all four pending actions without activating any transaction operation`,
+        `${viewport.width}x${viewport.height} ordinary keyboard reaches both supported pending actions without activating any transaction operation`,
         async (capture) => {
           await tabTo(page, trigger);
           await page.keyboard.press('Enter');
@@ -884,13 +890,13 @@ for (const viewport of [
           await expect.poll(() => activeItem(menu, item(0))).toBe(true);
           await page.keyboard.press('ArrowDown');
           await expect.poll(() => activeItem(menu, item(1))).toBe(true);
-          await page.keyboard.press('ArrowDown');
-          await expect.poll(() => activeItem(menu, item(2))).toBe(true);
+          await page.keyboard.press('ArrowUp');
+          await expect.poll(() => activeItem(menu, item(0))).toBe(true);
           await page.keyboard.press('End');
-          await expect.poll(() => activeItem(menu, item(3))).toBe(true);
+          await expect.poll(() => activeItem(menu, item(1))).toBe(true);
           await revealMenu();
           // Arrow navigation may perform native reveal scrolling. No operation
-          // is clicked: in particular, Speed Up, Cancel and explorer stay idle.
+          // is clicked so the explorer stays closed.
           observations.menus.push({
             mode: 'keyboard',
             geometry: await measureMenu(menu),
@@ -937,7 +943,7 @@ for (const viewport of [
         }
       );
       await wallet.step(
-        `${viewport.width}x${viewport.height} actual pending menu heading and all four action labels remain horizontally readable after healthy controls`,
+        `${viewport.width}x${viewport.height} actual pending menu heading and both supported action labels remain horizontally readable after healthy controls`,
         async () => {
           for (const observed of observations.menus) {
             expect(observed.geometry.fontStatus).toBe('loaded');

@@ -16,9 +16,13 @@ archives=("$archive_dir/"*.deb)
 if [ "${#archives[@]}" -eq 0 ]; then exit 0; fi
 # Bound both stalled transports and the complete metadata refresh. Run timeout
 # as root so it can terminate APT's privileged acquisition workers as well.
+# Authenticate cached packages against the same sources used at install time.
+sources=/etc/apt/sources.list.d/ubuntu.sources
+if [[ ! -s $sources ]]; then sources=/etc/apt/sources.list; fi
+ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
 timeout_command=timeout
 if [ -x /usr/bin/gnutimeout ]; then timeout_command=/usr/bin/gnutimeout; fi
-sudo -n "$timeout_command" --signal=TERM --kill-after=15s 300s apt-get update \
+sudo -n "$timeout_command" --signal=TERM --kill-after=15s 300s apt-get "${ubuntu[@]}" update \
   -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
   -o Acquire::Retries=1 -o APT::Update::Error-Mode=any
 for archive in "${archives[@]}"; do
@@ -32,7 +36,7 @@ for archive in "${archives[@]}"; do
     [[ "$version" =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]] &&
     [[ "$architecture" =~ ^[a-z0-9][a-z0-9-]*$ ]] &&
     [ "$(basename "$archive")" = "${package}_${version//:/%3a}_${architecture}.deb" ] &&
-    hashes="$(apt-cache show -- "$package=$version" 2>/dev/null | awk '/^SHA256: / { print $2 }')" &&
+    hashes="$(apt-cache "${ubuntu[@]}" show -- "$package=$version" 2>/dev/null | awk '/^SHA256: / { print $2 }')" &&
     [ -n "$hashes" ]; then
     actual="$(sha256sum "$archive" | cut -d ' ' -f 1)"
     if grep -Fxq "$actual" <<< "$hashes"; then

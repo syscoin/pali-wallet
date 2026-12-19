@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo-modules-core';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseAsync } from 'expo-sqlite';
 
+import { clearNativeNevmHistory } from '../custody/nevmHistoryStore';
 import {
   openWalletStorage,
   WALLET_DATABASE_NAME,
@@ -28,6 +29,7 @@ const keyOptions: SecureStore.SecureStoreOptions = {
   requireAuthentication: false,
 };
 const orphanResetPorts = () => ({
+  clearRemovedWalletHistory: clearNativeNevmHistory,
   policy: requireNativeModule<StoragePolicy>('PaliWalletStorage'),
   keyStore: {
     get: () => SecureStore.getItemAsync(WALLET_KEY_NAME, keyOptions),
@@ -70,6 +72,7 @@ export async function openNativeWalletStorage(
   return openWalletStorage({
     policy,
     ...crypto,
+    clearRemovedWalletHistory: clearNativeNevmHistory,
     observeOpen,
     keyStore: {
       get: () => SecureStore.getItemAsync(WALLET_KEY_NAME, keyOptions),

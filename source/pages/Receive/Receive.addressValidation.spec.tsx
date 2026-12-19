@@ -608,3 +608,26 @@ it('uses Back for an invalid EVM address instead of offering a false retry', asy
   expect(screen.getByRole('button', { name: 'Open Receive' })).toBeDefined();
   expect(mockValidate).not.toHaveBeenCalled();
 });
+
+it('publishes a saved P2MR QR only after preparation and rechecks before copying', async () => {
+  const address = 'tsys1z' + 'q'.repeat(52);
+  select('HDAccount', address);
+  let prepared = false;
+  mockValidate.mockImplementation(
+    async ([, action]) => action === 'validateSysAddress' || prepared
+  );
+  mount();
+  enter();
+  await settle();
+  expect(document.querySelector('#qr-code')).toBeNull();
+  prepared = true;
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(15_000);
+  });
+  expect(visibleQr()).toEqual(qrPath(address));
+  prepared = false;
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.copy' }));
+  await settle();
+  expect(mockWrite).not.toHaveBeenCalled();
+  expect(document.querySelector('#qr-code')).toBeNull();
+});

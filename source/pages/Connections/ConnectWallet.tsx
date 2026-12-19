@@ -10,6 +10,8 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { frameSiteNetwork } from '../../shared/frameSite';
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { LazyAccountBalance } from 'components/AccountBalance';
 import { AccountIdenticon as AccountIcon } from 'components/AccountIdenticon';
 import {
@@ -30,6 +32,7 @@ import trustedApps from 'constants/trustedApps.json';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { useIncrementalList } from 'hooks/useIncrementalList';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { resolveDappAccount } from 'state/dapp/accountScope';
 import { RootState } from 'state/store';
 import { selectAccountAssets } from 'state/vault/selectors';
@@ -89,6 +92,11 @@ export const ConnectWallet = () => {
     activeNetwork.url,
   ]);
 
+  const publication = useP2MRAccountListPublication(
+    accounts,
+    activeNetwork.chainId,
+    selectionContext
+  );
   const isBridgeHost = useMemo(
     () =>
       isTrustedDappOrigin(host || '', [
@@ -150,6 +158,14 @@ export const ConnectWallet = () => {
 
     setIsConnecting(true);
     try {
+      if (
+        p2mrAddressChain(selectedAccount.address) &&
+        (!publication.canShow(selectedAccount.address) ||
+          !(await publication.check()))
+      ) {
+        setIsConnecting(false);
+        return;
+      }
       await controllerEmitter(
         ['wallet', 'setAccount'],
         [accountId, accountType, true, expectedContext.address]
@@ -182,6 +198,7 @@ export const ConnectWallet = () => {
     accounts,
     activeNetwork,
     eventName,
+    publication,
     isAccountValidForNetwork,
     alert,
     t,
@@ -326,6 +343,12 @@ export const ConnectWallet = () => {
                 </p>
               </div>
 
+              {accountType === 'HDAccount' &&
+                frameSiteNetwork(activeNetwork) && (
+                  <p className="text-xs text-brand-graylight mt-2">
+                    {t('connections.reviewFrameAddress')}
+                  </p>
+                )}
               {connectedAccount && (
                 <div className="mt-3 p-2 bg-bkg-4 rounded-lg">
                   <p className="text-xs text-brand-graylight">
@@ -429,12 +452,17 @@ export const ConnectWallet = () => {
                                     </p>
                                     <div className="flex items-center gap-1 min-w-0">
                                       <Tooltip
-                                        content={acc.address}
+                                        content={
+                                          publication.canShow(acc.address)
+                                            ? acc.address
+                                            : ''
+                                        }
                                         placement="top"
                                         childrenClassName="min-w-0"
                                       >
                                         <p className="text-xs text-brand-graylight truncate">
-                                          {acc.address
+                                          {acc.address &&
+                                          publication.canShow(acc.address)
                                             ? ellipsis(acc.address, 8, 4)
                                             : t('connections.noAddress')}
                                         </p>
@@ -450,6 +478,16 @@ export const ConnectWallet = () => {
                                           )}
                                           onClick={async () => {
                                             try {
+                                              if (
+                                                !publication.canShow(
+                                                  acc.address
+                                                ) ||
+                                                (p2mrAddressChain(
+                                                  acc.address
+                                                ) &&
+                                                  !(await publication.check()))
+                                              )
+                                                return;
                                               await copy(acc.address);
                                               alert.info(
                                                 t('home.addressCopied')
@@ -579,7 +617,8 @@ export const ConnectWallet = () => {
               <span className="min-w-0 truncate">{selectedAccount.label}</span>
               <span aria-hidden="true">·</span>
               <span className="shrink-0">
-                {selectedAccount.address
+                {selectedAccount.address &&
+                publication.canShow(selectedAccount.address)
                   ? ellipsis(selectedAccount.address, 8, 4)
                   : t('connections.noAddress')}
               </span>

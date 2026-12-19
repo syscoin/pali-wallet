@@ -110,7 +110,8 @@ export const fetchBackendAccountCached = async (
     /^(addr|pkh|wpkh|sh|wsh|tr|combo|multi|sortedmulti)\s*\(/i.test(
       xpubOrAddress
     );
-  const isXpub = looksLikeXpub || looksLikeDescriptor;
+  const isXpub =
+    looksLikeXpub || looksLikeDescriptor || xpubOrAddress.startsWith('p2mrw1:');
 
   const scopeKey = createScopeKey(networkUrl, xpubOrAddress, isXpub);
   const cacheKey = createRequestKey(scopeKey, requestOptions);

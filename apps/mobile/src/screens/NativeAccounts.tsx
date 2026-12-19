@@ -1,3 +1,6 @@
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
+import { usePaymentAccountType } from '../../../../source/shared/usePaymentAccountType';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import type { TFunction } from 'i18next';
 import { useNativeTranslation } from '../platform/localization';
@@ -38,7 +41,7 @@ import {
 
 type Form = {
   accountType?: 'HDAccount' | 'Imported' | 'SmartAccount' | 'Ledger' | 'Trezor';
-  kind: 'create' | 'create-smart' | 'rename' | 'remove';
+  kind: 'create' | 'rename' | 'remove';
   id?: string;
   index?: number;
   label: string;
@@ -76,21 +79,29 @@ export function NativeAccounts({
   controller,
   onBack,
   onImport,
+  p2mrAvailable,
   onLedger,
   onTrezor,
   networkLabel = 'EVM',
+  framesRequired = false,
+  legacyEvmAvailable = false,
 }: {
   controller: NativeAccountView;
   networkLabel?: string;
+  framesRequired?: boolean;
+  legacyEvmAvailable?: boolean;
   onBack(): void;
   onImport?(): void;
+  p2mrAvailable?: boolean;
   onLedger?(): void;
   onTrezor?(): void;
 }) {
   const { t } = useNativeTranslation();
   const [form, setForm] = useState<Form | null>(null);
+  const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
+  const [legacyIndex, setLegacyIndex] = useState('0');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removeAcknowledged, setRemoveAcknowledged] = useState(false);
@@ -129,6 +140,17 @@ export function NativeAccounts({
     controller.getSnapshot,
     controller.getSnapshot
   );
+  const savedAddress = snapshot?.accounts.find(account => p2mrAddressChain(account.address))?.address;
+  const { canShow: mayShowAddress } = useNativeP2MRPublication(savedAddress, JSON.stringify([snapshot?.revision, controller.getContextRevision(), form?.kind]), controller.getP2MRPaymentActive);
+  const showPaymentTypes = p2mrAvailable && form?.kind === 'create';
+  const checkActivation = useCallback(async (signal: AbortSignal) => {
+    if (!controller.getP2MRPaymentActive) throw new Error('NOT_READY');
+    return controller.getP2MRPaymentActive(signal);
+  }, [controller]);
+  const payment = usePaymentAccountType(
+    showPaymentTypes ? JSON.stringify([form.catalogueRevision, snapshot?.active.networkId]) : undefined,
+    checkActivation
+  );
   const close = useCallback(() => {
     lifetime.current.epoch++;
     controller.cancel();
@@ -159,10 +181,13 @@ export function NativeAccounts({
     };
   }, [controller, close]);
   const open = (value: Omit<Form, 'catalogueRevision' | 'contextRevision'>) => {
-    if (!snapshot || working.current) return;
+    if (!snapshot || working.current ||
+        (framesRequired && !legacyEvmAvailable && value.kind === 'create')) return;
     setError('');
     setAdding(false);
     setName(value.label);
+    setLegacyIndex('0');
+    setEvmType('pq');
     setRemoveAcknowledged(false);
     formScope.current = { catalogue: snapshot, contextRevision: controller.getContextRevision() };
     setForm({
@@ -213,18 +238,24 @@ export function NativeAccounts({
       }
     }
   };
+  const recoveringLegacy = showPaymentTypes && payment.type === 'ecdsa';
+  const accountIndex = /^(0|[1-9][0-9]{0,9})$/.test(legacyIndex) && Number(legacyIndex) < 0x80000000
+    ? Number(legacyIndex) : undefined;
   const submit = () => {
     if (
       !form ||
-      busy ||
+      busy || (recoveringLegacy && accountIndex === undefined) ||
+      (framesRequired && form.kind === 'create' && (!legacyEvmAvailable || evmType !== 'legacy')) ||
+      (form.kind === 'create' && !framesRequired && !payment.type) ||
       (form.kind === 'remove' &&
         form.accountType === 'Imported' &&
         !removeAcknowledged)
     )
       return;
     const request: NativeAccountRequest =
-      form.kind === 'create' || form.kind === 'create-smart'
-        ? { kind: form.kind, label: name.trim() }
+      recoveringLegacy && accountIndex !== undefined ? { kind: 'restore-legacy-syscoin', index: accountIndex, label: name.trim() } :
+      form.kind === 'create'
+        ? { kind: framesRequired ? 'create-legacy-evm' : 'create', label: name.trim() }
         : form.kind === 'remove'
         ? { kind: 'remove', id: form.id! }
         : { kind: 'rename', id: form.id!, label: name.trim() };
@@ -233,7 +264,8 @@ export function NativeAccounts({
   const field = (
     title: string,
     value: string,
-    change: (text: string) => void
+    change: (text: string) => void,
+    numeric = false
   ) => (
     <View style={s.field}>
       <Text style={s.label}>{title}</Text>
@@ -242,7 +274,8 @@ export function NativeAccounts({
         value={value}
         onChangeText={change}
         editable={!busy}
-        maxLength={64}
+        maxLength={numeric ? 10 : 64}
+        keyboardType={numeric ? 'number-pad' : 'default'}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
@@ -255,8 +288,6 @@ export function NativeAccounts({
   );
   const title = !form
     ? t('mobile.accounts.title')
-    : form.kind === 'create-smart'
-    ? t('mobile.accounts.createSmartTitle')
     : form.kind === 'create'
     ? t('mobile.accounts.addTitle')
     : form.kind === 'remove'
@@ -286,8 +317,7 @@ export function NativeAccounts({
               <Text style={styles.muted}>
                 {t('mobile.accounts.choose')}</Text>
               {adding && <Card>
-                <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />
-                {controller.supportsSmartAccounts?.() && <Row title={t('mobile.accounts.createSmart')} icon="wallet" onPress={() => open({ kind: 'create-smart', label: '' })} dense />}
+                {framesRequired && !legacyEvmAvailable ? <Text>zkSYS Frames account creation is not available in this build.</Text> : <Row title={t('mobile.accounts.create')} icon="plus" onPress={() => open({ kind: 'create', label: '' })} dense />}
                 {onLedger && <Row title={t('mobile.accounts.connectLedger')} icon="shield" onPress={onLedger} dense />}
                 {onTrezor && <Row title={t('mobile.accounts.connectTrezor')} icon="shield" onPress={onTrezor} dense />}
                 {onImport && <Row title={t('mobile.accounts.importKey')} icon="wallet" onPress={onImport} dense last />}
@@ -325,15 +355,19 @@ export function NativeAccounts({
                   )}
                 </View>
                 <Text style={s.kind}>
-                  {account.type === 'Imported' ? t('mobile.accounts.imported')
+                  {account.type === 'Imported' && account.paymentDerivationIndex === undefined ? t('mobile.accounts.imported')
                     : account.type === 'SmartAccount' ? t('mobile.accounts.smart')
                     : account.type === 'Ledger' ? t('mobile.accounts.ledger') : account.type === 'Trezor' ? 'Trezor' : t('mobile.accounts.phrase')}
                 </Text>
-                <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
+                {mayShowAddress(account.address) && <Text accessibilityLabel={account.address} style={[s.address, s.listAddress]}>
                   {account.address.length > 20 ? `${account.address.slice(0, 10)}…${account.address.slice(-6)}` : account.address}
-                </Text>
+                </Text>}
               </IdlePressable>
               <View style={s.actions}>
+                {p2mrAvailable && account.id === snapshot.active.accountId &&
+                  (account.type === 'HDAccount' && account.paymentProfile) &&
+                  <Button title={t('header.refresh')} onPress={() => void run(
+                    {kind: 'refresh-payment', id: account.id}, controller.getContextRevision(), snapshot.revision)} />}
                 <IconButton
                   label={`${t('mobile.accounts.rename')} ${account.label}`}
                   icon="edit"
@@ -384,14 +418,14 @@ export function NativeAccounts({
             form ? (
               <Button
                 title={
-                  form.kind === 'create-smart' ? t('mobile.accounts.createSmart')
-                    : form.kind === 'create' ? t('mobile.accounts.create')
+                  recoveringLegacy ? t('settings.recoverLegacySyscoinAccount') : form.kind === 'create' ? t('mobile.accounts.create')
                     : form.kind === 'remove'
                     ? t('mobile.accounts.removeDevice')
                     : t('mobile.accounts.saveName')
                 }
                 disabled={
-                  busy ||
+                  busy || (recoveringLegacy && accountIndex === undefined) ||
+                  (form.kind === 'create' && (framesRequired ? evmType !== 'legacy' : !payment.type)) ||
                   (form.kind !== 'remove' && !name.trim()) ||
                   (form.kind === 'remove' &&
                     form.accountType === 'Imported' &&
@@ -419,7 +453,7 @@ export function NativeAccounts({
             />
           ) : form ? (
             <>
-              {!!form.address && (
+              {!!form.address && mayShowAddress(form.address) && (
                 <Card style={s.identity}>
                   <Text style={s.name}>{form.label}</Text>
                   <Text selectable style={s.address}>
@@ -447,7 +481,7 @@ export function NativeAccounts({
                       accessibilityState={{ checked: removeAcknowledged }}
                       aria-checked={removeAcknowledged}
                       onPress={() => setRemoveAcknowledged((value) => !value)}
-                      style={s.acknowledgement}
+                      style={s.choice}
                     >
                       <Text>
                         {removeAcknowledged ? '✓' : '□'} {t('mobile.accounts.backupAcknowledgementBody')}
@@ -458,10 +492,37 @@ export function NativeAccounts({
               ) : (
                 <>
                   {field(t('mobile.accounts.accountName'), name, setName)}
+                  {framesRequired && legacyEvmAvailable && form.kind === 'create' && <Card style={s.identity}>
+                    <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
+                    {(['pq', 'legacy'] as const).map(type => <IdlePressable key={type} accessibilityRole="radio"
+                      accessibilityState={{ checked: evmType === type }} onPress={() => setEvmType(type)} style={s.choice}>
+                      <Text>{evmType === type ? '◉' : '○'} {type === 'pq'
+                        ? t('settings.pqFrameAccount', { defaultValue: 'PQ Frame account' })
+                        : t('settings.legacyEvmAccount', { defaultValue: 'Legacy ECDSA' })}</Text>
+                    </IdlePressable>)}
+                    <Text accessibilityLiveRegion="polite" style={styles.muted}>{evmType === 'legacy'
+                      ? t('settings.legacyEvmMigrationHint', { defaultValue: 'Recreate the next legacy address from your phrase to move existing funds.' })
+                      : t('settings.pqFrameAccountUnavailable', { defaultValue: 'Creating a Frame account is not available in this build.' })}</Text>
+                  </Card>}
+                  {showPaymentTypes && <Card style={s.identity}>
+                    <Text style={s.label}>{t('settings.paymentAccountType')}</Text>
+                    {(['p2mr', 'ecdsa'] as const).map(type => {
+                      const label = t(type === 'p2mr' ? 'settings.p2mrRecommended' : 'settings.recoverLegacySyscoinAccount');
+                      return <IdlePressable key={type} accessibilityRole="radio" accessibilityLabel={label}
+                        accessibilityState={{checked: payment.type === type}} onPress={() => payment.select(type)} style={s.choice}>
+                        <Text>{payment.type === type ? '◉' : '○'} {label}</Text>
+                      </IdlePressable>;
+                    })}
+                    {recoveringLegacy && field(t('settings.legacySyscoinAccountIndex'), legacyIndex, setLegacyIndex, true)}
+                    {payment.type === 'p2mr' && payment.activation !== 'active' && <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                      {t(payment.activation === 'checking' ? 'buttons.loading' :
+                        payment.activation === 'inactive' ? 'settings.p2mrInactive' : 'settings.p2mrAvailabilityUnknown')}
+                    </Text>}
+                  </Card>}
                   {form.kind !== 'rename' && (
                     <Notice
-                      title={form.kind === 'create-smart' ? t('mobile.accounts.managed') : t('mobile.accounts.derived')}
-                      body={form.kind === 'create-smart' ? t('mobile.accounts.smartBody') : t('mobile.accounts.derivedBody')}
+                      title={form.kind === 'create' && payment.type === 'p2mr' ? t('mobile.accounts.phrase') : t('mobile.accounts.derived')}
+                      body={form.kind === 'create' && payment.type === 'p2mr' ? t('settings.createP2MRPaymentAccountDescription') : t('settings.phraseDerivedPaymentBackup')}
                     />
                   )}
                 </>
@@ -504,6 +565,7 @@ const s = StyleSheet.create({
   account: { padding: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   accountContent: { flex: 1, minWidth: 0, minHeight: 64, justifyContent: 'center' },
   identity: { padding: 18, gap: 12 },
+  paymentOption: { minHeight: 44, justifyContent: 'center' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -513,7 +575,7 @@ const s = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
   selected: { color: colors.green, fontSize: 12 },
   kind: { color: colors.muted, fontSize: 12, lineHeight: 20, marginTop: 6 },
-  acknowledgement: { paddingVertical: 12 },
+  choice: { paddingVertical: 12 },
   address: { fontSize: 13, lineHeight: 22, color: colors.muted, marginTop: 10 },
   listAddress: { marginTop: 4 },
   actions: { flexDirection: 'column', alignItems: 'center' },

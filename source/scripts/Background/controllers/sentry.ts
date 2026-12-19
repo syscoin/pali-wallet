@@ -14,6 +14,13 @@ import {
 } from '../../../shared/sentrySettings';
 import { withPasswordSentrySigningMaterial } from '../../../wallet/sentryApprovalHost.ts';
 import { SharedSentryOperationApprovals } from '../../../wallet/sentryOperationApprovals';
+import {
+  createLocalSentryOwner,
+  exportLocalSentryOwner,
+  retireImportedSentryOwner,
+} from '../../../wallet/sentryOwnerCustody';
+import { extensionSentryOwnerSlots } from '../../../wallet/sentryOwnerSlots';
+import { readSentryOwnerActivation } from '../../../wallet/shrincsActivation';
 import { AsyncMutex } from 'utils/asyncMutex';
 import {
   captureSentryCollateralAdmission,
@@ -29,6 +36,7 @@ import {
   loadSentryKey,
   removeSentryKey,
   saveSentryKeys,
+  ownerDisclosure,
 } from 'utils/sentry/keyStore';
 import { getSentryNetwork, SENTRY_NETWORKS } from 'utils/sentry/network';
 import { withSentryPersistence } from 'utils/sentry/persistence';
@@ -120,7 +128,7 @@ const readJson = async (
     return JSON.parse(text);
   } catch (error) {
     if (error instanceof ResponseSizeLimitError)
-      throw new Error('Sentry service response is too large');
+      throw new ResponseSizeLimitError('Sentry service response is too large');
     throw error;
   } finally {
     clearTimeout(timer);
@@ -160,6 +168,7 @@ export class SentryController {
       runExclusive: (operation) => this.mutex.runExclusive(operation),
     });
     this.operations = new SharedSentryOperationApprovals({
+      sentryOwnerSlots: extensionSentryOwnerSlots(),
       captureScope: host.captureScope,
       assertCurrent: (scope) => this.assertCurrent(scope),
       withSigningMaterial: (request, work) =>
@@ -186,6 +195,18 @@ export class SentryController {
         return loadSentryKey({ vaultId, network, id, seed, assertCurrent });
       },
       network: (scope) => getSentryNetwork(scope.network),
+      ownerDisclosure: async (scope, key, claim, commit, check) => {
+        const id = await getSentryVaultId(scope.rootPublicIdentity);
+        check();
+        return ownerDisclosure(
+          id,
+          getSentryNetwork(scope.network),
+          key,
+          claim,
+          commit,
+          check
+        );
+      },
       captureCollateralAdmission: (scope) =>
         captureSentryCollateralAdmission({
           walletIdentity: scope.rootPublicIdentity,
@@ -305,14 +326,64 @@ export class SentryController {
     });
   }
 
+  public async generateOwner(params: { label: string; password: string }) {
+    const scope = this.host.captureScope();
+    const check = () => this.assertCurrent(scope);
+    return this.mutex.runExclusive(async () => {
+      check();
+      const network = getSentryNetwork(scope.network);
+      const seed = await this.host.getSeed(params.password);
+      check();
+      const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
+      check();
+      return createLocalSentryOwner(
+        { vaultId, network, seed, assertCurrent: check },
+        params.label,
+        runSentryCrypto,
+        saveSentryKeys,
+        extensionSentryOwnerSlots(),
+        async () => {
+          const signal = new AbortController().signal;
+          const endpoint = scope.network.url.replace(/\/+$/, '');
+          return !!(await readSentryOwnerActivation(
+            SENTRY_NETWORKS[network].chainId,
+            (path) => readJson(endpoint + path, 65536, check, signal),
+            check
+          ));
+        }
+      );
+    });
+  }
+
+  public async exportOwner(params: { id: string; password: string }) {
+    const scope = this.host.captureScope();
+    const check = () => this.assertCurrent(scope);
+    return this.mutex.runExclusive(async () => {
+      check();
+      const network = getSentryNetwork(scope.network);
+      const seed = await this.host.getSeed(params.password);
+      check();
+      const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
+      check();
+      return exportLocalSentryOwner(
+        { vaultId, network, id: params.id, seed, assertCurrent: check },
+        runSentryCrypto,
+        loadSentryKey,
+        extensionSentryOwnerSlots()
+      );
+    });
+  }
+
   public async importKey(params: {
     label: string;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
     secretKey: string;
   }) {
     const results = await this.importKeys({
+      ownerMaster: params.ownerMaster,
       password: params.password,
       role: params.role,
       scheme: params.scheme,
@@ -323,6 +394,7 @@ export class SentryController {
 
   public async importKeys(params: {
     entries: Array<{ label: string; secretKey: string }>;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -330,17 +402,26 @@ export class SentryController {
     const scope = this.host.captureScope();
     return this.mutex.runExclusive(async () => {
       this.assertCurrent(scope);
+      if (
+        params.ownerMaster !== undefined &&
+        (params.ownerMaster !== true ||
+          params.role !== 'owner' ||
+          params.scheme !== 'shrincs-sha256')
+      )
+        throw new Error('An owner master requires the PQ owner role');
+      const network = getSentryNetwork(scope.network);
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
         (secretKey) => {
           const pair = syscoinUtils.bitcoinjs.ECPair.fromWIF(
             secretKey,
-            syscoinUtils.syscoinNetworks[getSentryNetwork(scope.network)]
+            syscoinUtils.syscoinNetworks[network]
           );
           if (!pair.privateKey) throw new Error('Unsupported key');
           return Buffer.from(pair.privateKey).toString('hex');
-        }
+        },
+        params.ownerMaster
       );
       const seed = await this.host.getSeed(params.password);
       this.assertCurrent(scope);
@@ -349,12 +430,26 @@ export class SentryController {
         let key: SentryAuthorityKey;
         try {
           key = await runSentryCrypto<SentryAuthorityKey>(
-            {
-              type: 'import',
-              role: params.role || 'operator',
-              scheme: params.scheme,
-              secretKey: entry.secretKey,
-            },
+            params.ownerMaster
+              ? {
+                  type: 'importOwnerMaster',
+                  ...(params.scheme === 'shrincs-sha256' && {
+                    scheme: params.scheme,
+                  }),
+                  secretKey: entry.secretKey,
+                  genesisHash:
+                    SENTRY_NETWORKS[getSentryNetwork(scope.network)]
+                      .genesisHash,
+                }
+              : {
+                  type: 'import',
+                  ...(params.scheme === 'shrincs-sha256' && {
+                    genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  }),
+                  role: params.role || 'operator',
+                  scheme: params.scheme,
+                  secretKey: entry.secretKey,
+                },
             () => this.assertCurrent(scope)
           );
         } catch {
@@ -364,6 +459,9 @@ export class SentryController {
           );
         }
         this.assertCurrent(scope);
+        await retireImportedSentryOwner(key, extensionSentryOwnerSlots(), () =>
+          this.assertCurrent(scope)
+        );
         keys.push({ label: entry.label, key });
       }
       const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
@@ -427,6 +525,9 @@ export class SentryController {
   }
   public prepareFeePsbt(transactionHex: string, origin: string) {
     return this.operations.prepareFeePsbt(transactionHex, origin);
+  }
+  public getFeeParents(id: string, transactionHex: string) {
+    return this.operations.getFeeParents(id, transactionHex);
   }
   public beginFeeSigning(id: string, transactionHex: string) {
     return this.operations.beginFeeSigning(id, transactionHex);

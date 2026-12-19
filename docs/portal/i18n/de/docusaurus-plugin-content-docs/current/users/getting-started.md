@@ -2,7 +2,7 @@
 title: Erste Schritte für Benutzer
 ---
 
-Pali ermöglicht es Ihnen, EVM-Konten, Syscoin-UTXO-Konten und modulare Smart Accounts in einer einzigen Erweiterung zu verwalten.
+Pali für EVM, Syscoin und Bitcoin
 
 ## Grundeinrichtung
 
@@ -29,17 +29,13 @@ Pali speichert Verbindungen pro Website. Sie können verschiedene Websites mit v
 
 ## EVM-Konten
 
-Verwenden Sie EVM-Konten für Ethereum-kompatible Chains, Rollux, Syscoin NEVM und Dapps, die ein Wallet-Verhalten wie bei MetaMask erwarten.
+Verbinde eine Website, wechsle das Netzwerk und rufe Guthaben oder Belege über `window.ethereum` ab.
 
 EVM-Dapps können Folgendes anfordern:
 
 - Kontozugriff
-- Transaktionen
-- persönliche Signaturen
-- Signaturen für strukturierte Daten
 - Anfragen zum Beobachten von Token
 - Anfragen zum Hinzufügen oder Wechseln einer Chain
-- Anfragen für gebündelte Aufrufe
 
 Informationen zum Finden und Hinzufügen von Vermögenswerten finden Sie unter [Token-Erkennung und Explorer-APIs](./token-discovery-and-explorer-apis). Die Anleitung behandelt den manuellen Import, unterstützte API-Formate, Netzwerkeinstellungen und die Zugriffsbeschränkungen der Anbieter.
 
@@ -47,6 +43,4 @@ Informationen zum Finden und Hinzufügen von Vermögenswerten finden Sie unter [
 
 Verwenden Sie UTXO-Konten für Syscoin UTXO und Bitcoin-artige Transaktionsabläufe. UTXO-Dapps können xpub-bezogene Zustandsdaten, Wechselgeldadressen, PSBT-Signaturen und das Senden von Transaktionen anfordern.
 
-## Smart Accounts
-
-Smart Accounts sind Vertragskonten, die von Modulen kontrolliert werden. Pali kann Konten erstellen, die von einem von der Wallet kontrollierten ECDSA-Validator oder einer gemeinsam verwalteten Richtlinie kontrolliert werden. Sie eignen sich für Dapp-Onboarding, gebündelte Aktionen und Guardian-Recovery. Einige Smart Accounts sind bis zu ihrer ersten Deployment-Transaktion kontrafaktisch.
+[Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

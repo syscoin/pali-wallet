@@ -123,7 +123,7 @@ test('connection account Copy supports keyboard activation without changing sele
           .click();
         await expect(wallet!.page).toHaveURL(/#\/settings\/account\/new$/);
         await wallet!.page.locator('#account-name-input').fill(secondLabel);
-        await wallet!.page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await wallet!.page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

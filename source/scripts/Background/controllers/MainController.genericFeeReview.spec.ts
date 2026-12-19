@@ -50,7 +50,7 @@ const transaction = snapshotPreparedEvmTransaction({
 const context = {
   account: { id: 0, type: KeyringAccountType.HDAccount, address },
   chainId: 57,
-  rpcUrl: 'https://rpc.invalid',
+  rpcUrl: 'https://rpc.syscoin.org',
   slip44: 60,
   sessionGeneration: 1,
 };
@@ -174,36 +174,18 @@ function fixture(failure: Error) {
 
 afterEach(() => jest.restoreAllMocks());
 
-it('a raw error after entering SDK stays unknown through the outer consumed-review route', async () => {
+it('a legacy generic review cannot reach the SDK', async () => {
   const f = fixture(new Error('response timed out'));
   await expect(f.submit()).rejects.toMatchObject({
-    transactionNotBroadcast: false,
+    transactionNotBroadcast: true,
   });
-  expect(f.send).toHaveBeenCalledTimes(1);
+  expect(f.send).not.toHaveBeenCalled();
   expect(clearTransactionNavigationState).not.toHaveBeenCalled();
 });
 
-it('uses one generic admission for nonce and affordability after signing', async () => {
+it('a bound generic approval cannot start a wallet signing lifecycle', async () => {
   const f = fixture(new Error('stop after binding'));
   f.bind();
-  const records = {
-    captureSession: (session: unknown) => session,
-    autoNonceAcceptance: { track: () => () => undefined },
-    withReplayAdmission: jest.fn(
-      async (_session, _identity, admit, _preceding, preflight) => {
-        await preflight.run('owned', () => ({ owner: 'owned' }));
-        return admit();
-      }
-    ),
-  };
-  f.wallet.getRetainedEvmRecords = () => records;
-  f.wallet.captureFreshEvmRead = () => ({
-    keyring: f.keyring,
-    network: { url: context.rpcUrl },
-  });
-  const duplicatePlan = jest
-    .spyOn(f.wallet, 'inspectOrdinaryEvmNonce')
-    .mockRejectedValue(new Error('Duplicate nonce plan'));
   const unsigned = Transaction.from({
     type: 2,
     chainId: 57,
@@ -215,35 +197,22 @@ it('uses one generic admission for nonce and affordability after signing', async
     maxPriorityFeePerGas: 1,
     data: transaction.data,
   });
-  const lifecycle = f.wallet.captureEvmSignedSubmission(f.keyring, {
-    account: context.account,
-    network: { kind: 'ethereum', chainId: 57, slip44: 60, url: context.rpcUrl },
-    operation: 'send',
-    walletNonce: nonce,
-    review: { id: 'review-one', unsignedHash: unsigned.unsignedHash },
-  });
-  await lifecycle.dispatchSigned(
-    {
-      hash: '0x' + '11'.repeat(32),
-      rawTransaction: unsigned.unsignedSerialized,
-      chainId: '57',
-      from: address,
-      nonce: 0,
-      context: {
-        operation: 'send',
-        network: {
-          kind: 'ethereum',
-          chainId: 57,
-          url: context.rpcUrl,
-          slip44: 60,
-        },
+  expect(() =>
+    f.wallet.captureEvmSignedSubmission(f.keyring, {
+      account: context.account,
+      network: {
+        kind: 'ethereum',
+        chainId: 57,
+        slip44: 60,
+        url: context.rpcUrl,
       },
-    },
-    async () => undefined,
-    async () => undefined
-  );
-  expect(f.dispatch).toHaveBeenCalledTimes(1);
-  expect(duplicatePlan).not.toHaveBeenCalled();
+      operation: 'send',
+      walletNonce: nonce,
+      review: { id: 'review-one', unsignedHash: unsigned.unsignedHash },
+    })
+  ).toThrow('post-quantum Frame account');
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
 });
 
 it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
@@ -256,9 +225,18 @@ it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
       vault: {
         ...state.vault,
         activeAccount: { id: 0, type },
-        accounts: { [type]: { 0: { address } } },
+        accounts: {
+          [type]: {
+            0: {
+              address,
+              isLedgerWallet: type === KeyringAccountType.Ledger,
+              isTrezorWallet: type === KeyringAccountType.Trezor,
+            },
+          },
+        },
       },
     } as any);
+    f.wallet.smartAccount = { assertExpectedExecutionContext: jest.fn() };
     const assertCurrent = jest.fn();
     f.wallet.captureFreshEvmRead = () => ({
       network: state.vault.activeNetwork,
@@ -273,7 +251,9 @@ it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
     const input = {
       from: address,
       to: transaction.to,
-      value: '0x0',
+      value: '0x1',
+      gasLimit: '21000',
+      gasPrice: '10',
       data: '0x',
     };
     await expect(
@@ -287,17 +267,6 @@ it.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
     expect(prepare.mock.calls[0][0]).not.toHaveProperty('nonce');
   }
 );
-
-it('an explicit SDK preflight refusal remains definitely unsent', async () => {
-  const f = fixture(
-    Object.assign(new Error('fee changed'), { transactionNotBroadcast: true })
-  );
-  await expect(f.submit()).rejects.toMatchObject({
-    transactionNotBroadcast: true,
-  });
-  expect(f.send).toHaveBeenCalledTimes(1);
-  expect(clearTransactionNavigationState).not.toHaveBeenCalled();
-});
 
 it('a changed envelope before invoking SDK is definitely unsent', async () => {
   const f = fixture(new Error('must not run'));

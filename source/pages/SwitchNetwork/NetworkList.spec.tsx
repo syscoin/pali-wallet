@@ -66,6 +66,8 @@ describe('network picker controls', () => {
       label: 'Same label',
       chainId: 57,
       kind: INetworkType.Syscoin,
+      slip44: 57,
+      utxoBackendChain: 'main',
       url: 'https://first.invalid',
     };
     mockState = {
@@ -77,6 +79,8 @@ describe('network picker controls', () => {
             5700: {
               ...first,
               chainId: 5700,
+              slip44: 1,
+              utxoBackendChain: 'test',
               url: 'https://second.invalid',
             },
           },

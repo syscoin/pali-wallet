@@ -14,17 +14,9 @@ Ethereum wallet이 `provider.request()`를 통해 사용하는 표준 JavaScript
 
 dapp이 `window.ethereum`에만 의존하지 않고 provider를 discover할 수 있게 하는 multi-wallet discovery standard입니다.
 
-## 스마트 계정
-
-스마트 계정은 ECDSA, SLH-DSA 또는 설치된 검증기를 조합한 임계값 정책으로 작업을 승인합니다.
-
 ## PSBT
 
 Partially Signed Bitcoin Transaction. UTXO transaction signing을 조율하기 위한 일반적인 format입니다.
-
-## Sponsor service
-
-Pali smart account execution을 위해 gas sponsorship, relay support 또는 required co-authorization을 제공할 수 있는 institution-operated service입니다.
 
 ## SPT
 
@@ -38,6 +30,8 @@ Unspent Transaction Output. Bitcoin-like chain과 Syscoin UTXO가 사용하는 a
 
 passkey의 기반이 되는 browser standard입니다. 사용자가 platform authenticator, hardware key 또는 synced passkey provider를 통해 cryptographic action을 승인할 수 있게 합니다.
 
-## SLH-DSA
+## Frame 트랜잭션
 
-로컬 서명자는 **SLH-DSA-SHA2-128-24**를 사용합니다. 이는 [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd) 초기 초안에서 제안된 서명 횟수 제한이 있는 실험적 프로필이며, FIPS 205에서 일반 용도로 승인된 매개변수 세트가 아닙니다. 호환 모듈이 배포되어 있고 필요한 로컬 키 또는 자격 증명을 사용할 수 있어야 합니다.
+Frame은 계정 승인, 수수료 납부, 실행을 분리합니다. Pali는 지원되는 네트워크에서 영수증을 조회할 수 있습니다. 이 버전에서는 보내기 화면, 주입된 공급자를 사용하는 dapp 또는 WalletConnect를 통해 공개 네트워크에서 Frame에 서명할 수 없습니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

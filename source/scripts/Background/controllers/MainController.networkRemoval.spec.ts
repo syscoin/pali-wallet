@@ -22,6 +22,7 @@ jest.mock('utils/storageAPI', () => ({
 
 import { webcrypto } from 'crypto';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import store from 'state/store';
 import vaultCache from 'state/vaultCache';
 import vaultGlobalReducer from 'state/vaultGlobal';
@@ -36,17 +37,19 @@ import { chromeStorage } from 'utils/storageAPI';
 import MainController from './MainController';
 
 const target = {
-  chainId: 999,
+  chainId: 5700,
   currency: 'TEST',
   kind: INetworkType.Syscoin,
   label: 'Custom test chain',
   slip44: 1,
+  utxoBackendChain: 'test',
   url: 'https://target.example',
 };
 const source = {
   ...target,
   chainId: 57,
   slip44: 57,
+  utxoBackendChain: 'main',
   url: 'https://source.example',
 };
 const removeTarget = (wallet: MainController) =>
@@ -101,7 +104,7 @@ describe('network removal cannot delete a switching or active vault', () => {
         activeSlip44: 57,
         networkStatus: 'idle',
         isSwitchingAccount: false,
-        networks: { syscoin: { 57: source, 999: target }, ethereum: {} },
+        networks: { syscoin: { 57: source, 5700: target }, ethereum: {} },
       },
     };
     persisted = new Map([
@@ -230,7 +233,7 @@ describe('network removal cannot delete a switching or active vault', () => {
         network = { ...source, url: 'https://stale.example' };
       if (condition === 'last owner of active slip44') {
         network = { ...target, slip44: 57 };
-        state.vaultGlobal.networks.syscoin[999] = network;
+        state.vaultGlobal.networks.syscoin[5700] = network;
         delete state.vaultGlobal.networks.syscoin[57];
       }
       const before = JSON.stringify(state);
@@ -252,7 +255,10 @@ describe('network removal cannot delete a switching or active vault', () => {
   it.each([undefined, 'https://replacement.example'])(
     'rejects a reviewed registration when the worker now sees endpoint %s',
     async (url) => {
-      const reviewed = { ...target, kind: INetworkType.Ethereum, slip44: 60 };
+      const reviewed = {
+        ...createExtensionEvmNetworks()[5700],
+        kind: INetworkType.Ethereum,
+      };
       if (url) {
         state.vaultGlobal.networks.ethereum[reviewed.chainId] = {
           ...reviewed,
@@ -287,7 +293,7 @@ describe('network removal cannot delete a switching or active vault', () => {
       });
     const removing = removeTarget(wallet);
     await deleting;
-    expect(state.vaultGlobal.networks.syscoin[999]).toBe(target);
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBe(target);
     expect(wallet.keyrings.get(1)).toBe(targetKeyring);
     await expect(wallet.setActiveNetwork(target)).rejects.toThrow(
       'Network removal'
@@ -301,7 +307,7 @@ describe('network removal cannot delete a switching or active vault', () => {
     await removing;
     expect(persisted.has('state-vault-1')).toBe(false);
     expect(persisted.has('state-vault-1-passkey-profile')).toBe(false);
-    expect(state.vaultGlobal.networks.syscoin[999]).toBeUndefined();
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBeUndefined();
     expect(wallet.keyrings.has(1)).toBe(false);
     expect(wallet.keyrings.get(57)).toBe(sourceKeyring);
     expect(state.vault.accounts.HDAccount[7].address).toBe('source-account');
@@ -338,13 +344,12 @@ describe('network removal cannot delete a switching or active vault', () => {
                 networkRegistrationFingerprint(target)
               )
             : wallet.addCustomRpc({
-                ...target,
+                ...createExtensionEvmNetworks()[1],
                 kind: INetworkType.Ethereum,
-                chainId: 123,
               });
         await expect(mutation).rejects.toThrow('Network removal');
-        expect(state.vaultGlobal.networks.syscoin[999]).toBe(target);
-        expect(state.vaultGlobal.networks.ethereum[123]).toBeUndefined();
+        expect(state.vaultGlobal.networks.syscoin[5700]).toBe(target);
+        expect(state.vaultGlobal.networks.ethereum[1]).toBeUndefined();
         expect(
           wallet.evmAssetsController.detectCoinGeckoIds
         ).not.toHaveBeenCalled();
@@ -361,9 +366,8 @@ describe('network removal cannot delete a switching or active vault', () => {
       () => new Promise((resolve) => (resolveMetadata = resolve))
     );
     const adding = wallet.addCustomRpc({
-      ...target,
+      ...createExtensionEvmNetworks()[1],
       kind: INetworkType.Ethereum,
-      chainId: 123,
     });
     const addOutcome = adding.then(
       () => 'added',
@@ -387,7 +391,7 @@ describe('network removal cannot delete a switching or active vault', () => {
     try {
       resolveMetadata({ coingeckoId: 'test' });
       expect(await addOutcome).toMatch(/Network removal/);
-      expect(state.vaultGlobal.networks.ethereum[123]).toBeUndefined();
+      expect(state.vaultGlobal.networks.ethereum[1]).toBeUndefined();
       expect(wallet.saveWalletState).not.toHaveBeenCalled();
     } finally {
       release();
@@ -450,9 +454,9 @@ describe('network removal cannot delete a switching or active vault', () => {
       const removing = removeTarget(wallet);
       const rejected = expect(removing).rejects.toThrow('Network changed');
       await flush();
-      if (kind === 'deleted') delete state.vaultGlobal.networks.syscoin[999];
+      if (kind === 'deleted') delete state.vaultGlobal.networks.syscoin[5700];
       else
-        state.vaultGlobal.networks.syscoin[999] = {
+        state.vaultGlobal.networks.syscoin[5700] = {
           ...target,
           ...(kind === 'RPC changed'
             ? { url: 'https://replacement.example' }
@@ -535,13 +539,13 @@ describe('network removal cannot delete a switching or active vault', () => {
       expect.any(Function)
     );
     expect(wallet.keyrings.get(1)).toBe(targetKeyring);
-    expect(state.vaultGlobal.networks.syscoin[999]).toBe(target);
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBe(target);
     expect(vaultCache.clearSlip44FromCache).not.toHaveBeenCalled();
     fail = false;
     await removeTarget(wallet);
     expect(persisted.has('state-vault-1')).toBe(false);
     expect(persisted.has('state-vault-1-passkey-profile')).toBe(false);
-    expect(state.vaultGlobal.networks.syscoin[999]).toBeUndefined();
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBeUndefined();
     expect(wallet.keyrings.has(1)).toBe(false);
     expect(chromeStorage.setItems).toHaveBeenCalledTimes(2);
   });
@@ -552,11 +556,11 @@ describe('network removal cannot delete a switching or active vault', () => {
       .mockRejectedValueOnce(Error('Storage unavailable'));
     await expect(removeTarget(wallet)).rejects.toThrow('Storage unavailable');
     expect(wallet.keyrings.get(1)).toBe(targetKeyring);
-    expect(state.vaultGlobal.networks.syscoin[999]).toBe(target);
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBe(target);
     expect(wallet.saveWalletState).not.toHaveBeenCalled();
     expect(wallet.isRemovingNetwork).toBe(false);
     await removeTarget(wallet);
-    expect(state.vaultGlobal.networks.syscoin[999]).toBeUndefined();
+    expect(state.vaultGlobal.networks.syscoin[5700]).toBeUndefined();
   });
 
   it('finishes old deletion before a reset can persist a replacement vault', async () => {

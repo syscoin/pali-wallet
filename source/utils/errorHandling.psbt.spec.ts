@@ -34,6 +34,18 @@ describe('PSBT signing errors', () => {
       new Error('Wallet signing context changed'),
       'transactions.psbtSigningContextChanged',
     ],
+    [{ code: 'UTXO_FEE_RATE_EXCEEDED' }, 'send.utxoEffectiveFeeTooHigh'],
+    [
+      new Error(
+        'Transaction fee exceeds the wallet safety limit. Lower the fee and try again.'
+      ),
+      'send.utxoEffectiveFeeTooHigh',
+    ],
+    [{ code: 'PAYMENT_HISTORY_PENDING' }, 'send.paymentHistoryPending'],
+    [
+      new Error('Checking SYS change history. Refresh to continue.'),
+      'send.paymentHistoryPending',
+    ],
     [{ code: 'UTXO_NETWORK_CATCHING_UP' }, 'send.networkCatchingUp'],
     [
       new Error(

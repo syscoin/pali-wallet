@@ -60,8 +60,9 @@ function ResetActivity({ accountLabel, target, onBack }: {
   </Screen></SafeAreaView>;
 }
 
-export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, onConnections, onInfrastructure, activityReset, notifications, notificationReturn, onLock, onUpdate, onBack, navigation, backupRequired = false, onBackup }: {
-  accountLabel: string; watchOnly: boolean; navigation?: ShellLeafNavigation; onSecurity?: () => void; onAutoLock?: () => void; onConnections?: () => void; onInfrastructure?: () => void; onLock(): void; onUpdate?(): void; onBack(): void;
+export function RealSettings({ accountLabel, watchOnly, guardianHd, onSecurity, onAutoLock, onConnections, activityReset, notifications, notificationReturn, onLock, onUpdate, onBack, navigation, backupRequired = false, onBackup }: {
+  accountLabel: string; watchOnly: boolean; navigation?: ShellLeafNavigation; onSecurity?: () => void; onAutoLock?: () => void; onConnections?: () => void; onLock(): void; onUpdate?(): void; onBack(): void;
+  guardianHd?: import('./NativeGuardianHd').GuardianEntry;
   backupRequired?: boolean; onBackup?(): void;
   activityReset?: ActivityResetTarget;
   notifications?: NotificationSettingsTarget;
@@ -85,7 +86,7 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
     : t(alertsEnabled && notificationState.permission === 'granted' ? 'components.enabled' : 'components.disabled');
   const currencyValue = currency.status === 'ready' ? `${currencyFlag(currency.currency)} ${currency.currency.toUpperCase()}`
     : t(currency.status === 'loading' ? 'buttons.loading' : 'settings.unavailable');
-  const [opened, setOpened] = useState<Readonly<{ leaf: 'about' | 'updates' | 'currency' | 'activity' | 'language' | 'notifications'; scope?: string }> | null>(null);
+  const [opened, setOpened] = useState<Readonly<{ leaf: 'guardian-hd' | 'private-zksys' | 'about' | 'updates' | 'currency' | 'activity' | 'language' | 'notifications'; scope?: string }> | null>(null);
   const languageOwner = useRef<typeof opened>(null);
   const notificationsOwner = useRef<typeof opened>(null);
   const returned = useRef<NotificationReturn | null>(null);
@@ -100,11 +101,26 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
     }
     return () => { current = false; };
   }, [notificationReturn, notifications]);
-  const leaf = opened?.leaf === 'activity' && opened.scope !== activityReset?.scope || opened?.leaf === 'notifications' && opened.scope !== notifications?.scope ? null : opened?.leaf ?? null;
+  const guardian = watchOnly ? undefined : guardianHd;
+  const leaf = opened?.leaf === 'guardian-hd' && opened.scope !== guardian?.scope ||
+    opened?.leaf === 'activity' && opened.scope !== activityReset?.scope || opened?.leaf === 'notifications' && opened.scope !== notifications?.scope ? null : opened?.leaf ?? null;
   const back = () => { notifications?.cancelPermissionReturn?.(); languageOwner.current = null; notificationsOwner.current = null; if (leaf === 'updates' || leaf === 'activity') setOpened({ leaf: 'about' }); else if (leaf) setOpened(null); else onBack(); };
   useLayoutEffect(() => () => { languageOwner.current = null; notificationsOwner.current = null; }, []);
   useLayoutEffect(() => navigation?.registerBack(() => { back(); return true; }));
   useLayoutEffect(() => { navigation?.setImmersive(leaf !== null); return () => navigation?.setImmersive(false); }, [navigation, leaf]);
+  const showPrivateFrames = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && !watchOnly;
+  if (leaf === 'guardian-hd' && guardian) {
+    // Load the authenticated host only from an eligible wallet's Settings.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { NativeGuardianHd } = require('./NativeGuardianHd') as typeof import('./NativeGuardianHd');
+    return <NativeGuardianHd key={guardian.scope} open={guardian.open} onBack={back} />;
+  }
+  if (showPrivateFrames && leaf === 'private-zksys') {
+    // Release bundles omit the development profile and its host.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { PrivateZksysProfile } = require('./PrivateZksysProfile') as typeof import('./PrivateZksysProfile');
+    return <PrivateZksysProfile onBack={back} />;
+  }
   if (leaf === 'about') return <HelpAbout onBack={back} onUpdates={() => setOpened({ leaf: 'updates' })} onResetActivity={activityReset ? () => setOpened({ leaf: 'activity', scope: activityReset.scope }) : undefined} resetUtxoActivity={activityReset?.utxo} />;
   if (leaf === 'updates') return <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
     <Screen footer={<Button title={t('mobile.common.done')} variant="secondary" onPress={back} />}>
@@ -123,10 +139,12 @@ export function RealSettings({ accountLabel, watchOnly, onSecurity, onAutoLock, 
   }>
     <Header title={t('mobile.settings.title')} subtitle={accountLabel} onBack={navigation ? undefined : onBack} />
     {backupRequired && onBackup && <WalletBackupBadge onPress={onBackup} />}
-    {(onSecurity || onConnections || onInfrastructure) && <Card>
-      {onSecurity && <Row title={t('mobile.settings.securityTitle')} subtitle={t('mobile.settings.securitySubtitle')} icon="shield" onPress={onSecurity} dense last={!onConnections && !onInfrastructure} />}
-      {onConnections && <Row title={t('mobile.tools.connections')} subtitle={t('mobile.tools.connectionsBody')} icon="globe" onPress={onConnections} dense last={!onInfrastructure} />}
-      {onInfrastructure && <Row title={t('settings.smartAccountInfrastructure')} subtitle={t('settings.smartAccountInfrastructureCheckStatus')} icon="shield" onPress={onInfrastructure} dense last />}
+    {(guardian || showPrivateFrames || onSecurity || onConnections) && <Card>
+      {guardian && <Row title={t('mobile.settings.guardianTitle')} subtitle={t('mobile.settings.guardianSubtitle')}
+        icon="shield" dense onPress={() => setOpened({ leaf: 'guardian-hd', scope: guardian.scope })} />}
+      {showPrivateFrames && <Row title="zkSYS Frames" subtitle="Private node preview" icon="shield" dense onPress={() => setOpened({ leaf: 'private-zksys' })} />}
+      {onSecurity && <Row title={t('mobile.settings.securityTitle')} subtitle={t('mobile.settings.securitySubtitle')} icon="shield" onPress={onSecurity} dense last={!onConnections} />}
+      {onConnections && <Row title={t('mobile.tools.connections')} subtitle={t('mobile.tools.connectionsBody')} icon="globe" onPress={onConnections} dense last />}
     </Card>}
     <Card>
       {notifications && <Row title={t('mobile.notifications.title')} subtitle={notificationValue} icon="activity" onPress={() => {

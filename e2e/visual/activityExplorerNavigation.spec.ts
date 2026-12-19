@@ -4,11 +4,6 @@ import fs from 'fs';
 import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
-import {
-  getPaliInfrastructureContracts,
-  PALI_CREATE2_DEPLOYER_ADDRESS,
-  PALI_MULTICALL3_CANONICAL_ADDRESS,
-} from '../../source/utils/smartAccount/deployment';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -21,7 +16,7 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const LABEL = 'Activity Explorer Fixture';
 const EXPLORER = 'https://activity-explorer.synthetic.invalid';
 const ROOT_EXPLORER = `${EXPLORER}/public/`;
@@ -121,24 +116,15 @@ test('Activity explorer navigation preserves a normally saved custom-network que
       fixture,
       server.url
     );
-    const rpc = `${server.url}/activity-rpc`;
+    const rpc = 'https://rpc.tanenbaum.io';
     const knownAccounts = fixture.evmAddresses.map((value) =>
       value.toLowerCase()
     );
-    const knownCodeTargets = new Set(
-      [
-        ...fixture.evmAddresses,
-        ...getPaliInfrastructureContracts(CHAIN_ID).map(
-          (contract) => contract.address
-        ),
-        PALI_CREATE2_DEPLOYER_ADDRESS,
-        PALI_MULTICALL3_CANONICAL_ADDRESS,
-      ].map((value) => value.toLowerCase())
-    );
-    await wallet.context.route(`${rpc}**`, async (route) => {
+    const knownCodeTargets = new Set(knownAccounts);
+    await wallet.context.route(rpc + '/', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.href === rpc && request.method() === 'OPTIONS')
+      if (url.href === rpc + '/' && request.method() === 'OPTIONS')
         return route.fulfill({
           status: 204,
           headers: {
@@ -147,7 +133,7 @@ test('Activity explorer navigation preserves a normally saved custom-network que
             'access-control-allow-methods': 'POST, OPTIONS',
           },
         });
-      if (url.href !== rpc || request.method() !== 'POST') {
+      if (url.href !== rpc + '/' || request.method() !== 'POST') {
         deniedRequests.push(`custom-rpc:${request.method()}:${url.pathname}`);
         return route.abort('blockedbyclient');
       }
@@ -347,13 +333,16 @@ test('Activity explorer navigation preserves a normally saved custom-network que
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.ensureOnHome();
         const before = await publicMetadata(page);
-        expect(before.live).toBeNull();
-        expect(before.saved).toBeNull();
         expect(before.account.id).toBe(0);
         expect(before.account.address).toMatch(/^0x[0-9a-f]{40}$/i);
         expect(before.account.address.toLowerCase()).toBe(knownAccounts[0]);
         address = before.account.address;
         observations.before = before;
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+        const removed = await publicMetadata(page);
+        expect(removed.live).toBeNull();
+        expect(removed.saved).toBeNull();
         await wallet!.gotoRoute('#/settings/networks/custom-rpc');
         await expect(
           page.getByRole('combobox', { name: en.settings.label, exact: true })

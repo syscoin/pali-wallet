@@ -171,4 +171,39 @@ describe('shared approval classification', () => {
       }
     }
   );
+
+  it('keeps noncanonical approval-selector calls in the generic raw-data review', async () => {
+    const data =
+      '0x095ea7b3' +
+      defaultAbiCoder.encode(['address', 'uint256'], [TARGET, 0]).slice(2);
+    const badCalls = [
+      data + '00',
+      data + '00'.repeat(32),
+      data.slice(0, 10) + '01' + data.slice(12),
+      '0xa22cb465' +
+        defaultAbiCoder.encode(['address', 'uint256'], [TARGET, 2]).slice(2),
+    ];
+    const lookup = jest.spyOn(validations, 'getContractType');
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    try {
+      for (const call of badCalls) {
+        expect(
+          await decodeTransactionData(
+            { from: SMART_ACCOUNT, to: TARGET, data: call },
+            {}
+          )
+        ).toEqual({
+          method: 'Contract Interaction',
+          types: [],
+          inputs: [],
+          names: [],
+        });
+      }
+      expect(lookup).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
 });

@@ -21,27 +21,16 @@ title: 特性差异和限制
 
 ## EIP-5792 状态
 
-- `wallet_sendCalls` 已实现。
 - `wallet_getCapabilities` 已实现。
 - `wallet_getCallsStatus` 已实现；未知 bundle id 以错误 `5730` 失败。
 - `wallet_showCallsStatus` 已实现，会在钱包弹窗中显示批量状态。
-
-## 原子性
-
-- 用户批准或拒绝整个批次，无法取消单个调用。Pali 智能账户可通过一次账户执行处理该批次。
-- 普通 EOA 批量调用是顺序的钱包发送，不应被视为真正的 atomic execution。
 
 ## 订阅
 
 不支持 `eth_subscribe` 和 `eth_unsubscribe`。请使用专用 WebSocket RPC provider 进行实时链订阅。
 
-## 智能账户
-
-- 网络必须支持账户所需的工厂和模块。
-- `wallet_sendCalls` 不支持部署合约。
-- `policyText` 是钱包元数据和显示文本，不是链上执行。
-- 当前智能账户执行使用 wallet-paid gas，除非未来 capability 明确报告 sponsorship。
-
 ## Iframe
 
 Pali 会将 provider 注入顶层页面，而不是 iframe。
+
+[Frame 与守护人提醒](../users/frames-and-guardians.md)

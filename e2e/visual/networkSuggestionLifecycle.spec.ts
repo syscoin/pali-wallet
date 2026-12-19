@@ -23,7 +23,7 @@ const EVM_LABEL = 'Explorer Origin';
 const EVM_CHAIN_ID = 31337123;
 const EVM_RPC = 'https://explorer-origin-rpc.synthetic.invalid';
 const OLD_EXPLORER = 'https://old-evm-explorer.synthetic.invalid/';
-const LITECOIN_RPC = 'https://ltc-wusa1.edge.app';
+const BITCOIN_RPC = 'https://btc-wusa1.edge.app/';
 
 const publicNetworkState = (page: Page) =>
   page.evaluate(async () => {
@@ -50,8 +50,8 @@ const publicNetworkState = (page: Page) =>
         address: state.vault.accounts[ref.type][ref.id].address,
       },
       active: project(state.vault.activeNetwork),
-      live: project(state.vaultGlobal.networks.syscoin[2]),
-      saved: project(saved.state?.vaultGlobal?.networks?.syscoin?.[2]),
+      live: project(state.vaultGlobal.networks.syscoin[0]),
+      saved: project(saved.state?.vaultGlobal?.networks?.syscoin?.[0]),
     };
   });
 
@@ -136,7 +136,7 @@ async function suggestionContrast(target: Locator) {
   return { ...colors, ratios };
 }
 
-test('network suggestions reset reopened typeahead and do not carry an EVM explorer into Litecoin', async ({}, info) => {
+test('network suggestions reset reopened typeahead and do not carry an EVM explorer into Bitcoin', async ({}, info) => {
   test.setTimeout(120_000);
   expect(info.config.workers).toBe(1);
   expect(info.retry).toBe(0);
@@ -147,8 +147,8 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
   );
   const runtime = extensionEvidence();
   expect(runtime.sourceRevision).toBe(process.env.PALI_TEST_DAPP_REVISION);
-  const litecoin = coins.find((coin) => coin.name === 'Litecoin');
-  expect(litecoin?.slip44).toBe(2);
+  const bitcoin = coins.find((coin) => coin.name === 'Bitcoin');
+  expect(bitcoin?.slip44).toBe(0);
   const previous = { ...E2E_CONFIG };
   let server: Awaited<ReturnType<typeof startUtxoFixtureServer>> | undefined;
   let wallet: PaliWallet | undefined;
@@ -171,11 +171,13 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
       explorers: [{ name: 'Previous EVM explorer', url: OLD_EXPLORER }],
     },
   ]);
-  const blockbookProof = blockbookRegistrationProof('Litecoin');
+  const blockbookProof = blockbookRegistrationProof('Bitcoin');
   const readProof = (step: string) =>
     [...blockbookProof.keys()].every((pathname) =>
       reads.some(
-        (read) => read.phase === step && read.url === LITECOIN_RPC + pathname
+        (read) =>
+          read.phase === step &&
+          read.url === new URL(pathname, BITCOIN_RPC).href
       )
     );
   try {
@@ -263,7 +265,7 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
         body: JSON.stringify(Array.isArray(payload) ? replies : replies[0]),
       });
     });
-    await wallet.context.route(LITECOIN_RPC + '/**', async (route) => {
+    await wallet.context.route(BITCOIN_RPC + '**', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       if (
@@ -305,6 +307,7 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
         await wallet!.ensureOnHome();
+        await wallet!.removeInactiveNetwork('Bitcoin');
         initial = await publicNetworkState(page);
         expect(initial.active).toMatchObject({
           kind: 'syscoin',
@@ -467,9 +470,9 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
       }
     );
     await wallet.step(
-      'network-suggestions: select installed Litecoin and clear the previous EVM explorer',
+      'network-suggestions: select installed Bitcoin and clear the previous EVM explorer',
       async () => {
-        phase = 'litecoin-suggestion';
+        phase = 'bitcoin-suggestion';
         const toggle = page.getByRole('switch', {
           name: en.settings.networkFamilyLabel.replace('{{family}}', 'Syscoin'),
           exact: true,
@@ -481,22 +484,22 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
           name: en.settings.label,
           exact: true,
         });
-        await input.fill('Litecoin');
-        const litecoinOption = page.getByRole('option').filter({
-          has: page.getByText('Litecoin', { exact: true }),
+        await input.fill('Bitcoin');
+        const bitcoinOption = page.getByRole('option').filter({
+          has: page.getByText('Bitcoin', { exact: true }),
         });
-        await expect(litecoinOption).toHaveCount(1);
-        await litecoinOption.click();
-        await expect(input).toHaveValue('Litecoin');
+        await expect(bitcoinOption).toHaveCount(1);
+        await bitcoinOption.click();
+        await expect(input).toHaveValue('Bitcoin');
         await expect(page.locator('#rpc_explorer')).toHaveValue('');
-        await expect(page.locator('#rpc_url')).toHaveValue(LITECOIN_RPC);
-        await expect(page.locator('#rpc_chainId')).toHaveValue('2');
-        await expect(page.locator('#rpc_symbol')).toHaveValue('LTC');
+        await expect(page.locator('#rpc_url')).toHaveValue(BITCOIN_RPC);
+        await expect(page.locator('#rpc_chainId')).toHaveValue('0');
+        await expect(page.locator('#rpc_symbol')).toHaveValue('BTC');
         await expect(
           page.getByRole('button', { name: en.buttons.save, exact: true })
         ).toBeEnabled();
         await expect.poll(() => readProof(phase)).toBe(true);
-        observations.litecoinSuggestion = {
+        observations.bitcoinSuggestion = {
           explorer: await page.locator('#rpc_explorer').inputValue(),
           url: await page.locator('#rpc_url').inputValue(),
           chainId: await page.locator('#rpc_chainId').inputValue(),
@@ -506,23 +509,23 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
       }
     );
     await wallet.step(
-      'network-suggestions: save Litecoin with its validated Blockbook explorer fallback',
+      'network-suggestions: save Bitcoin with its validated Blockbook explorer fallback',
       async () => {
-        phase = 'litecoin-save';
+        phase = 'bitcoin-save';
         await page
           .getByRole('button', { name: en.buttons.save, exact: true })
           .click();
         await expect(page).toHaveURL(/#\/home$/);
         expect(readProof(phase)).toBe(true);
         const expected = {
-          chainId: 2,
-          currency: 'ltc',
+          chainId: 0,
+          currency: 'btc',
           default: false,
-          explorer: LITECOIN_RPC,
+          explorer: BITCOIN_RPC,
           kind: 'syscoin',
-          label: 'Litecoin',
-          slip44: 2,
-          url: LITECOIN_RPC,
+          label: 'Bitcoin',
+          slip44: 0,
+          url: BITCOIN_RPC,
           utxoBackendChain: 'main',
         };
         await expect
@@ -553,9 +556,9 @@ test('network suggestions reset reopened typeahead and do not carry an EVM explo
             .update(fs.readFileSync(info.file))
             .digest('hex'),
           catalogue: {
-            name: litecoin?.name,
-            slip44: litecoin?.slip44,
-            firstBlockbook: litecoin?.blockchainLink?.url?.[0],
+            name: bitcoin?.name,
+            slip44: bitcoin?.slip44,
+            firstBlockbook: bitcoin?.blockchainLink?.url?.[0],
           },
           chainlistWireSha256: createHash('sha256')
             .update(chainlistWire)

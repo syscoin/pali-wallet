@@ -371,13 +371,13 @@ test('Your Keys distinguishes a signing WIF public address from an HD xpub witho
       'onboard a disposable HD account through ordinary UI',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         await expect
           .poll(() => publicSelection(page))
           .toMatchObject({
-            ref: { type: 'HDAccount', id: 0 },
-            account: { xpub: fixture.utxo.userXpub, isImported: false },
+            ref: { type: 'Imported', id: 0 },
+            account: { xpub: fixture.utxo.userXpub, isImported: true },
             network: { kind: 'syscoin', chainId: 5700 },
             switching: false,
           });

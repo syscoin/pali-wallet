@@ -26,6 +26,7 @@ export interface StoragePolicy {
 }
 export interface NativeStoragePorts {
   policy: StoragePolicy;
+  clearRemovedWalletHistory?(): Promise<void>;
   keyStore: {
     get(): Promise<string | null>;
     set(value: string): Promise<void>;
@@ -155,7 +156,8 @@ export async function openWalletStorage(
       record.installationId,
       record.status === 'provisioning',
       ports.now,
-      ports.monotonicMilliseconds
+      ports.monotonicMilliseconds,
+      ports.clearRemovedWalletHistory
     );
     if (record.status === 'provisioning') {
       // An uncommitted bootstrap has never been exposed to an SDK authority.
@@ -178,6 +180,7 @@ export async function openWalletStorage(
       keyringStorage: owned.keyringStorage,
       signedRecords: owned.signedRecords,
       utxoSignedRecords: owned.utxoSignedRecords,
+      paymentHistoryCheckpoint: (wallet: string) => owned.paymentHistoryCheckpoint(wallet),
       sentryNodes: owned.sentryNodes,
       sentryKeys: owned.sentryKeys,
       authGuard: owned.authGuard,
@@ -225,6 +228,7 @@ export async function openWalletStorage(
 type OrphanStoragePorts = Readonly<{
   policy: Pick<StoragePolicy, 'acquire' | 'inspect' | 'release'>;
   keyStore: Pick<NativeStoragePorts['keyStore'], 'get'>;
+  clearRemovedWalletHistory?(): Promise<void>;
 }>;
 
 /** Only a validated ready key without any database is eligible for explicit reset. */
@@ -290,6 +294,12 @@ export async function resetOrphanedWalletStorage(
     if (await ports.keyStore.get() !== raw) throw changed();
     check();
     deletionStarted = true;
+    if (ports.clearRemovedWalletHistory) {
+      await ports.clearRemovedWalletHistory();
+      check();
+      if ((await ports.policy.inspect(lease.token)).databaseExists !== false || await ports.keyStore.get() !== raw) throw changed();
+      check();
+    }
     await ports.keyStore.remove();
     if (await ports.keyStore.get() !== null) throw changed();
     check();

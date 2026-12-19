@@ -5,6 +5,8 @@ import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import { clickClosingPopup } from '../harness/dismissRejectedApproval';
 import {
+  bitcoinHdIdentifiers,
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -173,10 +175,12 @@ test('a failed type-switch permission removal cannot expose the target account a
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createIsolatedVaultFixture();
     routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
-      server.url
+      fixture,
+      server.url,
+      bitcoinHdRead()
     );
     const page = wallet.page;
     let targetAddress = '';
@@ -187,7 +191,9 @@ test('a failed type-switch permission removal cannot expose the target account a
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.ensureOnHome();
         targetAddress = (await projection(page, origin)).address;
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        // Keep the same HD slot on each network so revocation is handled by
+        // the permission middleware. Imported accounts retire during the switch.
+        await wallet!.switchNetwork('Bitcoin', 'UTXO');
         await wallet!.ensureOnHome();
       }
     );
@@ -201,7 +207,8 @@ test('a failed type-switch permission removal cannot expose the target account a
       expect(accounts).toEqual([state.address]);
       expect(state.liveGrant?.chain).toBe('syscoin');
       expect(state.savedGrant).toEqual(state.liveGrant);
-      expect(state.liveSlip44).toBe(1);
+      expect(state.address).toBe(bitcoinHdIdentifiers().address);
+      expect(state.liveSlip44).toBe(0);
       observations.original = state;
     });
     worker = wallet.context

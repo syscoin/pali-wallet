@@ -1,3 +1,4 @@
+import type { NativeNotificationCoordinator } from './coordinator.ts';
 import type { NativeNotificationScope, NotificationEnableOptions, NotificationRoute, NotificationSnapshot } from './types.ts';
 
 const unavailable = async (): Promise<void> => { throw new Error('Account alerts require a native device'); };
@@ -9,7 +10,7 @@ export const nativeActivityNotifications = {
   load: async () => undefined,
   enable: async (_scopes: readonly NativeNotificationScope[], _assertCurrent: () => void, _options: NotificationEnableOptions) => unavailable(),
   replaceScopes: async (_scopes: readonly NativeNotificationScope[]) => undefined,
-  replaceAccountTypes: async (_accountTypes: readonly string[], _scopes: readonly NativeNotificationScope[], _assertCurrent: () => void) => undefined,
+  replaceAccountTypes: async (..._args: Parameters<NativeNotificationCoordinator['replaceAccountTypes']>) => undefined,
   disableScope: async (_id: string) => undefined,
   disableOwner: async (_accountType: string, _accountId: string) => undefined,
   disableAll: async () => undefined,

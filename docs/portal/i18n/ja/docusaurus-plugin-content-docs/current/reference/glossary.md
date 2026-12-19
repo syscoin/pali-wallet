@@ -14,17 +14,9 @@ Ethereumウォレットが`provider.request()`を通じて使用する標準Java
 
 dappsが`window.ethereum`だけに依存せずにプロバイダーを検出できるようにする、マルチウォレットディスカバリー標準。
 
-## スマートアカウント
-
-スマートアカウントは ECDSA、SLH-DSA、またはインストール済みのバリデータを組み合わせたしきい値方式で承認します。
-
 ## PSBT
 
 Partially Signed Bitcoin Transaction。UTXOトランザクション署名を調整するための一般的な形式。
-
-## Sponsor service
-
-スマートアカウント実行に対してgasスポンサーシップ、リレーサポート、または必須の共同承認を提供できる、機関が運用するサービス。
 
 ## SPT
 
@@ -38,6 +30,8 @@ Unspent Transaction Output。Bitcoin風チェーンとSyscoin UTXOで使用さ�
 
 passkeysの背後にあるブラウザ標準。ユーザーはプラットフォーム認証器、ハードウェアキー、または同期済みpasskeyプロバイダーを通じて暗号操作を承認できます。
 
-## SLH-DSA
+## Frame トランザクション
 
-ローカル署名者は **SLH-DSA-SHA2-128-24** を使用します。これは [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd) 初期草案で提案された署名回数制限付きの実験的プロファイルであり、FIPS 205 で承認された汎用パラメーターセットではありません。互換モジュールのデプロイと、必要なローカル鍵または認証情報が必要です。
+Frame はアカウントの承認、手数料の支払い、実行を分けて処理します。Pali は対応ネットワークでレシートを取得できます。このバージョンでは、送信画面、注入されたプロバイダーを使う dapp、WalletConnect から公開ネットワーク用の Frame に署名することはできません。
+
+[Frame とガーディアン通知](../users/frames-and-guardians.md)

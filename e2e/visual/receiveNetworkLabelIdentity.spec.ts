@@ -1,24 +1,29 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import http from 'http';
 import path from 'path';
 import { QRCodeSVG } from 'qrcode.react';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
-import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
+import {
+  startUtxoFixtureServer,
+  UTXO_FIXTURE_SEED,
+} from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
 // Real Receive-context regression with a distinct-label healthy control.
@@ -26,7 +31,12 @@ import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 // fixture from the qualified header probe. No controller/store/runtime reply,
 // QR value, address, clock, or DOM state is replaced. A wrapper observes the
 // original native clipboard write; it does not substitute success or contents.
-const IDS = [5, 11155111] as const;
+const IDS = [1, 5700] as const;
+const RPC = {
+  1: 'https://ethereum-rpc.publicnode.com',
+  57: 'https://rpc.syscoin.org',
+  5700: 'https://rpc.tanenbaum.io',
+} as const;
 // Match useUtils.ts's existing module-wide success-message lifecycle. A toast
 // can leave the DOM before this interval ends; no application clock is changed.
 const COPY_SUCCESS_DEDUP_MS = 2000;
@@ -67,177 +77,76 @@ const BLACKLIST_FEEDS = new Map<string, unknown>([
   ],
 ]);
 
+const ETH_EXPLORER =
+  'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
 const requestKey = (url: URL) => {
   const query = new URLSearchParams(url.search);
   const address = query.get('address');
   if (address) query.set('address', address.toLowerCase());
+  const refresh = query.getAll('_pali_refresh');
+  if (
+    url.origin + url.pathname === ETH_EXPLORER &&
+    ['txlist', 'tokentx'].includes(query.get('action') || '') &&
+    refresh.length === 1 &&
+    /^\d+$/.test(refresh[0])
+  )
+    query.delete('_pali_refresh');
   query.sort();
   return `${url.origin}${url.pathname}${query.size ? `?${query}` : ''}`;
 };
 
-// The existing registration fixture's local endpoint boundary, extended only
-// with owner-bound ordinary account reads so each real switch can finish.
-async function startRegistrationFixture(owner: string) {
-  let origin = '';
-  const reads: Array<{ chainId: number; method: string; path: string }> = [];
-  const forbidden: string[] = [];
-  const blocked: string[] = [];
-  const rpcResult = (chainId: number, call: any): unknown | undefined => {
-    if (call?.jsonrpc !== '2.0' || !Array.isArray(call.params))
-      return undefined;
-    const params = call.params;
-    const ownAccountRead =
-      params.length === 2 &&
-      typeof params[0] === 'string' &&
-      params[0].toLowerCase() === owner.toLowerCase() &&
-      ['latest', 'pending'].includes(params[1]);
-    switch (call.method) {
-      case 'eth_chainId':
-        return params.length === 0 ? `0x${chainId.toString(16)}` : undefined;
-      case 'net_version':
-        return params.length === 0 ? String(chainId) : undefined;
-      case 'eth_blockNumber':
-        return params.length === 0 ? '0x1' : undefined;
-      case 'eth_gasPrice':
-      case 'eth_maxPriorityFeePerGas':
-        return params.length === 0 ? '0x3b9aca00' : undefined;
-      case 'eth_getBalance':
-      case 'eth_getTransactionCount':
-        return ownAccountRead ? '0x0' : undefined;
-      case 'eth_getCode':
-        return ownAccountRead ? '0x' : undefined;
-      case 'eth_getBlockByNumber':
-        return params.length === 2 &&
-          ['latest', '0x0', '0x1'].includes(params[0]) &&
-          (params[1] === false ||
-            (params[1] === true && ['0x0', '0x1'].includes(params[0])))
-          ? {
-              number: params[0] === '0x0' ? '0x0' : '0x1',
-              hash: '0x' + (params[0] === '0x0' ? '11' : '12').repeat(32),
-              parentHash: '0x' + (params[0] === '0x0' ? '00' : '11').repeat(32),
-              nonce: '0x0000000000000000',
-              timestamp: '0x1',
-              difficulty: '0x0',
-              gasLimit: '0x1c9c380',
-              gasUsed: '0x0',
-              miner: '0x' + '00'.repeat(20),
-              extraData: '0x',
-              transactions: [],
-              baseFeePerGas: '0x3b9aca00',
-            }
-          : undefined;
-      default:
-        return undefined;
-    }
-  };
-  const server = http.createServer((request, response) => {
-    const url = new URL(request.url || '/', origin || 'http://127.0.0.1');
-    const chainId =
-      url.origin === origin &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      IDS.find((id) => url.pathname === `/rpc-${id}`);
-    const headers = {
-      'content-type': 'application/json',
-      'access-control-allow-origin': '*',
-      'access-control-allow-headers': '*',
-      'access-control-allow-methods': 'POST, OPTIONS',
-    };
-    if (
-      request.method === 'GET' &&
-      url.origin === origin &&
-      url.pathname === '/' &&
-      !url.search &&
-      !url.username &&
-      !url.password &&
-      !url.hash
-    ) {
-      response.writeHead(200, headers).end('{}');
-      return;
-    }
-    if (chainId && request.method === 'OPTIONS' && !url.search) {
-      response.writeHead(204, headers).end();
-      return;
-    }
-    if (!chainId || request.method !== 'POST' || url.search) {
-      if (
-        request.method === 'GET' &&
-        url.origin === 'http://clients2.google.com' &&
-        url.pathname === '/time/1/current' &&
-        !url.username &&
-        !url.password &&
-        !url.hash &&
-        [...url.searchParams.keys()].every((key) =>
-          ['cup2key', 'cup2hreq'].includes(key)
-        )
-      )
-        blocked.push(`chromium-time-service ${request.url}`);
-      else forbidden.push(`${request.method} ${url.href}`);
-      response.writeHead(403, headers).end('{}');
-      return;
-    }
-    let body = '';
-    request.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > 65536) request.destroy();
-    });
-    request.on('end', () => {
-      try {
-        const payload = JSON.parse(body);
-        const calls = Array.isArray(payload) ? payload : [payload];
-        const replies = calls.map((call: any) => {
-          const result = rpcResult(chainId, call);
-          if (result === undefined) {
-            forbidden.push(String(call?.method));
-            return {
-              jsonrpc: '2.0',
-              id: call?.id,
-              error: {
-                code: -32601,
-                message: 'Read-only owner-scoped fixture',
-              },
-            };
+// Only read calls scoped to the synthetic account are accepted.
+const rpcResult = (
+  chainId: number,
+  owner: string,
+  call: any
+): unknown | undefined => {
+  if (call?.jsonrpc !== '2.0' || !Array.isArray(call.params)) return undefined;
+  const params = call.params;
+  const ownAccountRead =
+    params.length === 2 &&
+    typeof params[0] === 'string' &&
+    params[0].toLowerCase() === owner.toLowerCase() &&
+    ['latest', 'pending'].includes(params[1]);
+  switch (call.method) {
+    case 'eth_chainId':
+      return params.length === 0 ? `0x${chainId.toString(16)}` : undefined;
+    case 'net_version':
+      return params.length === 0 ? String(chainId) : undefined;
+    case 'eth_blockNumber':
+      return params.length === 0 ? '0x1' : undefined;
+    case 'eth_gasPrice':
+    case 'eth_maxPriorityFeePerGas':
+      return params.length === 0 ? '0x3b9aca00' : undefined;
+    case 'eth_getBalance':
+    case 'eth_getTransactionCount':
+      return ownAccountRead ? '0x0' : undefined;
+    case 'eth_getCode':
+      return ownAccountRead ? '0x' : undefined;
+    case 'eth_getBlockByNumber':
+      return params.length === 2 &&
+        ['latest', '0x0', '0x1'].includes(params[0]) &&
+        (params[1] === false ||
+          (params[1] === true && ['0x0', '0x1'].includes(params[0])))
+        ? {
+            number: params[0] === '0x0' ? '0x0' : '0x1',
+            hash: '0x' + (params[0] === '0x0' ? '11' : '12').repeat(32),
+            parentHash: '0x' + (params[0] === '0x0' ? '00' : '11').repeat(32),
+            nonce: '0x0000000000000000',
+            timestamp: '0x1',
+            difficulty: '0x0',
+            gasLimit: '0x1c9c380',
+            gasUsed: '0x0',
+            miner: '0x' + '00'.repeat(20),
+            extraData: '0x',
+            transactions: [],
+            baseFeePerGas: '0x3b9aca00',
           }
-          reads.push({ chainId, method: call.method, path: url.pathname });
-          return { jsonrpc: '2.0', id: call.id, result };
-        });
-        response
-          .writeHead(200, headers)
-          .end(JSON.stringify(Array.isArray(payload) ? replies : replies[0]));
-      } catch {
-        forbidden.push('Malformed JSON body');
-        response.writeHead(400, headers).end('{}');
-      }
-    });
-  });
-  server.on('connect', (_request, socket) => {
-    blocked.push('CONNECT');
-    socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE')
-        server.emit('error', error);
-      socket.destroy();
-    });
-    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string')
-    throw new Error('Missing fixture port');
-  origin = `http://127.0.0.1:${address.port}`;
-  return {
-    origin,
-    reads,
-    forbidden,
-    blocked,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      }),
-  };
-}
-
+        : undefined;
+    default:
+      return undefined;
+  }
+};
 const publicState = (page: Page) =>
   page.evaluate(async (fields) => {
     const current = await chrome.runtime.sendMessage({
@@ -448,22 +357,22 @@ const observeNativeClipboard = () => {
 for (const scenario of [
   {
     name: 'distinct-label-control-400x620',
-    labels: ['Goerli control', 'Sepolia control'],
+    labels: ['Ethereum Mainnet', 'NEVM control'],
     viewport: { width: 400, height: 620 },
   },
   {
     name: 'same-label-400x620',
-    labels: ['Shared test network', 'Shared test network'],
+    labels: ['Ethereum Mainnet', 'Ethereum Mainnet'],
     viewport: { width: 400, height: 620 },
   },
   {
     name: 'same-label-320x360',
-    labels: ['Shared test network', 'Shared test network'],
+    labels: ['Ethereum Mainnet', 'Ethereum Mainnet'],
     viewport: { width: 320, height: 360 },
   },
 ] as const) {
   test(`Receive retains readable selected-network context for ${scenario.name}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -478,29 +387,6 @@ for (const scenario of [
       .digest('hex');
     const previous = { ...E2E_CONFIG };
     const fixture = createIsolatedVaultFixture();
-    const config = getNetworkConfig(57, 'sys');
-    const initialXpub = new sys.HDSigner(
-      UTXO_FIXTURE_SEED,
-      '',
-      false,
-      config.networks,
-      57,
-      config.types.zPubType,
-      84
-    ).getAccountXpub();
-    const emptyInventory = {
-      address: initialXpub,
-      balance: '0',
-      unconfirmedBalance: '0',
-      totalReceived: '0',
-      totalSent: '0',
-      txs: 0,
-      unconfirmedTxs: 0,
-      usedTokens: 0,
-      tokens: [],
-      tokensAsset: [],
-      transactions: [],
-    };
     const auxiliary = new Map<string, unknown>(BLACKLIST_FEEDS);
     const addRead = (url: string, body: unknown) =>
       auxiliary.set(requestKey(new URL(url)), body);
@@ -512,66 +398,38 @@ for (const scenario of [
         ts: 1,
         rates: { usd: 1 },
       });
-    for (const query of [
-      'details=tokenBalances&tokens=used',
-      'details=txsummary&pageSize=30',
-      'details=tokenBalances&tokens=nonzero',
-      'details=txs&pageSize=30',
-    ])
-      addRead(
-        'https://blockbook.syscoin.org/api/v2/xpub/' +
-          initialXpub +
-          '?' +
-          query,
-        emptyInventory
-      );
     addRead('https://api.coingecko.com/api/v3/asset_platforms', []);
     addRead(
       'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
       // eslint-disable-next-line camelcase -- canonical CoinGecko wire field.
       { syscoin: { usd: 1, usd_24h_change: 0 } }
     );
-    const owner = fixture.evmAddresses[0];
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
-      addRead(url.href, {
-        status: action === 'tokenlist' ? '1' : '0',
-        message: action === 'tokenlist' ? 'OK' : 'No transactions found',
-        result: [],
-      });
-    }
-    const server = await startRegistrationFixture(owner);
     addRead(
-      'https://chainlist.org/rpcs.json',
-      IDS.map((chainId, index) => ({
-        name: index === 0 ? 'Goerli' : 'Sepolia',
-        chainId,
-        networkId: chainId,
-        nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-        rpc: [
-          {
-            url: `${server.origin}/rpc-${chainId}`,
-            tracking: 'none',
-            isOpenSource: true,
-          },
-        ],
-        explorers: [
-          {
-            name: 'Synthetic explorer',
-            url: `${server.origin}/explorer-${chainId}`,
-          },
-        ],
-      }))
+      'https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd&include_24hr_change=true',
+      // eslint-disable-next-line camelcase -- canonical CoinGecko wire field.
+      { ethereum: { usd: 1, usd_24h_change: 0 } }
     );
+    const owner = fixture.evmAddresses[0];
+    for (const api of [
+      'https://explorer.tanenbaum.io/api',
+      'https://explorer.syscoin.org/api',
+      ETH_EXPLORER,
+    ])
+      for (const { action, url } of initialAccountReads(api, owner)) {
+        addRead(url.href, {
+          status: action === 'tokenlist' ? '1' : '0',
+          message: action === 'tokenlist' ? 'OK' : 'No transactions found',
+          result: [],
+        });
+      }
+    const server = await startUtxoFixtureServer();
+    const rpcReads: Array<{ chainId: number; method: string }> = [];
+
+    addRead('https://chainlist.org/rpcs.json', []);
     Object.assign(E2E_CONFIG, {
       seedPhrase: UTXO_FIXTURE_SEED,
       password: 'ReceiveNetworkIdentitySynthetic!2026',
-      rpcUrl: server.origin,
+      rpcUrl: server.url,
     });
     const reads: Array<{ method: string; url: string }> = [];
     const unexpectedWalletHttpFailures: Array<{ method: string; url: string }> =
@@ -596,13 +454,12 @@ for (const scenario of [
       status,
       observations,
       reads,
-      rpcReads: server.reads,
+      rpcReads,
       unexpectedWalletHttpFailures,
       forbiddenRequests,
       pageErrors,
       fixtureReads: routes?.reads || [],
       deniedWrites: routes?.deniedWrites || [],
-      forbiddenLocalRequests: server.forbidden,
       proxyBlockedConnections: server.blocked.length,
       proxyCountIsPlatformEvidenceOnly: true,
       walletStateReplaced: false,
@@ -611,7 +468,7 @@ for (const scenario of [
       reduxOrDOMReplaced: false,
       cacheOrAlarmModified: false,
       signingOrBroadcastRequested: false,
-      removalConfirmed: false,
+      removedInactiveRegistrationDuringSetup: true,
       connectionGranted: false,
       qrOrAddressReplaced: false,
       nativeClipboardWriteObservedWithoutSubstitution: true,
@@ -620,7 +477,7 @@ for (const scenario of [
       wallet = await PaliWallet.launch(
         `receive-network-identity-${scenario.name}`,
         {
-          offlineHttpProxy: server.origin,
+          offlineHttpProxy: server.url,
           // Match the existing registration journey, then inspect and switch
           // at the case's actual narrow/short viewport below.
           viewport: { width: 400, height: 620 },
@@ -656,6 +513,7 @@ for (const scenario of [
         }
       });
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, page)) return;
         if (/^https?:/.test(request.url()))
           unexpectedWalletHttpFailures.push({
@@ -666,28 +524,38 @@ for (const scenario of [
       routes = await installIsolatedVaultRoutes(
         wallet.context,
         fixture,
-        server.origin,
+        server.url,
         (url) =>
           !url.username && !url.password && !url.hash
             ? auxiliary.get(requestKey(url))
             : undefined
       );
-      await wallet.context.route(`${server.origin}/**`, (route) => {
-        const request = route.request(),
-          url = new URL(request.url());
-        const exactLocal =
-          url.origin === server.origin &&
-          !url.username &&
-          !url.password &&
-          !url.hash &&
-          !url.search;
-        return exactLocal &&
-          ((IDS.some((id) => url.pathname === `/rpc-${id}`) &&
-            ['POST', 'OPTIONS'].includes(request.method())) ||
-            (url.pathname === '/' && request.method() === 'GET'))
-          ? route.continue()
-          : route.fallback();
-      });
+      for (const [id, url] of Object.entries(RPC)) {
+        await wallet.context.route(url + '/', async (route) => {
+          const request = route.request();
+          if (request.method() !== 'POST')
+            return route.abort('blockedbyclient');
+          const chainId = Number(id);
+          const payload = request.postDataJSON();
+          const replies = (Array.isArray(payload) ? payload : [payload]).map(
+            (call: any) => {
+              const result = rpcResult(chainId, owner, call);
+              if (result === undefined) {
+                forbiddenRequests.push(String(call?.method));
+                return undefined;
+              }
+              rpcReads.push({ chainId, method: call.method });
+              return { jsonrpc: '2.0', id: call.id, result };
+            }
+          );
+          if (!replies.length || replies.some((reply) => !reply))
+            return route.abort('blockedbyclient');
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify(Array.isArray(payload) ? replies : replies[0]),
+          });
+        });
+      }
       const step: PaliWallet['step'] = (name, action) =>
         wallet!.step(`${scenario.name}: ${name}`, action);
       const trigger = () =>
@@ -807,14 +675,17 @@ for (const scenario of [
               observations.workerIdentity = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+          await wallet!.ensureOnHome();
+          await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+          await wallet!.switchNetwork('Syscoin NEVM', 'EVM');
           await wallet!.ensureOnHome();
           observations.initial = await publicState(page);
           expect(observations.initial.active).toMatchObject({
-            chainId: 5700,
+            chainId: 57,
             kind: 'ethereum',
-            url: 'https://rpc.tanenbaum.io',
+            url: RPC[57],
           });
           expect(observations.initial.account).toEqual({
             id: 0,
@@ -823,8 +694,14 @@ for (const scenario of [
           });
           expect(observations.initial.grants).toEqual([]);
           expect(observations.initial.savedGrants).toEqual([]);
-          for (const id of IDS)
-            expect(observations.initial.live.ethereum[id]).toBeUndefined();
+          expect(observations.initial.live.ethereum[1]).toMatchObject({
+            chainId: 1,
+            label: scenario.labels[0],
+            url: RPC[1],
+            currency: 'eth',
+            default: true,
+          });
+          expect(observations.initial.live.ethereum[5700]).toBeUndefined();
         }
       );
       await step(
@@ -846,65 +723,62 @@ for (const scenario of [
           expect(await publicState(page)).toEqual(before);
         }
       );
-      for (const [index, chainId] of IDS.entries()) {
-        await step(
-          `register ${chainId} with normal Custom RPC Save`,
-          async () => {
-            const menu = await openMenu();
-            await menu
-              .getByRole('menuitem', {
-                name: en.networkMenu.customRpc,
-                exact: true,
-              })
-              .click();
-            await expect(page).toHaveURL(/#\/settings\/networks\/custom-rpc$/);
-            await page
-              .getByRole('combobox', { name: en.settings.label, exact: true })
-              .fill(scenario.labels[index]);
-            await page.locator('#rpc_symbol').fill('ETH');
-            await page.locator('#rpc_chainId').fill(String(chainId));
-            await page
-              .locator('#rpc_explorer')
-              .fill(`${server.origin}/explorer-${chainId}`);
-            await page
-              .locator('#rpc_url')
-              .fill(`${server.origin}/rpc-${chainId}`);
-            await page.locator('#rpc_url').press('Tab');
-            await expect
-              .poll(() =>
-                server.reads.some(
-                  (read) =>
-                    read.chainId === chainId && read.method === 'eth_chainId'
-                )
+      await step(
+        'register NEVM testnet with normal Custom RPC Save',
+        async () => {
+          const chainId = 5700;
+          const menu = await openMenu();
+          await menu
+            .getByRole('menuitem', {
+              name: en.networkMenu.customRpc,
+              exact: true,
+            })
+            .click();
+          await expect(page).toHaveURL(/#\/settings\/networks\/custom-rpc$/);
+          await page
+            .getByRole('combobox', { name: en.settings.label, exact: true })
+            .fill(scenario.labels[1]);
+          await page.locator('#rpc_symbol').fill('TSYS');
+          await page.locator('#rpc_chainId').fill(String(chainId));
+          await page
+            .locator('#rpc_explorer')
+            .fill('https://explorer.tanenbaum.io/');
+          await page.locator('#rpc_url').fill(RPC[chainId]);
+          await page.locator('#rpc_url').press('Tab');
+          await expect
+            .poll(() =>
+              rpcReads.some(
+                (read) =>
+                  read.chainId === chainId && read.method === 'eth_chainId'
               )
-              .toBe(true);
-            await page
-              .getByRole('button', { name: en.buttons.save, exact: true })
-              .click();
-            await expect(page).toHaveURL(/#\/home$/);
-            await expect
-              .poll(
-                async () =>
-                  (
-                    await publicState(page)
-                  ).saved.ethereum[chainId]?.label
-              )
-              .toBe(scenario.labels[index]);
-            const state = await publicState(page);
-            expect(state.live).toEqual(state.saved);
-            expect(state.live.ethereum[chainId]).toMatchObject({
-              chainId,
-              kind: 'ethereum',
-              url: `${server.origin}/rpc-${chainId}`,
-              label: scenario.labels[index],
-              currency: 'eth',
-              default: false,
-            });
-            expect(state.active).toEqual(observations.initial.active);
-            observations[`registered-${chainId}`] = state;
-          }
-        );
-      }
+            )
+            .toBe(true);
+          await page
+            .getByRole('button', { name: en.buttons.save, exact: true })
+            .click();
+          await expect(page).toHaveURL(/#\/home$/);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await publicState(page)
+                ).saved.ethereum[chainId]?.label
+            )
+            .toBe(scenario.labels[1]);
+          const state = await publicState(page);
+          expect(state.live).toEqual(state.saved);
+          expect(state.live.ethereum[chainId]).toMatchObject({
+            chainId,
+            kind: 'ethereum',
+            url: RPC[chainId],
+            label: scenario.labels[1],
+            currency: 'tsys',
+            default: false,
+          });
+          expect(state.active).toEqual(observations.initial.active);
+          observations[`registered-${chainId}`] = state;
+        }
+      );
       const stable = await publicState(page);
       await step(
         'set the actual Receive viewport without changing wallet identity',
@@ -956,12 +830,29 @@ for (const scenario of [
               if (method === 'pointer') await choice.click();
               else await activateWithKeyboard(menu, choice);
               await expect(menu).toBeHidden();
+              if (chainId === 5700 && method === 'pointer') {
+                const faucet = page.getByRole('dialog', {
+                  name: en.faucet.firstAccessTitle
+                    .replace('{{token}}', 'TSYS')
+                    .replace('{{network}}', 'Syscoin NEVM Testnet'),
+                  exact: true,
+                });
+                await expect(
+                  faucet.getByRole('button', {
+                    name: en.faucet.grabTokens,
+                    exact: true,
+                  })
+                ).toBeVisible();
+                await faucet
+                  .getByRole('button', { name: en.buttons.close, exact: true })
+                  .click();
+              }
               const state = await settleCommittedNetwork(
                 stable.live.ethereum[chainId],
                 stable
               );
               expect(state.active?.chainId).toBe(chainId);
-              expect(state.active?.url).toBe(`${server.origin}/rpc-${chainId}`);
+              expect(state.active?.url).toBe(RPC[chainId]);
               observations.switches.push({ method, chainId, state });
               await capture(page);
             }
@@ -990,7 +881,7 @@ for (const scenario of [
               expect(state.active).toEqual(stable.live.ethereum[chainId]);
               expect(state.savedActive).toEqual(stable.live.ethereum[chainId]);
               expect(state.active?.chainId).toBe(chainId);
-              expect(state.active?.url).toBe(`${server.origin}/rpc-${chainId}`);
+              expect(state.active?.url).toBe(RPC[chainId]);
               const pill = page
                 .locator('#qr-code')
                 .locator('xpath=preceding-sibling::div[1]');
@@ -1146,7 +1037,7 @@ for (const scenario of [
             async () => {
               const { menu, group } = await evmGroup();
               const original = group.getByRole('menuitem').filter({
-                has: page.getByText('Syscoin NEVM Testnet', { exact: true }),
+                has: page.getByText('Syscoin NEVM', { exact: true }),
               });
               await expect(original).toHaveCount(1);
               await original.click();
@@ -1172,10 +1063,8 @@ for (const scenario of [
           await wallet!.waitAppReady();
           await wallet!.ensureOnHome();
           const state = await settleCommittedNetwork(stable.active, stable);
-          expect(state.live.ethereum[5]).toEqual(stable.live.ethereum[5]);
-          expect(state.live.ethereum[11155111]).toEqual(
-            stable.live.ethereum[11155111]
-          );
+          for (const id of IDS)
+            expect(state.live.ethereum[id]).toEqual(stable.live.ethereum[id]);
           observations.afterReload = state;
         }
       );
@@ -1195,20 +1084,20 @@ for (const scenario of [
               ({ method, chainId }: any) => `${method}:${chainId}`
             )
           ).toEqual([
-            'pointer:5',
-            'pointer:11155111',
-            'keyboard:5',
-            'keyboard:11155111',
+            'pointer:1',
+            'pointer:5700',
+            'keyboard:1',
+            'keyboard:5700',
           ]);
           expect(
             observations.receives.map(
               ({ method, chainId }: any) => `${method}:${chainId}`
             )
           ).toEqual([
-            'pointer:5',
-            'pointer:11155111',
-            'keyboard:5',
-            'keyboard:11155111',
+            'pointer:1',
+            'pointer:5700',
+            'keyboard:1',
+            'keyboard:5700',
           ]);
           for (const receive of observations.receives) {
             expect(receive.qr.address).toBe(owner);
@@ -1219,14 +1108,13 @@ for (const scenario of [
           }
           for (const chainId of IDS)
             expect(
-              server.reads.some(
+              rpcReads.some(
                 (read) =>
                   read.chainId === chainId && read.method === 'eth_getBalance'
               )
             ).toBe(true);
           await assertUnchangedRegistry(stable);
           expect(routes!.deniedWrites).toEqual([]);
-          expect(server.forbidden).toEqual([]);
           expect(forbiddenRequests).toEqual([]);
           expect(unexpectedWalletHttpFailures).toEqual([]);
           expect(pageErrors).toEqual([]);

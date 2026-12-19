@@ -90,7 +90,7 @@ test('offline native Send: edited fees survive Confirm, Cancel and Back', async 
       'import synthetic wallet with fixture-funded native balance',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.1');
       }

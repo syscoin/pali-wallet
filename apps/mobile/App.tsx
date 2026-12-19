@@ -45,13 +45,14 @@ import { isNotificationPermissionPromptActive, nativeActivityNotifications } fro
 import { watchNotificationChoices } from './src/notifications/choices';
 import { NotificationPermissionReturn, type NotificationReturn } from './src/notifications/permissionReturn';
 import type { NativeNotificationScope, NotificationPermissionResult } from './src/notifications/types';
+import { readWatchP2MRPaymentActive } from './src/core/utxoReadSession';
+import { walletFetch } from './src/platform/http';
 import { WalletAccounts } from './src/screens/WalletAccounts';
 import { WatchSession } from './src/screens/WatchSession';
 import { WatchAccounts } from './src/core/watchAccounts';
 import type { WatchAccountNetwork } from './src/core/watchOnlyAuthority';
 import { nativeAccountSelection, type AccountSelection } from './src/core/accountDirectory';
 import type { NativeWalletCatalogueSnapshot } from './src/custody/walletCatalogue';
-import { DesignStudio } from './src/design/Studio';
 import { SettingsScreen, InformationScreen } from './src/screens/Settings';
 import {
   WatchOnlyAuthority,
@@ -214,7 +215,7 @@ function AppContent({ availableWatchNetworks }: AppProps) {
   const [watchAccounts] = useState(() => new WatchAccounts(publicAccountRecords));
   const [pairingInbox] = useState(() => new NativePairingInbox());
   const incomingPairing = useSyncExternalStore(pairingInbox.subscribe, pairingInbox.getSnapshot, pairingInbox.getSnapshot);
-  const pairingHandled = useCallback((id: string) => pairingInbox.consume(id), [pairingInbox]);
+  const pairingHandled = useCallback((id: string, paired?: boolean) => pairingInbox.consume(id, paired), [pairingInbox]);
   const watchState = useSyncExternalStore(watchAccounts.subscribe, watchAccounts.getSnapshot, watchAccounts.getSnapshot);
   const [catalogue, setCatalogue] = useState<NativeWalletCatalogueSnapshot | null>(null);
   const [requestedHdId, setRequestedHdId] = useState<string | undefined>();
@@ -791,12 +792,20 @@ function AppContent({ availableWatchNetworks }: AppProps) {
   };
   const navigateInfo = (s: string) => go(s as Route);
   const back = () => go('home');
-  if (route === 'design') return <DesignStudio onExit={exit} />;
+  if (Platform.OS === 'web' && route === 'design') {
+    // Only web onboarding offers the sample catalogue. Let Metro omit it on devices.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DesignStudio } = require('./src/design/Studio') as typeof import('./src/design/Studio');
+    return <DesignStudio onExit={exit} />;
+  }
   const watchNetworkActions = isNativePersistence ? {
     networkSettings: watchUtxoNetworkSettings,
     onNetworksChanged: async () => { await loadAccounts(); },
   } : {};
-  const accountActions = { ...watchNetworkActions, watch: watchState, watchConnection: { status: watchConnection, accountIds: watchAuthority?.getSnapshot().accounts.map(account => account.id) ?? [] }, onAdd: addAccount, onRename: renameWatch, onRemove: removeWatch, onRetry: async () => { await loadAccounts(); setStartupError(''); }, availableWatchNetworks };
+  const accountActions = { ...watchNetworkActions, watchGeneration: snapshot.generation,
+    getWatchP2MRPaymentActive: async (network: NetworkId, address: string, signal: AbortSignal) =>
+      !!watchAuthority && authority.current === watchAuthority && await readWatchP2MRPaymentActive(watchAuthority, network, address, signal, walletFetch)
+        && authority.current === watchAuthority, watch: watchState, watchConnection: { status: watchConnection, accountIds: watchAuthority?.getSnapshot().accounts.map(account => account.id) ?? [] }, onAdd: addAccount, onRename: renameWatch, onRemove: removeWatch, onRetry: async () => { await loadAccounts(); setStartupError(''); }, availableWatchNetworks };
   const selectionNotice = selectionError ? <Notice title={nativeI18n.t('mobile.shellViews.app.accountChoiceNotSaved')} body={selectionError} tone="amber" /> : null;
   if (route === 'native') return <><NativeWalletScreen onExit={exit} incomingPairing={incomingPairing} onPairingHandled={pairingHandled}
     initialAccountId={requestedHdId} initialSetup={initialSetup} onWalletRemoved={walletRemoved}

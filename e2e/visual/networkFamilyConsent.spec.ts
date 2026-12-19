@@ -98,13 +98,14 @@ for (const width of [400, 320]) {
         offlineHttpProxy: server.url,
         viewport: { width, height: width === 320 ? 360 : 620 },
       });
+      const fixture = createIsolatedVaultFixture();
       const routes = await installIsolatedVaultRoutes(
         wallet.context,
-        createIsolatedVaultFixture(),
+        fixture,
         server.url
       );
-      const customRpc = 'https://consent-network.synthetic.invalid/';
-      await wallet.context.route(customRpc, async (route) => {
+      const customRpc = 'https://rpc.tanenbaum.io';
+      await wallet.context.route('https://rpc.syscoin.org/', async (route) => {
         const payload = route.request().postDataJSON();
         const calls = Array.isArray(payload) ? payload : [payload];
         const replies = calls.map((call: any) => ({
@@ -112,7 +113,7 @@ for (const width of [400, 320]) {
           id: call.id,
           result:
             call.method === 'eth_chainId'
-              ? '0x3441'
+              ? '0x39'
               : call.method === 'eth_getBalance'
               ? '0x0'
               : call.method === 'eth_blockNumber'
@@ -138,7 +139,9 @@ for (const width of [400, 320]) {
         'import the isolated wallet and connect the real fixture provider',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
+          await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+          await wallet!.switchNetwork('Syscoin NEVM', 'EVM');
           await wallet!.ensureOnHome();
           dapp = await wallet!.context.newPage();
           await dapp.goto(server.url);
@@ -155,12 +158,12 @@ for (const width of [400, 320]) {
       );
       const request = [
         {
-          chainId: '0x3441',
-          chainName: 'Public synthetic network',
+          chainId: '0x1644',
+          chainName: 'Syscoin NEVM Testnet',
           rpcUrls: [customRpc],
           nativeCurrency: {
-            name: 'Synthetic Coin',
-            symbol: 'SYN',
+            name: 'Test Syscoin',
+            symbol: 'TSYS',
             decimals: 18,
           },
         },
@@ -225,7 +228,7 @@ for (const width of [400, 320]) {
         'reject a chain switch through its separate ordinary action',
         async (capture) => {
           const id = await startRequest(dapp, 'wallet_switchEthereumChain', [
-            { chainId: '0x1644' },
+            { chainId: '0x39' },
           ]);
           const popup = await popupFor(wallet!.context, dapp, id);
           await popup.setViewportSize({
@@ -265,14 +268,14 @@ for (const width of [400, 320]) {
           expect((await settle(dapp, id)).error?.code).toBe(4001);
           expect(
             (await settle(dapp, await startRequest(dapp, 'eth_chainId'))).result
-          ).toBe('0x3441');
+          ).toBe('0x1644');
         }
       );
       await wallet.step(
         'switch back through the real Ethereum chain consent',
         async (capture) => {
           const id = await startRequest(dapp, 'wallet_switchEthereumChain', [
-            { chainId: '0x1644' },
+            { chainId: '0x39' },
           ]);
           const result = await approve(
             wallet!.context,
@@ -293,6 +296,18 @@ for (const width of [400, 320]) {
           );
           expect(result.error).toBeUndefined();
           expect(result.result).toBeNull();
+          expect(
+            (await settle(dapp, await startRequest(dapp, 'eth_chainId'))).result
+          ).toBe('0x39');
+          // Switch families from matching IDs to exercise the network-kind distinction.
+          const reselect = await startRequest(
+            dapp,
+            'wallet_switchEthereumChain',
+            [{ chainId: '0x1644' }]
+          );
+          expect(
+            (await approve(wallet!.context, dapp, reselect)).result
+          ).toBeNull();
           expect(
             (await settle(dapp, await startRequest(dapp, 'eth_chainId'))).result
           ).toBe('0x1644');

@@ -10,6 +10,10 @@ const projectLocale = (resource, scope) => {
   if (scope !== 'base') throw new Error('Unknown locale projection');
   const extension = { ...resource };
   delete extension.mobile;
+  // Only the account-list badge is shared with the mobile module screens.
+  if (resource.smartAccountHub) {
+    extension.smartAccountHub = { badge: resource.smartAccountHub.badge };
+  }
   return extension;
 };
 

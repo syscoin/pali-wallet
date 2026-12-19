@@ -387,11 +387,9 @@ const ManageAccountsView = React.memo(() => {
     if (!accountToRemove) return '';
 
     const { account, accountType } = accountToRemove;
-    const canPublishAddress = canPublishAccountAddress(
-      account,
-      accountType,
-      activeNetwork.chainId
-    );
+    const canPublishAddress =
+      Boolean(account.address) &&
+      canPublishAccountAddress(account, accountType, activeNetwork.chainId);
     const confirmation = t('settings.removeAccountConfirmation', {
       accountName: canPublishAddress
         ? `${account.label} (${account.address})`
@@ -412,11 +410,9 @@ const ManageAccountsView = React.memo(() => {
       const config = ACCOUNT_TYPE_CONFIG[accountType];
       const IconComponent = config.icon;
       const isSmartAccount = accountType === KeyringAccountType.SmartAccount;
-      const canPublishAddress = canPublishAccountAddress(
-        account,
-        accountType,
-        activeNetwork.chainId
-      );
+      const canPublishAddress =
+        Boolean(account.address) &&
+        canPublishAccountAddress(account, accountType, activeNetwork.chainId);
       const accountName = canPublishAddress
         ? `${account.label} (${account.address})`
         : account.label;
@@ -482,6 +478,7 @@ const ManageAccountsView = React.memo(() => {
             <IconButton
               aria-label={`${t('buttons.edit')}: ${accountName}`}
               className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-royalblue"
+              disabled={!account.address}
               onClick={() => editAccount(account, accountType)}
               type="primary"
               shape="circle"

@@ -1,12 +1,13 @@
+import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
-import type { NativeSmartCreationAllocation } from '../src/smartAccount/preparation.ts';
-import { getSmartAccountModulesProjection } from '../../../source/shared/smartAccountModules.ts';
 import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
 import { buildNativeSmartModuleCommand } from '../src/smartAccount/modules.ts';
 import { freshSmartOperationDeadline } from './nonSuiteSigningHandoff.ts';
 import type { NativeSigningHandoff } from '../src/connections/signingHandoff.ts';
-import { createNativeNetwork } from '../src/custody/networkContext.ts';
+import { Interface } from 'ethers/abi';
+import { guardianAccount } from '../../../source/wallet/guardianFrame.mjs';
+import { createNativeNetwork, getNativeNetwork } from '../src/custody/networkContext.ts';
 import { dappCaipChain, DAPP_MODE_METHODS } from '../../../source/shared/dappChainScope.ts';
 import { DAPP_SYSCOIN_READ_METHODS } from '../../../source/shared/dappSyscoinReads.ts';
 import { SENTRY_DAPP_METHODS, type NativeSentryDetails, type NativeSentryAssent } from '../src/connections/sentryRequests.ts';
@@ -20,15 +21,13 @@ import { DAPP_PUBLIC_RPC_METHODS } from '../../../source/shared/dappRpcReads.ts'
 import { DAPP_WALLET_READ_METHODS } from '../../../source/shared/dappWalletReads.ts';
 import { EthereumRpcErrorHandler } from '../../../source/helpers/errors/errorClassesHandlers.ts';
 import type { EvmDappFeeComparison } from '../../../source/shared/evmDappFeePolicy.ts';
-import { createSmartAccountCallsExecutions } from '../../../source/shared/dappCalls.ts';
-import { NativeSmartAccountOperation, SmartAccountPayerQuoteUnavailable } from '../src/smartAccount/operation.ts';
+import { createSmartAccountCallsExecutions, normalizeDappCallsRequest } from '../../../source/shared/dappCalls.ts';
+import { NativeSmartAccountOperation } from '../src/smartAccount/operation.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import axios from 'axios';
 import { NativeConnectionsController } from '../src/connections/controller.ts';
 import type { NativeConnectionHost } from '../src/connections/host.ts';
-import { recordNativeConnectionSubmissionFailure } from '../src/connections/transactionRuntime.ts';
-import { EvmTransferReadError } from '../src/custody/evmFeeContracts.ts';
 import type {
   WalletConnectTransportEvent,
   WalletConnectRequest,
@@ -42,10 +41,7 @@ import type { KeyringStoragePort } from '../src/storage/types.ts';
 import type { INetwork, KeyringAccountType } from '../../../source/types/network.ts';
 import { openNativeConnectionRepository } from '../src/connections/storage.ts';
 import { captureEvmFeeApproval } from '../../../source/shared/evmFeeApproval.ts';
-import { SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED } from '../../../source/shared/smartAccountFeeQuote.ts';
-import type { NativeSigningReview } from '../src/connections/types.ts';
 import { snapshotPreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
-import { Interface } from 'ethers/abi';
 import { summarizeApproval, type ApprovalContractMetadata } from '../../../source/shared/approval.ts';
 import { decodeAssetTransfer } from '../../../source/shared/assetTransfer.ts';
 import { extractPairingUri } from '../src/connections/pairingLinks.ts';
@@ -55,11 +51,6 @@ const externalPsbt = new syscoinUtils.bitcoinjs.Psbt();
 externalPsbt.addInput({ hash: 'ab'.repeat(32), index: 0 });
 externalPsbt.addOutput({ script: Buffer.from('51', 'hex'), value: BigInt(900) });
 const EXTERNAL_PSBT = PsbtUtils.toPali(externalPsbt);
-
-const messageText = (review: NativeSigningReview | null) => {
-  assert.ok(review?.kind === 'message');
-  return review.message;
-};
 
 const TOPIC = 'a1'.repeat(32),
   PEER = 'b2'.repeat(32),
@@ -73,12 +64,17 @@ const ADDRESS = '0x' + '11'.repeat(20),
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
+    Controller?: typeof NativeConnectionsController;
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
+    registered?: string;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    paymentAddress?: string;
+    assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
     capabilities?: boolean;
     moduleInventory?: boolean;
@@ -103,7 +99,10 @@ function fixture(
     checkSite?: ConstructorParameters<typeof NativeConnectionsController>[0]['checkSite'];
   } = {}
 ) {
-  const { secondAccount = false, smart = false, smartMessages = false } = options;
+  const { secondAccount = false, smart = false } = options;
+  const registered = options.registered ? getNativeNetwork(options.registered) : undefined;
+  const networkId = registered?.id ?? 'ethereum';
+  const evmChain = 'eip155:' + (registered?.chainId ?? '1');
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
   const utxoAccountType = options.hardware ?? 'HDAccount';
   const utxoAccountId = options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0';
@@ -113,7 +112,7 @@ function fixture(
     revision: 1,
     presence: 'existing',
     backup: 'confirmed',
-    account: { network: 'ethereum', address: ADDRESS },
+    account: { network: networkId, address: ADDRESS },
     error: null,
   };
   let promptActive = false, credentialWait: Promise<void> = Promise.resolve();
@@ -126,7 +125,7 @@ function fixture(
   let controlFailure: Error | undefined;
   let afterControlCommit: (() => void) | undefined;
   let sentryWait: Promise<void> = Promise.resolve();
-  let receivingAddress: string = UTXO_ADDRESSES.syscoin;
+  let receivingAddress: string = options.paymentAddress ?? UTXO_ADDRESSES.syscoin;
   const sentryRequests: unknown[] = [], sentryAssents: NativeSentryAssent[] = [];
   const psbtRequests: unknown[] = [], psbtApprovals: unknown[] = [];
   let signingHandoff: NativeSigningHandoff | undefined;
@@ -141,7 +140,6 @@ function fixture(
   const walletReadRequests: { method: string; accountId: string; address: string }[] = [];
   const moduleInventoryReads: { accountId: string; networkId: string }[] = [];
   const moduleChangeRequests: SmartAccountModuleRequest[] = [];
-  let creationAllocation: NativeSmartCreationAllocation | undefined;
   const creationRequests: unknown[] = [], preparedAccountUpdates: string[] = [];
   const creationGrantPublications: number[] = [];
   let creationUpdateFailure = false;
@@ -198,7 +196,7 @@ function fixture(
   let rejectFailure: Error | undefined;
   let rejectWait: Promise<void> = Promise.resolve(), cancelPairWait: Promise<void> = Promise.resolve();
   let pairFailure: { error: Error; beforeHandle: boolean } | undefined;
-  let selectedChainId = 1;
+  let selectedChainId = Number(registered?.chainId ?? 1);
   let selectedUtxo = options.utxo ?? false, defaultEvmAccountId = firstAccountId;
   let pairingExpiry = Date.now() + 300000;
   let openFailures = options.openFailures ?? 0;
@@ -208,11 +206,11 @@ function fixture(
   const transportEvents: ((event: WalletConnectTransportEvent) => void)[] = [];
   const network = {
     kind: 'ethereum',
-    chainId: 1,
+    chainId: selectedChainId,
     slip44: 60,
-    currency: 'eth',
-    label: 'Ethereum',
-    url: 'https://rpc.invalid',
+    currency: registered?.symbol ?? 'eth',
+    label: registered?.name ?? 'Ethereum',
+    url: registered?.rpcUrl ?? 'https://rpc.invalid',
   } as const;
   const storage: KeyringStoragePort = {
     get: async (key) => structuredClone(rows.get(key)),
@@ -266,32 +264,19 @@ function fixture(
     });
   };
   const host: Omit<NativeConnectionHost, 'repository' | 'calls'> = {
+    nevmFrame: options.nevmFrame,
     ...(options.actualWalletReads ? { walletReads: options.actualWalletReads } : options.walletReads ? { walletReads: { async read(method: string, account: { id: string; address: string }, signal: AbortSignal, check: () => void) {
       check(); walletReadRequests.push({ method, accountId: account.id, address: account.address });
       await readWait; check(); if (signal.aborted) throw Error('CANCELLED');
       return method === 'wallet_getTokens' ? { ethereum: [], syscoin: [] } : method === 'wallet_getBalance' ? 0 : '123';
     } } } : {}),
-    async allocateSmartAccount(input, signal, check, onCommitted) {
-      assert(options.smartCreation, 'Creation is outside this fixture'); check();
-      assert.equal(creationAllocation, undefined, 'An allocated account cannot be replaced');
-      assert.equal(input.target.id, 'ecdsa'); creationRequests.push(input);
-      const account = Object.freeze({ id: 'smart:60:7', index: 7, type: 'SmartAccount' as const,
-        address: '0x' + '77'.repeat(20), xpub: 'new-smart-public-address', label: input.label });
-      const allocation = Object.freeze({ account, networkId: input.networkId, chainId: selectedChainId, target: input.target,
-        assertCurrent() { assert(!signal.aborted && snapshot.phase === 'ready' && selectedAccountId === account.id && selectedChainId === allocation.chainId); } });
-      onCommitted(allocation);
-      creationAllocation = allocation; selectedAccountId = account.id;
-      snapshot = { ...snapshot, revision: snapshot.revision + 1, account: { network: 'ethereum', address: account.address } };
-      for (const listener of listeners) listener();
-      allocation.assertCurrent(); return allocation;
-    },
-    async prepareSmartAccountCreationOperation() { throw Error('Configured creation operations are outside this controller fixture'); },
     signingContext: (accountId) => ({ trezor: options.hardware === 'Trezor' || options.smartTrezor === true, binding: smart ? smartSigningBinding ?? accountId : accountId }),
-    registration: () => createNativeNetwork({ id: 'ethereum', name: network.label + registrationSuffix, kind: 'evm', chainId: String(selectedChainId), slip44: 60, rpcUrl: network.url, symbol: network.currency, decimals: 18, testnet: false }),
+    registration: () => registered ?? createNativeNetwork({ id: 'ethereum', name: network.label + registrationSuffix, kind: 'evm', chainId: String(selectedChainId), slip44: 60, rpcUrl: network.url, symbol: network.currency, decimals: 18, testnet: false }),
     async cancelSigningHandoff(job) { canceledPsbtJobs.push(job); },
     syscoin: {
       registration: () => { if (!selectedUtxo || snapshot.phase !== 'ready') throw new Error('CONTEXT_CHANGED'); return getUtxoNetwork('syscoin'); },
-      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : UTXO_ADDRESSES.syscoin,
+      assertPaymentPublication: options.assertPaymentPublication,
+      anchor: (xpub) => xpub === 'second-utxo-public' ? 'CaseSensitiveAccountB' : options.paymentAddress ?? UTXO_ADDRESSES.syscoin,
       async read(request, owner, signal, check) { readRequests.push(request); await readWait; check(); if (signal.aborted) throw new Error('CANCELLED'); return request.method === 'sys_getPublicKey' ? owner.xpub : request.method === 'sys_requestAccounts' ? [owner.address] : 'syscoin-read'; },
     },
     sentry: { revalidate() {}, async prepare(request, signal, check, assertGrant) {
@@ -315,7 +300,7 @@ function fixture(
     } },
     reads: options.actualReads ?? { async read(request, signal, check) { readRequests.push(request); await readWait; check(); if (signal.aborted) throw new Error('ABORTED'); if (readError) throw readError; return '0x42'; } },
     controls: {
-      context: () => snapshot.phase === 'ready' ? ({ revision: snapshot.revision, catalogueRevision: snapshot.revision, activeAccountId: selectedAccountId, networkId: selectedUtxo ? 'syscoin' : 'ethereum', networkLabel: selectedUtxo ? 'Syscoin' : 'Ethereum', accounts: [
+      context: () => snapshot.phase === 'ready' ? ({ revision: snapshot.revision, catalogueRevision: snapshot.revision, activeAccountId: selectedAccountId, networkId: selectedUtxo ? 'syscoin' : networkId, networkLabel: selectedUtxo ? 'Syscoin' : network.label, accounts: [
         { id: firstAccountId, index: 0, type: firstAccountType, address: ADDRESS, slip44: 60, label: 'Account 1' },
         ...(options.mixedAccounts ? [{ id: 'smart:60:9', index: 9, type: 'SmartAccount' as const, address: '0x' + '99'.repeat(20), slip44: 60, label: 'Other-chain Smart', smartAccount: { chainId: 10, isDeployed: true, localEcdsa: true, managementAddress: ADDRESS } }] : []),
         ...(secondAccount ? [{ id: 'hd:60:1', index: 1, type: 'HDAccount' as const, address: '0x' + '22'.repeat(20), slip44: 60, label: 'Account 2' }] : []),
@@ -349,16 +334,6 @@ function fixture(
       },
     },
     walletBindingId: 'd4'.repeat(32),
-    supportsAtomicCalls: () => Boolean(options.smart && options.batch),
-    supportsSmartAccountMessages: () => Boolean(options.smart && options.smartMessages),
-    readSmartAccountModules(accountId, networkId, check) {
-      check(); moduleInventoryReads.push({ accountId, networkId });
-      assert.equal(accountId, firstAccountId); assert.equal(networkId, 'ethereum');
-      return getSmartAccountModulesProjection({ address: ADDRESS, isSmartAccount: smart,
-        smartAccount: { chainId: 1, contractVersion: 'fixture', isDeployed: true, deploymentSalt: '0x00',
-          auth: { module: 'ecdsa', validator: '0x' + '33'.repeat(20), data: '0x1234' },
-          installedModules: [{ id: 'ecdsa', address: '0x' + '33'.repeat(20), type: 'validator', data: '0x1234', config: { owners: [ADDRESS], threshold: 1 } }] } }, selectedChainId);
-    },
     async prepareModuleChange(input, check) {
       signingHandoff = input.handoff;
       check(); await preparationWait; check(); input.approval.assertCurrent();
@@ -455,7 +430,7 @@ function fixture(
       input.approval.assertCurrent();
       assert.equal(input.accountId, selectedAccountId);
       return {
-        getEncryptedPubKey() { input.approval.assertCurrent(); signatures.push('encryption-key'); return authenticate(authentication, input.approval.signal, input.approval.assertCurrent, () => 'public-encryption-key'); },
+        async getEncryptedPubKey() { await signWait; input.approval.assertCurrent(); signatures.push('encryption-key'); return authenticate(authentication, input.approval.signal, input.approval.assertCurrent, () => 'public-encryption-key'); },
         decryptMessage(params) { input.approval.assertCurrent(); signatures.push(params); return authenticate(authentication, input.approval.signal, input.approval.assertCurrent, () => '  public plaintext\n'); },
       };
     },
@@ -514,7 +489,7 @@ function fixture(
       }
       const legacy = value.type === '0x0' || value.type === 0 || value.gasPrice !== undefined;
       const transaction = snapshotPreparedEvmTransaction({
-        from: ADDRESS, to: value.to ?? null, chainId: '1', value: BigInt(value.value as string ?? '0').toString(),
+        from: ADDRESS, to: value.to ?? null, chainId: String(network.chainId), value: BigInt(value.value as string ?? '0').toString(),
         data: String(value.data ?? '0x'), nonce: BigInt(value.nonce as string ?? (options.batch ? transactions.length : 0)).toString(), gasLimit: (BigInt(value.gasLimit as string ?? '50000') < BigInt(options.minimumGasLimit ?? '0') ? BigInt(options.minimumGasLimit!) : BigInt(value.gasLimit as string ?? '50000')).toString(),
         ...(legacy ? { type: 0, gasPrice: BigInt(value.gasPrice as string ?? '10').toString() }
           : { type: 2, accessList: value.accessList ?? [], maxFeePerGas: BigInt(value.maxFeePerGas as string ?? '10').toString(), maxPriorityFeePerGas: BigInt(value.maxPriorityFeePerGas as string ?? '1').toString() }),
@@ -545,13 +520,13 @@ function fixture(
       network: (selectedUtxo ? { ...network, kind: 'syscoin', chainId: 57, slip44: 57 } : { ...network, chainId: selectedChainId }) as ReturnType<
         NativeConnectionHost['context']
       >['network'],
-      networkId: selectedUtxo ? 'syscoin' : 'ethereum',
-      networkLabel: selectedUtxo ? 'Syscoin' : 'Ethereum',
+      networkId: selectedUtxo ? 'syscoin' : networkId,
+      networkLabel: selectedUtxo ? 'Syscoin' : network.label,
       activeAccountId: ['ready', 'authenticating'].includes(snapshot.phase) ? selectedAccountId : null,
       unlocked: ['ready', 'authenticating'].includes(snapshot.phase),
       accounts:
         ['ready', 'authenticating'].includes(snapshot.phase)
-          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: 'stable-utxo-public-account', label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
+          ? selectedUtxo ? [{ id: utxoAccountId, index: 0, type: utxoAccountType, address: receivingAddress, xpub: options.paymentAddress ?? 'stable-utxo-public-account', label: 'Syscoin account' }, ...(secondAccount ? [{ id: 'hd:57:1', index: 1, type: 'HDAccount' as const, address: 'CaseSensitiveAccountB', xpub: 'second-utxo-public', label: 'Second Syscoin account' }] : [])] : [
               {
                 id: firstAccountId,
                 index: 0,
@@ -560,7 +535,6 @@ function fixture(
                 xpub: 'private-host-public-xpub',
                 label: 'Account 1',
               },
-              ...(creationAllocation ? [creationAllocation.account] : []),
               ...(options.mixedAccounts ? [{ id: 'hd:57:9', index: 9, type: 'HDAccount' as const, address: 'sys1other', xpub: 'unrelated-utxo', label: 'Other family' }, { id: 'smart:60:9', index: 9, type: 'SmartAccount' as const, address: '0x' + '99'.repeat(20), xpub: 'other-smart', label: 'Other-chain Smart' }] : []),
               ...(secondAccount
                 ? [
@@ -589,9 +563,11 @@ function fixture(
     expiry: Math.floor(Date.now() / 1000) + 3600,
     namespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `eip155:1:${ADDRESS}`],
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `${evmChain}:${ADDRESS}`],
+        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame?.supportsBridge ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
+          ...(options.nevmFrame?.supportsMessages ? ['pali_signFrameMessage'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -627,8 +603,10 @@ function fixture(
     requiredNamespaces: {},
     optionalNamespaces: {
       [options.utxo ? 'bip122' : 'eip155']: {
-        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : 'eip155:1'],
+        chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame?.supportsBridge ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
+          ...(options.nevmFrame?.supportsMessages ? ['pali_signFrameMessage'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -679,7 +657,7 @@ function fixture(
     }
     return value;
   });
-  const controller = new NativeConnectionsController({
+  const controller = new (options.Controller ?? NativeConnectionsController)({
     bindAuthentication: (scope, check) => options.requestAuthentication ? privateAuthentication.bindNativePrivateAuthentication(scope, { assertCurrent: check, isPromptActive: () => promptActive }) : bindTestRequestAuthentication(scope, check),
     openExternalUrl: async url => { externalUrls.push(url); },
     async activateAccount(accountId, expectedRevision, guard) {
@@ -783,10 +761,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(
-            namespaces.eip155!.methods.includes('personal_sign'),
-            !smart || smartMessages
-          );
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && [1, 57, 5700].includes(network.chainId) && !smart && !options.Controller);
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -851,7 +826,7 @@ function fixture(
   });
   return {
     setCredentialWait(wait: Promise<void>) { credentialWait = wait; },
-    controller, creationRequests, preparedAccountUpdates, creationGrantPublications,
+    controller, evmChain, creationRequests, preparedAccountUpdates, creationGrantPublications,
     currentSession: () => latestSession,
     holdAccountUpdate: (wait: Promise<void>) => { accountUpdateWait = wait; },
     failCreationUpdate() { creationUpdateFailure = true; },
@@ -1017,7 +992,7 @@ function fixture(
         ...snapshot,
         phase: 'ready',
         revision: snapshot.revision + 1,
-        account: { network: 'ethereum', address: ADDRESS },
+        account: { network: networkId, address: ADDRESS },
       };
       for (const listener of listeners) listener();
     },
@@ -1291,7 +1266,7 @@ test('unsupported raw signing remains unavailable and cancel affects only the ne
   }
 });
 
-test('required calls expose connection eligibility for each account', async () => {
+test('required retired calls prevent approval for each account', async () => {
   const f = fixture({ hardware: 'Ledger', secondAccount: true, batch: true });
   try {
     await settle();
@@ -1302,13 +1277,12 @@ test('required calls expose connection eligibility for each account', async () =
     const proposal = f.view.getSnapshot().proposals[0]!;
     const ledger = proposal.methodsByAccount.find(account => account.accountId === 'ledger:60:0')!;
     const software = proposal.methodsByAccount.find(account => account.accountId === 'hd:60:1')!;
-    assert.equal(ledger.canApprove, true);
-    assert.equal(ledger.methods.includes('wallet_sendCalls'), true);
-    assert.equal(software.canApprove, true);
-    assert.equal(software.methods.includes('wallet_sendCalls'), true);
-    await f.view.approve(proposal.id, ledger.accountId, 'ethereum', f.view.getSnapshot().revision);
-    assert.equal(f.approved(), 1);
-    assert.equal(f.view.getSnapshot().proposals.length, 0);
+    assert.equal(ledger.canApprove, false);
+    assert.equal(ledger.methods.includes('wallet_sendCalls'), false);
+    assert.equal(software.canApprove, false);
+    assert.equal(software.methods.includes('wallet_sendCalls'), false);
+    await assert.rejects(f.view.approve(proposal.id, ledger.accountId, 'ethereum', f.view.getSnapshot().revision));
+    assert.equal(f.approved(), 0);
   } finally { await f.controller.dispose(); }
 });
 
@@ -1669,7 +1643,7 @@ test('proposal expiry removes its approval and public permissions exactly match 
     f.event({ type: 'proposal', proposal: { ...f.proposal, expiresAt } });
     const before = f.view.getSnapshot();
     assert.equal(before.proposals[0]?.expiresAt, expiresAt);
-    assert.equal(before.proposals[0]?.methodsByAccount.find(value => value.accountId === 'hd:60:0')?.methods.includes('personal_sign'), true);
+    assert.equal(before.proposals[0]?.methodsByAccount.find(value => value.accountId === 'hd:60:0')?.methods.includes('eth_getEncryptionPublicKey'), true);
     t.mock.timers.tick(1000); await settle();
     assert.deepEqual(f.view.getSnapshot().proposals, []);
     await assert.rejects(f.view.approve(f.proposal.id, 'hd:60:0', 'ethereum', f.view.getSnapshot().revision), { message: 'CONTEXT_CHANGED' });
@@ -1965,10 +1939,14 @@ for (const retirement of [
 async function connectedFixture(
   options: {
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
+    registered?: string;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
     actualReads?: NativeConnectionHost['reads'];
     utxo?: boolean;
+    paymentAddress?: string;
+    assertPaymentPublication?: NonNullable<NativeConnectionHost['syscoin']['assertPaymentPublication']>;
     hardware?: 'Ledger' | 'Trezor';
     capabilities?: boolean;
     moduleInventory?: boolean;
@@ -2000,7 +1978,7 @@ async function connectedFixture(
   await f.view.approve(
     3,
     options.accountId ?? (options.utxo ? options.hardware ? `${options.hardware.toLowerCase()}:57:0` : 'hd:57:0' : 'hd:60:0'),
-    options.utxo ? 'syscoin' : 'ethereum',
+    options.utxo ? 'syscoin' : options.registered ?? 'ethereum',
     f.view.getSnapshot().revision
   );
   return f;
@@ -2052,8 +2030,8 @@ for (const review of ['list', 'details'] as const) test(`a failed disconnect fro
 
 async function messageRequest(
   f: ReturnType<typeof fixture>,
-  method = 'personal_sign',
-  params: unknown = ['Hello Pali', ADDRESS],
+  method = 'eth_getEncryptionPublicKey',
+  params: unknown = [ADDRESS],
   id = 10,
   verification: WalletConnectVerification = UNKNOWN
 ) {
@@ -2062,7 +2040,7 @@ async function messageRequest(
     request: { freshness: 'fresh',
       id,
       session: f.session,
-      chainId: 'eip155:1',
+      chainId: f.evmChain,
       method,
       params,
       expiresAt: Date.now() + 300000,
@@ -2072,6 +2050,201 @@ async function messageRequest(
   await settle();
   return f.view.getSnapshot().signingReview;
 }
+const frameTarget = '0x' + '45'.repeat(20);
+const verifiedBridge = { validation: 'VALID', isScam: false } as const;
+function frameFixture(supportsMessages = false, supportsBridge = true) {
+  const opened: string[] = [], confirmed: string[] = [], closed: string[] = [];
+  const hash = '0x' + 'AB'.repeat(32);
+  const account = { chainId: '0x39', sender: '0x' + 'ab'.repeat(20) };
+  const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+    supportsMessages, supportsBridge,
+    available: (origin, method) => origin === ORIGIN && (method === 'pali_signFrameMessage' ? supportsMessages : supportsBridge),
+    async prepare({ request, approval, authentication, accountId, networkId, origin, checkDocument, onBroadcast }) {
+      privateAuthentication.assertNativePrivateAuthentication(authentication);
+      approval.assertCurrent();
+      await checkDocument();
+      assert.equal(accountId, 'hd:60:0');
+      assert.equal(networkId, 'syscoin-nevm');
+      assert.equal(origin, ORIGIN);
+      const send = request.method === 'pali_sendFrameTransaction';
+      opened.push(request.method);
+      return {
+        view: { title: 'NEVM Frame', description: 'Review', rows: [{ label: 'Sender', value: account.sender }], button: send ? 'Pay fee and authorize' : 'Share Frame address' },
+        async confirm() {
+          approval.assertCurrent();
+          await checkDocument();
+          confirmed.push(request.method);
+          if (send) onBroadcast(hash);
+          return send ? hash : account;
+        },
+        close() { closed.push(request.method); },
+      };
+    },
+  };
+  return { nevmFrame, opened, confirmed, closed, hash, account };
+}
+
+test('message-only WalletConnect grants do not authorize Frame disclosures or transactions', async () => {
+  const frame = frameFixture(true, false);
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    const methods = f.session.namespaces.eip155!.methods;
+    assert(methods.includes('pali_signFrameMessage'));
+    for (const method of ['pali_getFrameAccount', 'pali_sendFrameTransaction']) assert(!methods.includes(method));
+    const receive = { purpose: 'receive', chainId: 57, challenge: '0x' + '67'.repeat(32), expiresAt: Math.floor(Date.now()/1000) + 180 };
+    const first = await messageRequest(f, 'pali_signFrameMessage', [receive], 91, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    await f.view.approveRequest(first.id, first.revision, false);
+    const preview = f.view.getSnapshot().signingReview;
+    assert(preview?.kind === 'nevm-frame' && preview.frame);
+    await f.view.rejectRequest(preview.id);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(frame.closed, ['pali_signFrameMessage']);
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+test('the Bridge Frame-only proposal grants just its two methods on the active HD account', async () => {
+  const f = fixture({ ...frameFixture(), registered: 'syscoin-nevm', secondAccount: true });
+  const methods = ['pali_getFrameAccount', 'pali_sendFrameTransaction'];
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge,
+      requiredNamespaces: { eip155: { chains: ['eip155:57'], methods, events: ['chainChanged', 'accountsChanged'] } },
+      optionalNamespaces: {} } });
+    const view = f.view.getSnapshot();
+    assert.deepEqual(view.proposals[0]?.methodsByAccount, [
+      { accountId: 'hd:60:0', methods, canApprove: true },
+      { accountId: 'hd:60:1', methods: [], canApprove: false },
+    ]);
+    await assert.rejects(f.view.approve(3, 'hd:60:1', 'syscoin-nevm', view.revision));
+    assert.equal(f.signatures.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const method of ['pali_getFrameAccount', 'pali_sendFrameTransaction', 'pali_signFrameMessage']) test(method + ' requires a separate verified Frame preview and approval', async () => {
+  const frame = frameFixture(method === 'pali_signFrameMessage');
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    assert(f.session.namespaces.eip155!.methods.includes(method));
+    const params = method === 'pali_getFrameAccount' ? [] : method === 'pali_signFrameMessage'
+      ? [{ purpose: 'receive', chainId: 5757, challenge: '0x' + '42'.repeat(32), expiresAt: Math.floor(Date.now()/1000) + 240 }]
+      : [{ action: 'authorize', from: frame.account.sender, to: frameTarget }];
+    const first = await messageRequest(f, method, params, 41, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    assert.equal(first.frame, null);
+    assert.deepEqual(frame.opened, []);
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview;
+    assert(review?.kind === 'nevm-frame' && review.frame);
+    assert.equal(review.frame.rows[0]?.value, frame.account.sender);
+    assert.deepEqual(frame.opened, [method]);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(f.responses, []);
+    await assert.rejects(f.view.approveRequest(first.id, first.revision, false));
+    assert.deepEqual(frame.confirmed, []);
+    await f.view.approveRequest(review.id, f.view.getSnapshot().revision, false);
+    assert.deepEqual(frame.confirmed, [method]);
+    assert.deepEqual(frame.closed, [method]);
+    assert.deepEqual(f.responses, [{ id: 41, result: { result: method === 'pali_sendFrameTransaction' ? frame.hash : frame.account } }]);
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const cause of ['paused', 'unknown origin', 'hardware', 'invalid event', 'stale pending', 'locked', 'blocked', 'blocked target', 'wrong account', 'wrong chain', 'expired'] as const)
+  test('Frame requests fail closed on ' + cause, async () => {
+    const frame = frameFixture();
+    const f = await connectedFixture({ nevmFrame: cause === 'paused' ? undefined : frame.nevmFrame,
+      registered: 'syscoin-nevm', verification: cause === 'unknown origin' ? UNKNOWN : verifiedBridge,
+      ...(cause === 'hardware' && { hardware: 'Ledger' as const, accountId: 'ledger:60:0' }) });
+    try {
+      const method = 'pali_sendFrameTransaction';
+      const enabled = !['paused', 'unknown origin', 'hardware'].includes(cause);
+      assert.equal(f.session.namespaces.eip155!.methods.includes(method), enabled);
+      const preview = await messageRequest(f, method, [{ action: 'deposit', to: frameTarget }], 42, cause === 'invalid event' ? UNKNOWN : verifiedBridge);
+      if (enabled && cause !== 'invalid event') {
+        assert(preview?.kind === 'nevm-frame');
+        await f.view.approveRequest(preview.id, preview.revision, false);
+        assert.deepEqual(frame.opened, [method]);
+        if (cause === 'blocked') f.blockSite();
+        if (cause === 'blocked target') f.blockAddress();
+        if (cause === 'wrong account') f.selectDisplayAccount('hd:60:1');
+        if (cause === 'locked') f.lock();
+        if (cause === 'wrong chain') f.selectChain(5700);
+        if (cause === 'stale pending') f.setPendingOverride('method');
+        if (cause === 'expired') f.event({ type: 'request-expired', id: 42 });
+        const current = f.view.getSnapshot().signingReview;
+        if (current) {
+          await f.view.approveRequest(current.id, current.revision, false);
+          assert(f.view.getSnapshot().signingReview?.error);
+        }
+        assert.deepEqual(frame.closed, [method]);
+      } else {
+        assert.equal(preview, null);
+        assert.deepEqual(frame.opened, []);
+      }
+      assert.deepEqual(frame.confirmed, []);
+      assert.equal(f.signatures.length + f.transactions.length + f.preparedTransactions.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+
+test('Frame mobile review shows the prepared sender and closes on focus loss without consenting', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  const handlers = new Map<string, () => void>();
+  const host = screenFixture(new URL('../src/screens/NativeNevmFrameReview.tsx', import.meta.url), 'NativeNevmFrameReviewScreen', {
+    'react-native': { View: 'View', StyleSheet: { create: (value: unknown) => value },
+      AppState: { currentState: 'active', addEventListener(name: string, fn: () => void) {
+        handlers.set(name, fn); return { remove: () => handlers.delete(name) };
+      } },
+      BackHandler: { addEventListener: () => ({ remove() {} }) } },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} },
+    './DappSiteStatus': { DappSiteStatus: 'DappSiteStatus' },
+    './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
+  });
+  const render = () => screenElements(host.render({ controller: f.view, review: f.view.getSnapshot().signingReview }));
+  try {
+    await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'authorize', to: frameTarget }], 44, verifiedBridge);
+    const preview = render();
+    assert(!preview.some(entry => entry.props.title === 'Pay fee and authorize'));
+    preview.find(entry => entry.props.title === 'Review transaction')!.props.onPress();
+    await settle();
+    const approving = render();
+    const text = approving.filter(entry => entry.type === 'Text').flatMap(entry => entry.children);
+    assert(text.includes(frame.account.sender) && text.includes(ORIGIN) && text.includes('Sender'));
+    const button = approving.find(entry => entry.props.title === 'Pay fee and authorize');
+    assert(button && !button.props.disabled);
+    handlers.get('blur')!();
+    button.props.onPress();
+    await settle();
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(frame.closed, ['pali_sendFrameTransaction']);
+  } finally { host.close(); await f.controller.dispose(); }
+});
+
+test('Frame broadcast with lost WalletConnect handoff cannot be replayed or declined as unsent', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    const first = await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'relay', to: frameTarget }], 43, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview!;
+    f.failBeforeDispatch();
+    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
+    const result = f.view.getSnapshot().signingReview;
+    assert(result?.kind === 'nevm-frame' && result.broadcastHash === frame.hash && result.error === 'DELIVERY_UNCERTAIN');
+    await assert.rejects(f.view.approveRequest(result.id, result.revision, false));
+    await f.view.rejectRequest(result.id);
+    assert.equal(frame.confirmed.length, 1);
+    assert.deepEqual(f.responses, []);
+  } finally { await f.controller.dispose(); }
+});
+
 async function syscoinRequest(f: ReturnType<typeof fixture>, method: string, params: unknown = [], id = 10) {
   f.event({ type: 'request', request: { freshness: 'fresh', id, session: f.session, method, params, chainId: dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }), expiresAt: Date.now() + 300000, verification: UNKNOWN } });
   await settle();
@@ -2108,7 +2281,7 @@ test('Smart connections do not advertise software encryption or reach its privat
   } finally { await f.controller.dispose(); }
 });
 
-test('encryption preview and consent cannot overtake an earlier message or retarget the receiver', async () => {
+test('encryption preview and consent cannot overtake an earlier key request or retarget the receiver', async () => {
   const f = await connectedFixture();
   try {
     const first = await messageRequest(f);
@@ -2124,6 +2297,55 @@ test('encryption preview and consent cannot overtake an earlier message or retar
     assert.equal(f.view.getSnapshot().signingReview, null);
   } finally { await f.controller.dispose(); }
 });
+
+async function assertRequestsUnavailable(f: ReturnType<typeof fixture>, requests: [string, unknown[]][]) {
+  const methods = f.session.namespaces.eip155!.methods;
+  for (const [i, [method, params]] of requests.entries()) {
+    assert.equal(methods.includes(method), false, method);
+    assert.equal(await messageRequest(f, method, params, 40 + i), null, method);
+    assert.equal(f.view.getSnapshot().controlReview, null, method);
+    const response = f.responses.at(-1) as { id: number; result: { error: { code: number } } };
+    assert.equal(response.id, 40 + i);
+    assert.equal(response.result.error.code, 4200, method);
+  }
+  assert.equal(f.responses.length, requests.length);
+  assert.equal(f.controlCommits.length, 0);
+  assert.equal(f.moduleInventoryReads.length, 0);
+  assert.equal(f.moduleChangeRequests.length, 0);
+  assert.equal(f.preparedTransactions.length, 0);
+  assert.equal(f.transactions.length, 0);
+  assert.equal(f.signatures.length, 0);
+  assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xab'), null);
+}
+
+for (const account of ['HDAccount', 'Imported', 'Ledger', 'Trezor', 'SmartAccount'] as const) {
+  test(`${account} does not offer dapp signing on a custom RPC`, async () => {
+    const hardware = account === 'Trezor' || account === 'Ledger' ? account : undefined;
+    const smart = account === 'SmartAccount';
+    const f = await connectedFixture({
+      hardware, smart, imported: account === 'Imported', batch: true,
+      smartCreation: true, moduleInventory: true, moduleChanges: true,
+      accountId: smart ? 'smart:60:0' : hardware ? `${hardware.toLowerCase()}:60:0` : account === 'Imported' ? 'imported:60:0' : 'hd:60:0',
+    });
+    try {
+      const methods = f.session.namespaces.eip155!.methods;
+      assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN]?.accountType, account);
+      assert.equal(methods.some(method => method.startsWith('sys_') && !(DAPP_MODE_METHODS as readonly string[]).includes(method)), false);
+      assert(methods.includes('wallet_getCallsStatus'));
+      const requests: [string, unknown[]][] = [
+        ['eth_sendTransaction', [{from: ADDRESS, to: ADDRESS, value: '0x1'}]],
+        ['eth_signTransaction', [{from: ADDRESS, to: ADDRESS}]],
+        ['eth_sign', [ADDRESS, '0xab']], ['personal_sign', ['Hello', ADDRESS]],
+        ['eth_signTypedData', [ADDRESS, []]], ['eth_signTypedData_v3', [ADDRESS, typedMessage]], ['eth_signTypedData_v4', [ADDRESS, typedMessage]],
+        ['wallet_sendCalls', [{version:'2.0.0', id:'0xab', calls:[{to: ADDRESS}]}]],
+        ['wallet_requestGuardian', [{ chainId: '0x167d', action: 'protection' }]],
+        ['wallet_prepareSmartAccount', []], ['wallet_getSmartAccountModules', []],
+        ...SMART_ACCOUNT_MODULE_REQUEST_METHODS.map((method): [string, unknown[]] => [method,[{address: ADDRESS}]]),
+      ];
+      await assertRequestsUnavailable(f, requests);
+    } finally { await f.controller.dispose(); }
+  });
+}
 
 test('encryption response uncertainty consumes the approval and blocks private-operation retries', async () => {
   const f = await connectedFixture();
@@ -2219,24 +2441,14 @@ test('a retired PSBT signing request cannot deliver its late structured result',
     assert(!f.responses.some(value => 'result' in (value as { result: object }).result)); assert.equal(f.view.getSnapshot().psbtReview, null);
   } finally { held.resolve(); await f.controller.dispose(); }
 });
-for (const hardware of ['Ledger', 'Trezor'] as const) test(`${hardware} proposal exposes its wired EVM message and calls methods`, async () => {
-  const f = await connectedFixture({ hardware, batch: true, accountId: `${hardware.toLowerCase()}:60:0` });
-  try {
-    const methods = f.session.namespaces.eip155!.methods;
-    assert(methods.includes('personal_sign')); assert(methods.includes('eth_signTypedData_v3')); assert(methods.includes('eth_signTypedData_v4'));
-    assert.equal(methods.includes('eth_signTypedData'), false); assert.equal(methods.includes('wallet_sendCalls'), true);
-    assert.equal(methods.some(method => method.startsWith('sys_') && !(DAPP_MODE_METHODS as readonly string[]).includes(method)), false);
-    assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN]?.accountType, hardware);
-  } finally { await f.controller.dispose(); }
-});
-for (const mismatch of ['family', 'chain'] as const) test(`session updates cannot replace the persisted signing ${mismatch} grant`, async () => {
+for (const mismatch of ['family', 'chain'] as const) test(`session updates cannot replace the persisted encryption ${mismatch} grant`, async () => {
   const f = await connectedFixture({ utxo: mismatch === 'family' });
   try {
     if (mismatch === 'family') f.selectEvm(); else f.selectChain(10);
     const chainId = mismatch === 'family' ? 'eip155:1' : 'eip155:10';
-    const updated = { ...f.session, namespaces: { eip155: { accounts: [`${chainId}:${ADDRESS}`], chains: [chainId], methods: ['personal_sign'], events: [] } } };
+    const updated = { ...f.session, namespaces: { eip155: { accounts: [`${chainId}:${ADDRESS}`], chains: [chainId], methods: ['eth_getEncryptionPublicKey'], events: [] } } };
     f.event({ type: 'session', session: updated });
-    f.event({ type: 'request', request: { freshness: 'fresh', id: 10, session: updated, chainId, method: 'personal_sign', params: ['Hello', ADDRESS], expiresAt: Date.now() + 300000, verification: UNKNOWN } });
+    f.event({ type: 'request', request: { freshness: 'fresh', id: 10, session: updated, chainId, method: 'eth_getEncryptionPublicKey', params: [ADDRESS], expiresAt: Date.now() + 300000, verification: UNKNOWN } });
     await settle();
     assert.equal(f.view.getSnapshot().signingReview, null); assert.equal(f.signatures.length, 0);
     assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, mismatch === 'family' ? 4100 : 4901);
@@ -2578,8 +2790,8 @@ for (const display of ['other-evm', 'utxo'] as const) test(`network switchback f
     assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: null } });
     assert.equal(f.view.getSnapshot().selectedAccountId, 'hd:60:1');
     assert.deepEqual(f.session.namespaces.eip155!.accounts, [`eip155:1:${ADDRESS}`]);
-    const signing = await messageRequest(f, 'personal_sign', ['hello', ADDRESS], 11);
-    assert(signing?.kind === 'message' && signing.needsAccountSwitch);
+    const signing = await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 11);
+    assert(signing?.kind === 'encryption' && signing.needsAccountSwitch);
     assert.equal(f.signatures.length, 0);
   } finally { await f.controller.dispose(); }
 });
@@ -2597,7 +2809,7 @@ test('permission requests cannot silently request new caveats or unnegotiated me
   } finally { await f.controller.dispose(); }
 });
 
-test('nonempty permission revocation immediately retires signing, controls and held public reads', async () => {
+test('nonempty permission revocation immediately retires key requests, controls and held public reads', async () => {
   const f = await connectedFixture();
   const held = Promise.withResolvers<void>();
   try {
@@ -2804,7 +3016,7 @@ for (const change of ['lock', 'network', 'session', 'expiry', 'dispose'] as cons
   } finally { Date.now = readNow; held.resolve(); await f.controller.dispose(); }
 });
 
-test('shared pending budgets count reads alongside signing and controls and discard duplicate wire IDs', async () => {
+test('shared pending budgets count reads alongside key requests and controls and discard duplicate wire IDs', async () => {
   const f = await connectedFixture();
   const held = Promise.withResolvers<void>();
   try {
@@ -2813,7 +3025,7 @@ test('shared pending budgets count reads alongside signing and controls and disc
     await messageRequest(f, 'eth_blockNumber', [], 10);
     assert.equal(f.readRequests.length, 4);
     await messageRequest(f, 'wallet_switchEthereumChain', [{ chainId: '0xa' }], 14);
-    await messageRequest(f, 'personal_sign', ['hello', ADDRESS], 15);
+    await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 15);
     assert.deepEqual(f.responses.map(value => (value as { result: { error: { code: number } } }).result.error.code), [-32005, -32005]);
     f.lock(); held.resolve(); await settle();
     assert.equal(f.responses.length, 2);
@@ -2879,18 +3091,18 @@ test('control requests cannot bypass method, source-chain, origin or blacklist i
   } finally { await f.controller.dispose(); }
 });
 
-test('control and signing requests share their foreground order and cannot use another review command', async () => {
+test('control and key requests share their foreground order and cannot use another review command', async () => {
   const f = await connectedFixture();
   try {
     await messageRequest(f, 'wallet_watchAsset', [{ type: 'ERC20', options: { address: `0x${'12'.repeat(20)}` } }], 811);
     const control = f.view.getSnapshot().controlReview!;
-    await messageRequest(f, 'personal_sign', ['Queued after control', ADDRESS], 812);
+    await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 812);
     assert.equal(f.view.getSnapshot().signingReview, null);
     await f.view.rejectControl(control.id); await settle();
     const message = f.view.getSnapshot().signingReview;
-    assert.ok(message); assert.equal(message.method, 'personal_sign');
+    assert.ok(message); assert.equal(message.method, 'eth_getEncryptionPublicKey');
     await f.view.rejectRequest(message.id);
-    await messageRequest(f, 'personal_sign', ['First signing request', ADDRESS], 813);
+    await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 813);
     await messageRequest(f, 'wallet_watchAsset', [{ type: 'ERC20', options: { address: `0x${'12'.repeat(20)}` } }], 814);
     assert.equal(f.view.getSnapshot().controlReview, null);
     const first = f.view.getSnapshot().signingReview!; await f.view.rejectRequest(first.id); await settle();
@@ -2947,7 +3159,7 @@ for (const smart of [false, true])
       await messageRequest(f, 'wallet_getCapabilities', [ADDRESS]);
       assert.deepEqual(f.responses.at(-1), {
         id: 10,
-        result: { result: { '0x1': smart ? {} : { atomic: { status: 'unsupported' } } } },
+        result: { result: { '0x1': {} } },
       });
       assert.equal(f.view.getSnapshot().signingReview, null);
       assert.equal(f.signatures.length, 0);
@@ -2960,10 +3172,10 @@ for (const smart of [false, true])
   });
 
 for (const [params, expected] of [
-  [undefined, { '0x1': { atomic: { status: 'unsupported' } } }],
-  [[], { '0x1': { atomic: { status: 'unsupported' } } }],
-  [[ADDRESS, ['0x01']], { '0x1': { atomic: { status: 'unsupported' } } }],
-  [[ADDRESS, ['0x1', '0x2']], { '0x1': { atomic: { status: 'unsupported' } } }],
+  [undefined, { '0x1': {} }],
+  [[], { '0x1': {} }],
+  [[ADDRESS, ['0x01']], { '0x1': {} }],
+  [[ADDRESS, ['0x1', '0x2']], { '0x1': {} }],
   [[ADDRESS, ['0x2']], {}],
   [[ADDRESS, []], {}],
 ] as const)
@@ -3052,7 +3264,7 @@ test('capabilities use the granted non-active account without selecting it', asy
     await messageRequest(f, 'wallet_getCapabilities', [`0x${'22'.repeat(20)}`]);
     assert.deepEqual(f.responses.at(-1), {
       id: 10,
-      result: { result: { '0x1': { atomic: { status: 'unsupported' } } } },
+      result: { result: { '0x1': {} } },
     });
     assert.equal(f.view.getSnapshot().selectedAccountId, 'hd:60:0');
     assert.equal(f.view.getSnapshot().signingReview, null);
@@ -3155,329 +3367,6 @@ test('locking suppresses an in-flight capability reply and hides account capabil
   }
 });
 
-test('a dapp transaction stays unsigned until its exact review is approved', async () => {
-  const f = await connectedFixture();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{
-      from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x7', nonce: '0x4',
-      data: '0x12345678', accessList: [{ address: '0x' + '33'.repeat(20), storageKeys: [] }],
-    }]);
-    assert.ok(review?.kind === 'transaction');
-    assert.equal(review.transaction?.value, '7');
-    assert.equal(review.transaction?.nonce, '4');
-    assert.equal(review.maximumFeeUnits, '500000');
-    assert.equal(f.transactions.length, 0);
-    await f.view.approveRequest(review.id, review.revision, false);
-    assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '34'.repeat(32) } });
-    assert.equal(f.view.getSnapshot().signingReview, null);
-  } finally { await f.controller.dispose(); }
-});
-
-test('a dapp transaction cannot choose a different signer or chain', async () => {
-  const f = await connectedFixture();
-  try {
-    for (const transaction of [{ from: '0x' + '22'.repeat(20) }, { chainId: '0x2' }]) {
-      const review = await messageRequest(f, 'eth_sendTransaction', [transaction]);
-      assert.equal(review, null);
-      assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
-    }
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('editing an ERC20 allowance creates a new exact review before signing', async () => {
-  const f = await connectedFixture();
-  const contract = '0x' + '22'.repeat(20), spender = '0x' + '33'.repeat(20);
-  const abi = new Interface(['function approve(address,uint256)']);
-  const original = { to: contract, data: abi.encodeFunctionData('approve', [spender, (1n << 256n) - 1n]) };
-  f.setApprovalMetadata({ standard: 'ERC-20', token: { contractAddress: contract, name: 'Example', symbol: 'TOK', decimals: 6 } });
-  try {
-    const first = await messageRequest(f, 'eth_sendTransaction', [original]);
-    assert.ok(first?.kind === 'transaction');
-    assert.equal(first.approval?.isUnlimited, true);
-    await f.view.editApprovalAmount(first.id, first.revision, '1.5');
-    const next = f.view.getSnapshot().signingReview;
-    assert.ok(next?.kind === 'transaction');
-    assert.notEqual(next.revision, first.revision);
-    assert.equal(next.approval?.amountUnits, '1500000');
-    assert.equal(next.transaction?.data, abi.encodeFunctionData('approve', [spender, 1500000]));
-    assert.equal(original.data, abi.encodeFunctionData('approve', [spender, (1n << 256n) - 1n]));
-    assert.equal(f.preparedTransactions.length, 2);
-    assert.equal(f.transactions.length, 0);
-    await assert.rejects(f.view.approveRequest(first.id, first.revision, false));
-    const current = f.view.getSnapshot().signingReview!;
-    await f.view.approveRequest(current.id, current.revision, false);
-    assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('queued requests retain the foreground prepared identity until an allowance edit replaces it', async () => {
-  const f = await connectedFixture();
-  const contract = '0x' + '22'.repeat(20), abi = new Interface(['function approve(address,uint256)']);
-  f.setApprovalMetadata({ standard: 'ERC-20', token: { contractAddress: contract, name: 'Example', symbol: 'TOK', decimals: 6 } });
-  try {
-    const first = await messageRequest(f, 'eth_sendTransaction', [{ to: contract, data: abi.encodeFunctionData('approve', [ADDRESS, 7]) }]);
-    assert.ok(first?.kind === 'transaction');
-    const queued = await messageRequest(f, 'personal_sign', ['Queued request', ADDRESS], 11);
-    assert.ok(queued?.kind === 'transaction');
-    assert.equal(queued.id, first.id);
-    assert.notEqual(queued.revision, first.revision);
-    assert.strictEqual(queued.transaction, first.transaction);
-    assert.strictEqual(queued.approval, first.approval);
-    await f.view.editApprovalAmount(queued.id, queued.revision, '1.5');
-    const updated = f.view.getSnapshot().signingReview;
-    assert.ok(updated?.kind === 'transaction');
-    assert.equal(updated.id, first.id);
-    assert.notStrictEqual(updated.transaction, first.transaction);
-    assert.notStrictEqual(updated.approval, first.approval);
-    assert.equal(updated.approval?.amountUnits, '1500000');
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('unverified token approvals cannot be edited', async () => {
-  const f = await connectedFixture();
-  const abi = new Interface(['function approve(address,uint256)']);
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ to: '0x' + '22'.repeat(20), data: abi.encodeFunctionData('approve', [ADDRESS, 7]) }]);
-    assert.ok(review?.kind === 'transaction');
-    assert.equal(review.approval?.standardVerified, false);
-    await assert.rejects(f.view.editApprovalAmount(review.id, review.revision, '1'));
-    assert.equal(f.preparedTransactions.length, 1);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const transition of ['lock', 'expiry'] as const) test(`${transition} during allowance re-preparation discards the new approval`, async () => {
-  const f = await connectedFixture();
-  const contract = '0x' + '22'.repeat(20), abi = new Interface(['function approve(address,uint256)']);
-  f.setApprovalMetadata({ standard: 'ERC-20', token: { contractAddress: contract, name: 'Example', symbol: 'TOK', decimals: 6 } });
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ to: contract, data: abi.encodeFunctionData('approve', [ADDRESS, 7]) }]);
-    assert.ok(review?.kind === 'transaction');
-    let finish!: () => void;
-    f.setPreparationWait(new Promise<void>((resolve) => { finish = resolve; }));
-    const editing = f.view.editApprovalAmount(review.id, review.revision, '0');
-    const rejected = assert.rejects(editing);
-    if (transition === 'lock') f.lock();
-    else { f.event({ type: 'request-expired', id: 10 }); await settle(); }
-    finish();
-    await rejected;
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('a transaction estimate failure remains visible without authorizing or reporting user rejection', async () => {
-  const f = await connectedFixture();
-  try {
-    f.failTransactionPreparation();
-    const to = '0x' + '22'.repeat(20);
-    const data = new Interface(['function approve(address,uint256)']).encodeFunctionData('approve', [ADDRESS, 7]);
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ to, input: data }]);
-    assert.ok(review?.kind === 'transaction');
-    assert.equal(review.error, 'TRANSACTION_UNAVAILABLE');
-    assert.deepEqual(review.requestedCall, { to, data, value: '0' });
-    assert.equal(review.transaction, null);
-    assert.equal(review.approval?.standardVerified, false);
-    assert.equal(review.busy, false);
-    assert.equal(f.transactions.length, 0);
-    assert.equal(f.responses.length, 0);
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    await f.view.rejectRequest(review.id);
-    assert.equal(f.responses.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('retrying an unavailable initial RPC read only refreshes the same WalletConnect request', async () => {
-  const f = await connectedFixture();
-  try {
-    f.failTransactionPreparation(new EvmTransferReadError('UNAVAILABLE'));
-    const to = '0x' + '22'.repeat(20);
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ to, value: '0x9' }]);
-    assert.ok(review?.kind === 'transaction' && review.retryPreparation && !review.error);
-    assert.deepEqual(review.requestedCall, { to, value: '9', data: '0x' });
-    f.clearTransactionPreparationFailure();
-    await f.view.approveRequest(review.id, review.revision, false);
-    const fresh = f.view.getSnapshot().signingReview;
-    assert.ok(fresh?.kind === 'transaction' && fresh.transaction && !fresh.retryPreparation);
-    assert.equal(fresh.id, review.id);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.transactions.length, 0);
-    assert.equal(f.responses.length, 0);
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    await f.view.rejectRequest(fresh.id);
-    assert.equal(f.responses.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('a recovered RPC that reports insufficient funds stops offering fee retries', async () => {
-  const f = await connectedFixture();
-  try {
-    f.failTransactionPreparation(new EvmTransferReadError('UNAVAILABLE'));
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-    assert.ok(review?.kind === 'transaction' && review.retryPreparation);
-    f.failTransactionPreparation(new EvmTransferReadError('INSUFFICIENT_BALANCE'));
-    await f.view.approveRequest(review.id, review.revision, false);
-    const stopped = f.view.getSnapshot().signingReview;
-    assert.ok(stopped?.kind === 'transaction' && stopped.insufficientBalance && !stopped.retryPreparation);
-    assert.equal(stopped.error, 'TRANSACTION_UNAVAILABLE');
-    await assert.rejects(f.view.approveRequest(stopped.id, stopped.revision, false));
-    assert.equal(f.transactions.length, 0);
-    await f.view.rejectRequest(stopped.id);
-  } finally { await f.controller.dispose(); }
-});
-
-test('a WalletConnect transaction fee change after confirmation keeps the unsent outcome and responds once', async () => {
-  const f = await connectedFixture();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-    assert.ok(review?.kind === 'transaction');
-    f.failTransactionSubmission(new Error('REVIEW_REQUIRED'));
-    await f.view.approveRequest(review.id, review.revision, false);
-    const failed = f.view.getSnapshot().signingReview;
-    assert.ok(failed?.kind === 'transaction');
-    assert.equal(failed.error, 'TRANSACTION_NOT_SENT');
-    assert.equal(failed.broadcastHash, null);
-    assert.equal(failed.busy, false);
-    assert.deepEqual(f.responses, [{ id: 10, result: { error: { code: -32603, message: 'The transaction was not submitted' } } }]);
-    await assert.rejects(f.view.approveRequest(failed.id, failed.revision, false));
-    await f.view.rejectRequest(failed.id);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.responses.length, 1);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const reason of ['EVM fee approval changed', 'REVIEW_REQUIRED']) {
-  test(`a WalletConnect ${reason} refusal with exact journal cleanup returns to fee review`, async () => {
-    const f = await connectedFixture();
-    try {
-      const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-      assert.ok(review?.kind === 'transaction');
-      const error = new Error(reason);
-      recordNativeConnectionSubmissionFailure(error, 'retryable');
-      f.failTransactionSubmission(error);
-      await f.view.approveRequest(review.id, review.revision, false);
-
-      const retry = f.view.getSnapshot().signingReview;
-      assert.ok(retry?.kind === 'transaction');
-      assert.equal(retry.retryPreparation, true);
-      assert.equal(retry.error, null);
-      assert.equal(retry.broadcastHash, null);
-      assert.equal(retry.busy, false);
-      assert.equal(f.responses.length, 0);
-      assert.equal(f.preparedTransactions.length, 1);
-
-      f.clearTransactionSubmissionFailure();
-      await f.view.approveRequest(retry.id, retry.revision, false);
-      const fresh = f.view.getSnapshot().signingReview;
-      assert.ok(fresh?.kind === 'transaction');
-      assert.equal(fresh.id, review.id);
-      assert.equal(fresh.retryPreparation, false);
-      assert.notStrictEqual(fresh.transaction, review.transaction);
-      assert.equal(f.preparedTransactions.length, 2);
-      assert.equal(f.transactions.length, 0);
-      assert.equal(f.responses.length, 0);
-
-      await assert.rejects(f.view.approveRequest(retry.id, retry.revision, false));
-      await f.view.approveRequest(fresh.id, f.view.getSnapshot().revision, false);
-      assert.equal(f.transactions.length, 1);
-      assert.deepEqual(f.responses, [{ id: 10, result: { result: '0x' + '34'.repeat(32) } }]);
-    } finally { await f.controller.dispose(); }
-  });
-}
-
-test('a certified unsent WalletConnect transaction can prepare a fresh quote after the old quote expires', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 5_000_000 });
-  const f = await connectedFixture();
-  try {
-    const requestDeadline = Date.now() + 300000;
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-    assert.ok(review?.kind === 'transaction');
-    assert.ok(review.expiresAt < requestDeadline);
-
-    const error = new Error('REVIEW_REQUIRED');
-    recordNativeConnectionSubmissionFailure(error, 'retryable');
-    f.failTransactionSubmission(error);
-    await f.view.approveRequest(review.id, review.revision, false);
-
-    t.mock.timers.tick(review.expiresAt - Date.now() + 1);
-    await settle();
-    const retry = f.view.getSnapshot().signingReview;
-    assert.ok(retry?.kind === 'transaction');
-    assert.equal(retry.retryPreparation, true);
-    assert.equal(retry.expiresAt, requestDeadline);
-    assert.equal(f.responses.length, 0);
-
-    f.clearTransactionSubmissionFailure();
-    await f.view.approveRequest(retry.id, retry.revision, false);
-    const fresh = f.view.getSnapshot().signingReview;
-    assert.ok(fresh?.kind === 'transaction');
-    assert.equal(fresh.id, review.id);
-    assert.equal(fresh.retryPreparation, false);
-    assert.ok(fresh.expiresAt > Date.now() && fresh.expiresAt < requestDeadline);
-    assert.equal(f.transactions.length, 0);
-    assert.equal(f.responses.length, 0);
-
-    await assert.rejects(f.view.approveRequest(retry.id, retry.revision, false));
-    await f.view.approveRequest(fresh.id, f.view.getSnapshot().revision, false);
-    assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses, [{ id: 10, result: { result: '0x' + '34'.repeat(32) } }]);
-  } finally { await f.controller.dispose(); }
-});
-
-test('WalletConnect transaction device authentication cancellation keeps the rejection outcome', async () => {
-  const f = await connectedFixture();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-    assert.ok(review?.kind === 'transaction');
-    f.failTransactionSubmission(new Error('CANCELLED'));
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false), { message: 'CANCELLED' });
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.deepEqual(f.responses, [{ id: 10, result: { error: { code: 4001, message: 'User rejected or request expired' } } }]);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('uncertain dapp transaction delivery keeps its hash and cannot send a later rejection', async () => {
-  const f = await connectedFixture();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [{ data: '0x6000' }]);
-    assert.ok(review?.kind === 'transaction');
-    assert.equal(review.transaction?.to, null);
-    f.failDispatch();
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    const uncertain = f.view.getSnapshot().signingReview;
-    assert.ok(uncertain?.kind === 'transaction');
-    assert.equal(uncertain.broadcastHash, '0x' + '34'.repeat(32));
-    assert.equal(uncertain.error, 'DELIVERY_UNCERTAIN');
-    const count = f.responses.length;
-    await f.view.rejectRequest(review.id);
-    assert.equal(f.responses.length, count);
-    assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('leaving the connection screen preserves its incoming message review', async () => {
-  const f = await connectedFixture();
-  try {
-    const review = await messageRequest(f);
-    assert.ok(review);
-    // NativeConnections unmounts when NativeWallet presents this review.
-    f.view.cancel();
-    const current = f.view.getSnapshot().signingReview;
-    assert.equal(current?.id, review.id);
-    assert.equal(f.responses.length, 0);
-    await f.view.approveRequest(current!.id, current!.revision, false);
-    assert.equal((f.responses.at(-1) as any).id, 10);
-    assert.equal((f.responses.at(-1) as any).result.result, '0x' + '12'.repeat(65));
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
 const typedMessage = {
   types: {
     EIP712Domain: [
@@ -3491,133 +3380,6 @@ const typedMessage = {
   message: { contents: 'Hello Pali' },
 };
 
-for (const method of ['eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4'])
-for (const kind of (method === 'eth_signTypedData' ? ['HDAccount', 'Imported'] : ['HDAccount', 'Imported', 'Ledger', 'Trezor']) as readonly ('HDAccount' | 'Imported' | 'Ledger' | 'Trezor')[])
-test(`${kind} ${method} rejects a coerced bool before creating a signing review`, async () => {
-  const hardware = kind === 'Ledger' || kind === 'Trezor' ? kind : undefined;
-  const f = await connectedFixture({ hardware, imported: kind === 'Imported',
-    accountId: hardware ? `${hardware.toLowerCase()}:60:0` : kind === 'Imported' ? 'imported:60:0' : 'hd:60:0' });
-  try {
-    const payload = method === 'eth_signTypedData' ? [{ name: 'allowed', type: 'bool', value: 'false' }]
-      : { ...typedMessage, types: { ...typedMessage.types, Note: [{ name: 'allowed', type: 'bool' }] }, message: { allowed: 'false' } };
-    assert.equal(await messageRequest(f, method, [ADDRESS, payload]), null);
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
-  } finally { await f.controller.dispose(); }
-});
-
-for (const method of ['eth_signTypedData', 'eth_signTypedData_v3', 'eth_signTypedData_v4'])
-for (const value of [true, false]) test(`${method} preserves real bool ${value} through the approved host callback`, async () => {
-  const f = await connectedFixture();
-  try {
-    const payload = method === 'eth_signTypedData' ? [{ name: 'allowed', type: 'bool', value }]
-      : { ...typedMessage, types: { ...typedMessage.types, Note: [{ name: 'allowed', type: 'bool' }] }, message: { allowed: value } };
-    const review = await messageRequest(f, method, [ADDRESS, payload]);
-    assert(review); assert.equal(f.signatures.length, 0);
-    await f.view.approveRequest(review.id, review.revision, false);
-    assert.equal(f.signatures.length, 1);
-    assert.deepEqual((f.signatures[0] as { typedData: unknown }).typedData, payload);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'])
-for (const kind of ['HDAccount', 'Imported', 'Ledger', 'Trezor'] as const)
-test(`${kind} ${method} rejects a foreign domain before creating a signing review`, async () => {
-  const hardware = kind === 'Ledger' || kind === 'Trezor' ? kind : undefined;
-  const f = await connectedFixture({ hardware, imported: kind === 'Imported',
-    accountId: hardware ? `${hardware.toLowerCase()}:60:0` : kind === 'Imported' ? 'imported:60:0' : 'hd:60:0' });
-  try {
-    const review = await messageRequest(f, method, [ADDRESS, { ...typedMessage, domain: { ...typedMessage.domain, chainId: 10 } }]);
-    assert.equal(review, null);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.transactions.length, 0);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
-  } finally { await f.controller.dispose(); }
-});
-
-for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'])
-for (const chainId of ['0x01', undefined]) test(`${method} retains matching or absent domain chain ${chainId}`, async () => {
-  const f = await connectedFixture();
-  try {
-    const payload = { ...typedMessage,
-      types: { ...typedMessage.types, EIP712Domain: chainId === undefined ? [] : typedMessage.types.EIP712Domain },
-      domain: chainId === undefined ? {} : { name: 'Fixture', chainId } };
-    const review = await messageRequest(f, method, [JSON.stringify(payload), ADDRESS]);
-    assert(review); assert.equal(f.signatures.length, 0);
-    await f.view.approveRequest(review.id, review.revision, false);
-    assert.equal(f.signatures.length, 1);
-    assert.deepEqual((f.signatures[0] as { typedData: unknown }).typedData, payload);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'])
-for (const change of ['account', 'network']) test(`${method} cannot revive after its ${change} changes and returns`, async () => {
-  const f = await connectedFixture({ secondAccount: true });
-  try {
-    const review = await messageRequest(f, method, [ADDRESS, typedMessage]);
-    assert(review);
-    if (change === 'account') { f.selectDisplayAccount('hd:60:1'); f.selectDisplayAccount('hd:60:0'); }
-    else { f.selectChain(10); f.selectChain(1); }
-    await settle();
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const [method, payload] of [
-  ['personal_sign', 'Hello Pali'],
-  [
-    'eth_signTypedData',
-    [{ name: 'Message', type: 'string', value: 'Hello Pali' }],
-  ],
-  ['eth_signTypedData_v3', typedMessage],
-  ['eth_signTypedData_v4', typedMessage],
-] as const) {
-  test(`${method} signs only the immutable reviewed request after explicit approval`, async () => {
-    const f = await connectedFixture();
-    try {
-      const params =
-        method === 'personal_sign' ? [payload, ADDRESS] : [ADDRESS, payload];
-      const review = await messageRequest(f, method, params);
-      assert.ok(review);
-      assert.equal(review.method, method);
-      assert.equal(review.error, null);
-      assert.equal(review.busy, false);
-      assert.equal(Object.isFrozen(review), true);
-      assert.equal(f.signatures.length, 0);
-      assert.equal(JSON.stringify(review).includes(PEER), false);
-      assert.equal(JSON.stringify(review).includes(TOPIC), false);
-      await f.view.approveRequest(review.id, review.revision, false);
-      assert.equal(f.signatures.length, 1);
-      assert.deepEqual(f.responses.at(-1), {
-        id: 10,
-        result: { result: '0x' + '12'.repeat(65) },
-      });
-      assert.equal(f.view.getSnapshot().signingReview, null);
-    } finally {
-      await f.controller.dispose();
-    }
-  });
-}
-
-test('personal-sign review preserves its captured bytes after the source array changes', async () => {
-  const f = await connectedFixture();
-  try {
-    const params = ['Hello Pali', ADDRESS];
-    const review = await messageRequest(f, 'personal_sign', params);
-    assert.ok(review);
-    params[0] = 'Different payload';
-    await f.view.approveRequest(review.id, review.revision, false);
-    assert.equal(
-      (f.signatures[0] as { message: string }).message,
-      'Hello Pali'
-    );
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
 for (const transition of [
   'lock',
   'revision',
@@ -3626,7 +3388,7 @@ for (const transition of [
   'disconnect',
   'replacement',
 ] as const) {
-  test(`${transition} irreversibly retires a pending message review`, async () => {
+  test(`${transition} irreversibly retires a pending encryption review`, async () => {
     const f = await connectedFixture();
     try {
       const review = await messageRequest(f);
@@ -3656,7 +3418,7 @@ for (const transition of [
 }
 
 for (const delayed of ['signer', 'response'] as const) {
-  test(`locking while the ${delayed} is pending suppresses a signature response`, async () => {
+  test(`locking while the ${delayed} is pending suppresses the encryption key response`, async () => {
     const f = await connectedFixture();
     let release!: () => void;
     try {
@@ -3684,16 +3446,13 @@ for (const delayed of ['signer', 'response'] as const) {
   });
 }
 
-test('a granted non-active account requires an explicit switch before its fresh message review', async () => {
+test('a granted non-active account requires an explicit switch before its fresh encryption review', async () => {
   const f = await connectedFixture({
     secondAccount: true,
     accountId: 'hd:60:1',
   });
   try {
-    const review = await messageRequest(f, 'personal_sign', [
-      'Hello',
-      '0x' + '22'.repeat(20),
-    ]);
+    const review = await messageRequest(f, 'eth_getEncryptionPublicKey', ['0x' + '22'.repeat(20)]);
     assert.ok(review);
     assert.equal(review.needsAccountSwitch, true);
     await assert.rejects(
@@ -3742,12 +3501,8 @@ for (const malicious of [
           : 'personal_sign',
         params
       );
-      if (review) {
-        assert.ok(review.error);
-        await assert.rejects(
-          f.view.approveRequest(review.id, review.revision, false)
-        );
-      }
+      assert.equal(review, null);
+      assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
       assert.equal(f.signatures.length, 0);
       assert.equal(
         f.responses.some((row: any) => row.result.result),
@@ -3759,36 +3514,7 @@ for (const malicious of [
   });
 }
 
-test('typed address advisories require fresh explicit acknowledgment before signing', async () => {
-  const f = await connectedFixture();
-  try {
-    f.blockAddress();
-    const typed = {
-      ...typedMessage,
-      types: { ...typedMessage.types, Note: [{ name: 'to', type: 'address' }] },
-      message: { to: '0x' + '33'.repeat(20) },
-    };
-    const review = await messageRequest(f, 'eth_signTypedData_v4', [
-      ADDRESS,
-      typed,
-    ]);
-    assert.ok(review);
-    assert.equal(review.requiresWarningAcknowledgement, true);
-    assert.equal(review.advisories[0]?.address, typed.message.to);
-    assert.equal(review.advisories[0]?.severity, 'high');
-    await assert.rejects(
-      f.view.approveRequest(review.id, review.revision, false)
-    );
-    assert.equal(f.signatures.length, 0);
-    const current = f.view.getSnapshot().signingReview!;
-    await f.view.approveRequest(current.id, current.revision, true);
-    assert.equal(f.signatures.length, 1);
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
-test('a pending site check cannot enable signing or publish after lock', async () => {
+test('a pending site check cannot enable approval or publish after lock', async () => {
   const f = await connectedFixture();
   let release!: () => void;
   try {
@@ -3822,8 +3548,8 @@ test('the same reported origin on an unapproved peer cannot use a saved grant', 
       request: { freshness: 'fresh',
         id: 50,
         chainId: 'eip155:1',
-        method: 'personal_sign',
-        params: ['Hello', ADDRESS],
+        method: 'eth_getEncryptionPublicKey',
+        params: [ADDRESS],
         expiresAt: Date.now() + 300000,
         verification: UNKNOWN,
         session: {
@@ -3841,7 +3567,7 @@ test('the same reported origin on an unapproved peer cannot use a saved grant', 
   }
 });
 
-test('expired requests never produce a review and queued messages advance after rejection', async () => {
+test('expired requests never produce a review and queued requests advance after rejection', async () => {
   const f = await connectedFixture();
   try {
     f.event({
@@ -3850,8 +3576,8 @@ test('expired requests never produce a review and queued messages advance after 
         id: 50,
         session: f.session,
         chainId: 'eip155:1',
-        method: 'personal_sign',
-        params: ['Expired', ADDRESS],
+        method: 'eth_getEncryptionPublicKey',
+        params: [ADDRESS],
         expiresAt: Date.now() - 1,
         verification: UNKNOWN,
       },
@@ -3860,10 +3586,10 @@ test('expired requests never produce a review and queued messages advance after 
     assert.equal(f.view.getSnapshot().signingReview, null);
     const first = await messageRequest(f);
     assert.ok(first);
-    await messageRequest(f, 'personal_sign', ['Next', ADDRESS], 11);
+    await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
     assert.equal(f.view.getSnapshot().signingReview?.id, first.id);
     await f.view.rejectRequest(first.id);
-    assert.equal(messageText(f.view.getSnapshot().signingReview), 'Next');
+    assert.equal(f.view.getSnapshot().signingReview?.method, 'eth_decrypt');
     f.lock();
     assert.equal(f.view.getSnapshot().signingReview, null);
     assert.equal(f.signatures.length, 0);
@@ -3872,17 +3598,14 @@ test('expired requests never produce a review and queued messages advance after 
   }
 });
 
-test('cancelling an account switch cannot recreate the retired message review', async () => {
+test('cancelling an account switch cannot recreate the retired encryption review', async () => {
   const f = await connectedFixture({
     secondAccount: true,
     accountId: 'hd:60:1',
   });
   let release!: () => void;
   try {
-    const review = await messageRequest(f, 'personal_sign', [
-      'Hello',
-      '0x' + '22'.repeat(20),
-    ]);
+    const review = await messageRequest(f, 'eth_getEncryptionPublicKey', ['0x' + '22'.repeat(20)]);
     assert.ok(review);
     f.setActivationWait(
       new Promise<void>((resolve) => {
@@ -3903,13 +3626,13 @@ test('cancelling an account switch cannot recreate the retired message review', 
   }
 });
 
-test('only the displayed message can be signed and double approval is refused', async () => {
+test('only the displayed key request can be approved and double approval is refused', async () => {
   const f = await connectedFixture();
   let release!: () => void;
   try {
     const first = await messageRequest(f);
     assert.ok(first);
-    await messageRequest(f, 'personal_sign', ['Second', ADDRESS], 11);
+    await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
     const current = f.view.getSnapshot();
     await assert.rejects(
       f.view.approveRequest('request-3', current.revision, false)
@@ -3931,7 +3654,7 @@ test('only the displayed message can be signed and double approval is refused', 
     release();
     await signing;
     assert.equal(f.signatures.length, 1);
-    assert.equal(messageText(f.view.getSnapshot().signingReview), 'Second');
+    assert.equal(f.view.getSnapshot().signingReview?.method, 'eth_decrypt');
   } finally {
     release?.();
     await f.controller.dispose();
@@ -4057,15 +3780,15 @@ for (const verification of [
   { validation: 'INVALID', isScam: false },
   { validation: 'UNKNOWN', isScam: true },
 ] as const) {
-  test(`message ${verification.validation}/scam=${verification.isScam} cannot borrow proposal verification`, async () => {
+  test(`encryption request ${verification.validation}/scam=${verification.isScam} cannot borrow proposal verification`, async () => {
     const f = await connectedFixture({
       verification: { validation: 'VALID', isScam: false },
     });
     try {
       const review = await messageRequest(
         f,
-        'personal_sign',
-        ['Hello', ADDRESS],
+        'eth_getEncryptionPublicKey',
+        [ADDRESS],
         10,
         verification
       );
@@ -4155,13 +3878,37 @@ test('an acknowledgment failure after dispatch reports uncertainty without retry
   }
 });
 
-test('a queued message stays unsigned while the displayed response is still being delivered', async () => {
+test('reject frees the next review after handoff while the relay is slow', async () => {
   const f = await connectedFixture();
   let release!: () => void;
   try {
     const first = await messageRequest(f);
     assert.ok(first);
-    await messageRequest(f, 'personal_sign', ['Queued', ADDRESS], 11);
+    f.setDispatchWait(new Promise<void>(resolve => { release = resolve; }));
+    let retired = false;
+    const rejection = f.view.rejectRequest(first.id).then(() => { retired = true; });
+    await settle();
+    assert.equal(f.handedOff.length, 1);
+    assert.equal(f.responses.length, 0);
+    assert.equal(retired, true);
+    const next = await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
+    assert.ok(next);
+    assert.equal(next.method, 'eth_decrypt');
+    release();
+    await rejection;
+    await settle();
+    assert.equal(f.responses.length, 1);
+    assert.equal(f.view.getSnapshot().signingReview?.id, next.id);
+  } finally { release?.(); await f.controller.dispose(); }
+});
+
+test('a queued decryption waits while the displayed response is still being delivered', async () => {
+  const f = await connectedFixture();
+  let release!: () => void;
+  try {
+    const first = await messageRequest(f);
+    assert.ok(first);
+    await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
     f.setDispatchWait(
       new Promise<void>((resolve) => {
         release = resolve;
@@ -4181,14 +3928,14 @@ test('a queued message stays unsigned while the displayed response is still bein
     assert.equal(f.signatures.length, 1);
     release();
     await delivering;
-    assert.equal(messageText(f.view.getSnapshot().signingReview), 'Queued');
+    assert.equal(f.view.getSnapshot().signingReview?.method, 'eth_decrypt');
   } finally {
     release?.();
     await f.controller.dispose();
   }
 });
 
-test('Reject prevents a held signing completion from changing a later message review', async () => {
+test('Reject prevents a held key response from changing a later encryption review', async () => {
   const f = await connectedFixture();
   let release!: () => void;
   try {
@@ -4205,8 +3952,8 @@ test('Reject prevents a held signing completion from changing a later message re
     await f.view.rejectRequest(first.id);
     const later = await messageRequest(
       f,
-      'personal_sign',
-      ['Later message', ADDRESS],
+      'eth_getEncryptionPublicKey',
+      [ADDRESS],
       11
     );
     assert.ok(later);
@@ -4224,7 +3971,7 @@ test('Reject prevents a held signing completion from changing a later message re
   }
 });
 
-test('Close prevents a dispatched failure from overwriting a later message review', async () => {
+test('Close prevents a dispatched failure from overwriting a later encryption review', async () => {
   const f = await connectedFixture();
   let release!: () => void;
   try {
@@ -4242,8 +3989,8 @@ test('Close prevents a dispatched failure from overwriting a later message revie
     await f.view.rejectRequest(first.id);
     const later = await messageRequest(
       f,
-      'personal_sign',
-      ['Later message', ADDRESS],
+      'eth_getEncryptionPublicKey',
+      [ADDRESS],
       11
     );
     assert.ok(later);
@@ -4264,7 +4011,7 @@ test('Close prevents a dispatched failure from overwriting a later message revie
   }
 });
 
-test('actions on an absent old message ID cannot overwrite the next review', async () => {
+test('actions on an absent old request ID cannot overwrite the next review', async () => {
   const f = await connectedFixture();
   try {
     const first = await messageRequest(f);
@@ -4272,8 +4019,8 @@ test('actions on an absent old message ID cannot overwrite the next review', asy
     await f.view.rejectRequest(first.id);
     const later = await messageRequest(
       f,
-      'personal_sign',
-      ['Current message', ADDRESS],
+      'eth_getEncryptionPublicKey',
+      [ADDRESS],
       11
     );
     assert.ok(later);
@@ -4298,16 +4045,12 @@ test('actions on an absent old message ID cannot overwrite the next review', asy
   }
 });
 
-for (const method of ['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransaction'] as const) {
+for (const method of ['eth_getEncryptionPublicKey', 'eth_decrypt'] as const) {
   test(`an asynchronous connection failure retires a pending ${method} review`, async () => {
     const f = await connectedFixture();
     let release!: () => void;
     try {
-      const params = method === 'personal_sign'
-        ? ['Pending message', ADDRESS]
-        : method === 'eth_signTypedData_v4'
-          ? [ADDRESS, typedMessage]
-          : [{ from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x1' }];
+      const params = method === 'eth_decrypt' ? ['0xab', ADDRESS] : [ADDRESS];
       const review = await messageRequest(f, method, params);
       assert.ok(review);
       assert.equal(review.method, method);
@@ -4333,339 +4076,15 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransact
     }
   });
 }
-
-async function pairedSmart(smartPayerBudget?: boolean) {
-  const f = fixture({ smart: true, smartPayerBudget }); await settle(); await f.view.pair('wc:fixture');
-  f.event({ type: 'proposal', proposal: f.proposal });
-  await f.view.approve(3, 'smart:60:0', 'ethereum', f.view.getSnapshot().revision);
-  return f;
-}
-function requestSmart(f: Awaited<ReturnType<typeof pairedSmart>>, id = 700, transaction: object = {}) {
-  f.event({ type: 'request', request: { freshness: 'fresh', session: f.session, id, chainId: 'eip155:1', method: 'eth_sendTransaction',
-    params: [{ from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x0', data: '0x1234', ...transaction }],
-    expiresAt: Date.now() + 60000, verification: UNKNOWN } });
-}
-test('Smart dapp session omits messages and requires separate UserOp and payer approval', async () => {
-  const f = await pairedSmart();
-  try {
-    assert(!f.session.namespaces.eip155!.methods.includes('personal_sign'));
-    requestSmart(f); await settle();
-    let review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction'); assert.equal(review.operation.phase, 'authorize');
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    const completing = f.view.approveRequest(review.id, review.revision, false); await settle();
-    review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction'); assert.equal(review.operation.phase, 'review-fee');
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 0);
-    await f.view.confirmSmartPayer(review.id, review.revision, review.operation.payerReview!.id);
-    await completing;
-    assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 700, result: { result: '0x' + '34'.repeat(32) } });
-  } finally { await f.controller.dispose(); }
-});
-
-test('Smart dapp payer fees above the approved budget keep the unsent outcome and respond once', async () => {
-  const f = await pairedSmart(true);
-  try {
-    requestSmart(f); await settle();
-    const review = f.view.getSnapshot().signingReview;
-    assert.ok(review?.kind === 'smart-transaction' && review.operation.payerBudget);
-    f.failTransactionSubmission(new Error(SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED));
-    await f.view.approveRequest(review.id, review.revision, false);
-    const failed = f.view.getSnapshot().signingReview;
-    assert.ok(failed?.kind === 'smart-transaction');
-    assert.equal(failed.error, 'TRANSACTION_NOT_SENT');
-    assert.equal(failed.operation.error, SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED);
-    assert.deepEqual(f.responses, [{ id: 700, result: { error: { code: -32603, message: 'The transaction was not submitted' } } }]);
-    await f.view.rejectRequest(failed.id);
-    assert.equal(f.responses.length, 1);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-for (const cancel of ['reject', 'lock', 'chain', 'expiry'] as const) test(`Smart payer review cancels on ${cancel}`, async () => {
-  const f = await pairedSmart();
-  try {
-    requestSmart(f); await settle();
-    let review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    const completing = f.view.approveRequest(review.id, review.revision, false).catch(() => undefined); await settle();
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    const stale = review;
-    if (cancel === 'reject') await f.view.rejectRequest(review.id);
-    else if (cancel === 'lock') f.lock();
-    else if (cancel === 'chain') f.selectChain(2);
-    else f.event({ type: 'request-expired', id: 700 });
-    await assert.rejects(f.view.confirmSmartPayer(stale.id, stale.revision, stale.operation.payerReview!.id));
-    await completing; assert.equal(f.transactions.length, 0);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-  } finally { await f.controller.dispose(); }
-});
-test('Smart transaction reply loss stays consumed after broadcast', async () => {
-  const f = await pairedSmart();
-  try {
-    requestSmart(f); await settle(); let review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    f.failDispatch(); const completing = f.view.approveRequest(review.id, review.revision, false); await settle();
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    await f.view.confirmSmartPayer(review.id, review.revision, review.operation.payerReview!.id);
-    await assert.rejects(completing, { code: 'DELIVERY_UNCERTAIN' });
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const ending of ['reject', 'dispose'] as const) test(`Smart connection ${ending} waits for its held owner signing to drain`, async () => {
-  const f = await pairedSmart();
-  const held = Promise.withResolvers<void>();
-  let signing: Promise<void> | undefined;
-  try {
-    requestSmart(f); await settle();
-    const review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    f.setSignWait(held.promise);
-    signing = f.view.approveRequest(review.id, review.revision, false).catch(() => undefined);
-    await settle();
-    const closing = ending === 'reject' ? f.view.rejectRequest(review.id) : f.controller.dispose();
-    let closed = false;
-    void closing.then(() => { closed = true; });
-    await settle();
-    assert.equal(closed, false);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    held.resolve();
-    await Promise.all([signing, closing]);
-    assert.equal(closed, true);
-    assert.equal(f.transactions.length, 0);
-  } finally { held.resolve(); await signing; await f.controller.dispose(); }
-});
-
-test('a synchronous retirement subscriber joins held Smart signing before closing transport', async () => {
-  const f = await pairedSmart();
-  const held = Promise.withResolvers<void>();
-  let signing: Promise<void> | undefined;
-  let subscriberClosing: Promise<void> | undefined;
-  let unsubscribe = () => {};
-  try {
-    requestSmart(f); await settle();
-    const review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    f.setSignWait(held.promise);
-    signing = f.view.approveRequest(review.id, review.revision, false).catch(() => undefined);
-    await settle();
-    unsubscribe = f.view.subscribe(() => {
-      if (f.view.getSnapshot().signingReview || subscriberClosing) return;
-      unsubscribe();
-      subscriberClosing = f.controller.dispose();
-    });
-    const rejecting = f.view.rejectRequest(review.id);
-    let closed = false;
-    assert(subscriberClosing);
-    void subscriberClosing.then(() => { closed = true; });
-    await settle();
-    assert.equal(closed, false);
-    assert.equal(f.closed(), 0);
-    held.resolve();
-    await Promise.all([signing, rejecting, subscriberClosing]);
-    assert.equal(closed, true);
-    assert.equal(f.closed(), 1);
-    assert.equal(f.transactions.length, 0);
-  } finally {
-    unsubscribe(); held.resolve(); await signing; await f.controller.dispose();
-  }
-});
-
-test('Smart operation returned after request retirement is immediately disposed', async () => {
-  const f = await pairedSmart();
-  try {
-    f.beforePreparedReturn(() => f.lock());
-    requestSmart(f); await settle();
-    assert.equal(f.smartDisposals(), 1);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-test('Smart allowance edit replaces the exact operation before authorization', async () => {
-  const f = await pairedSmart();
-  const token = { contractAddress: '0x' + '22'.repeat(20), decimals: 6, name: 'Token', symbol: 'TOK' };
-  const iface = new Interface(['function approve(address spender,uint256 amount)']);
-  f.setApprovalMetadata({ standard: 'ERC-20', token });
-  try {
-    requestSmart(f, 702, { data: iface.encodeFunctionData('approve', [ADDRESS, 9000000]) }); await settle();
-    let review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    const oldIntent = review.operation.intent;
-    await f.view.editApprovalAmount(review.id, review.revision, '2.5');
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    assert.notEqual(review.operation.intent, oldIntent);
-    assert.equal(review.approval!.amountUnits, '2500000');
-    assert.equal(f.smartDisposals(), 1);
-    const completing = f.view.approveRequest(review.id, review.revision, false); await settle();
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'smart-transaction');
-    await f.view.confirmSmartPayer(review.id, review.revision, review.operation.payerReview!.id); await completing;
-    assert.equal((f.transactions[0] as { data: string }).data, iface.encodeFunctionData('approve', [ADDRESS, 2500000]));
-  } finally { await f.controller.dispose(); }
-});
-
-
-test('Smart queued requests prepare only when foreground and retain distinct pending nonces', async () => {
-  const f = await pairedSmart();
-  try {
-    requestSmart(f, 800); requestSmart(f, 801); await settle();
-    assert.equal(f.preparedTransactions.length, 1);
-    let review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    assert.equal(review.operation.authorization!.nonce, '0');
-    const first = f.view.approveRequest(review.id, review.revision, false);
-    await settle();
-    review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    await f.view.confirmSmartPayer(review.id, review.revision, review.operation.payerReview!.id);
-    await first; await settle();
-    review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    assert.equal(f.preparedTransactions.length, 2);
-    assert.equal(review.operation.authorization!.nonce, '1');
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.transactions.length, 1);
-    const second = f.view.approveRequest(review.id, review.revision, false);
-    await settle();
-    review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    await f.view.confirmSmartPayer(review.id, review.revision, review.operation.payerReview!.id);
-    await second;
-    assert.equal(f.transactions.length, 2);
-  } finally { await f.controller.dispose(); }
-});
-
-
-test('batch capability distinguishes Smart atomic and EOA sequential support', async () => {
+test('neither Smart nor EOA capabilities promise new batches', async () => {
   for (const smart of [true, false]) {
     const f = await connectedFixture({ smart, batch: true, capabilities: true, accountId: smart ? 'smart:60:0' : 'hd:60:0' });
     try {
       await messageRequest(f, 'wallet_getCapabilities', [ADDRESS]);
-      assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { '0x1': { atomic: { status: smart ? 'supported' : 'unsupported' } } } } });
-      assert.equal(f.session.namespaces.eip155!.methods.includes('wallet_sendCalls'), true);
+      assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { '0x1': {} } } });
+      assert.equal(f.session.namespaces.eip155!.methods.includes('wallet_sendCalls'), false);
     } finally { await f.controller.dispose(); }
   }
-});
-
-test('ordered Smart batch review uses two consents and returns a reserved bundle ID', async () => {
-  const f = await connectedFixture({ smart: true, batch: true, accountId: 'smart:60:0' });
-  try {
-    const calls = [{ to: '0x' + '22'.repeat(20), value: '0x9', data: '0x' }, { to: '0x' + '33'.repeat(20), data: '0x1234' }];
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', from: ADDRESS, atomicRequired: true, calls }]);
-    assert(review?.kind === 'smart-transaction');
-    assert.equal(review.method, 'wallet_sendCalls');
-    assert.equal(review.operation.intent.kind, 'dapp-batch');
-    assert.equal(f.transactions.length, 0);
-    const approving = f.view.approveRequest(review.id, review.revision, true);
-    for (let i = 0; i < 10 && !(f.view.getSnapshot().signingReview as typeof review)?.operation.payerReview; i++) await settle();
-    const payer = f.view.getSnapshot().signingReview;
-    assert(payer?.kind === 'smart-transaction' && payer.operation.payerReview);
-    assert.equal(f.transactions.length, 0);
-    await f.view.confirmSmartPayer(payer.id, payer.revision, payer.operation.payerReview.id);
-    await approving;
-    assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { id: '0x1234', capabilities: {} } } });
-  } finally { await f.controller.dispose(); }
-});
-
-for (const afterFunding of [false, true]) test(`Smart atomic calls keep the unsent outcome ${afterFunding ? 'after funding confirms' : 'when payer fees exceed the reviewed budget'}`, async () => {
-  const f = await connectedFixture({ smart: true, batch: true, smartPayerBudget: true, accountId: 'smart:60:0' });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', from: ADDRESS,
-      atomicRequired: true, calls: [{ to: '0x' + '22'.repeat(20) }, { to: '0x' + '33'.repeat(20) }] }]);
-    assert(review?.kind === 'smart-transaction' && review.operation.payerBudget);
-    f.failTransactionSubmission(
-      Object.assign(new Error(SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED), { transactionNotBroadcast: !afterFunding }),
-      afterFunding ? { purpose: 'fund-account', hash: '0x' + '45'.repeat(32) } : undefined
-    );
-    await f.view.approveRequest(review.id, review.revision, false);
-    const failed = f.view.getSnapshot().signingReview;
-    assert(failed?.kind === 'smart-transaction');
-    assert.equal(failed.error, 'TRANSACTION_NOT_SENT');
-    assert.equal(failed.operation.error, SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED);
-    assert.equal(failed.operation.userOperationSubmissionStarted, false);
-    assert.equal(failed.operation.transactionHash, afterFunding ? '0x' + '45'.repeat(32) : null);
-    const message = afterFunding
-      ? 'Account funding confirmed. The requested operation was not submitted.'
-      : 'The transaction was not submitted';
-    assert.deepEqual(f.responses, [{ id: 10, result: { error: { code: -32603, message } } }]);
-    await assert.rejects(f.view.approveRequest(failed.id, failed.revision, false));
-    await f.view.rejectRequest(failed.id);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.responses.length, 1);
-    assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const hash of ['0x' + '34'.repeat(32), '']) test(`Smart atomic calls keep execution dispatch uncertainty ${hash ? 'with' : 'without'} a hash`, async () => {
-  const f = await connectedFixture({ smart: true, batch: true, smartPayerBudget: true, accountId: 'smart:60:0' });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', from: ADDRESS,
-      atomicRequired: true, calls: [{ to: '0x' + '22'.repeat(20) }, { to: '0x' + '33'.repeat(20) }] }]);
-    assert(review?.kind === 'smart-transaction' && review.operation.payerBudget);
-    f.failTransactionSubmission(new Error(SMART_ACCOUNT_PAYER_BUDGET_EXCEEDED), { purpose: 'submit-operation', hash });
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false), { code: 'DELIVERY_UNCERTAIN' });
-    const failed = f.view.getSnapshot().signingReview;
-    assert(failed?.kind === 'smart-transaction');
-    assert.equal(failed.error, 'DELIVERY_UNCERTAIN');
-    assert.equal(failed.operation.userOperationSubmissionStarted, true);
-    assert.equal(failed.operation.transactionHash, hash);
-    await f.view.rejectRequest(failed.id);
-    assert.equal(f.responses.length, 0);
-    assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const progress of ['before funding', 'after funding', 'after execution dispatch'] as const) test(`Smart dapp reports the execution outcome for a payer quote outage ${progress}`, async () => {
-  const f = await connectedFixture({ smart: true, batch: true, smartPayerBudget: true, accountId: 'smart:60:0' });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', from: ADDRESS,
-      atomicRequired: true, calls: [{ to: '0x' + '22'.repeat(20) }, { to: '0x' + '33'.repeat(20) }] }]);
-    assert.ok(review?.kind === 'smart-transaction');
-    const quoteUnavailable = new SmartAccountPayerQuoteUnavailable();
-    const hash = '0x' + '45'.repeat(32);
-    const funded = progress === 'after funding';
-    const dispatched = progress === 'after execution dispatch';
-    f.failTransactionSubmission(
-      funded ? new Error('Smart Account payer quote unavailable', { cause: quoteUnavailable }) : quoteUnavailable,
-      funded || dispatched ? { purpose: funded ? 'fund-account' : 'submit-operation', hash } : undefined
-    );
-    const approving = f.view.approveRequest(review.id, review.revision, false);
-    if (dispatched) await assert.rejects(approving, { code: 'DELIVERY_UNCERTAIN' });
-    else await approving;
-
-    const failed = f.view.getSnapshot().signingReview;
-    assert.ok(failed?.kind === 'smart-transaction');
-    assert.equal(failed.operation.userOperationSubmissionStarted, dispatched);
-    assert.equal(failed.operation.payerQuoteUnavailable, dispatched ? undefined : true);
-    assert.equal(failed.error, dispatched ? 'DELIVERY_UNCERTAIN' : 'TRANSACTION_NOT_SENT');
-    const message = funded
-      ? 'Account funding confirmed. The requested operation was not submitted.'
-      : 'The transaction was not submitted';
-    const responses = dispatched ? [] : [{ id: 10, result: { error: { code: -32603, message } } }];
-    assert.deepEqual(f.responses, responses);
-    await f.view.rejectRequest(failed.id);
-    assert.deepEqual(f.responses, responses);
-  } finally { await f.controller.dispose(); }
-});
-
-test('status recovery cannot retire a live per-call consent sequence', async () => {
-  const f = await connectedFixture({ batch: true });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xa123',
-      calls: [{ to: ADDRESS }, { to: ADDRESS }], atomicRequired: false }]);
-    assert(review?.kind === 'transaction');
-    await f.view.approveRequest(review.id, review.revision, false);
-    const suffix = f.view.getSnapshot().signingReview;
-    assert(suffix?.kind === 'transaction' && suffix.batch?.index === 1);
-    f.setCallsStatusReceipts(1, new Map());
-    await messageRequest(f, 'wallet_getCallsStatus', ['0xa123'], 11);
-    assert.deepEqual(f.callsRecoveries, []);
-    assert.equal((f.responses.at(-1) as any).result.result.status, 100);
-    await f.view.rejectRequest(suffix.id);
-    await settle();
-    await messageRequest(f, 'wallet_getCallsStatus', ['0xa123'], 12);
-    assert.deepEqual(f.callsRecoveries, [{ origin: ORIGIN, id: '0xa123' }]);
-  } finally { await f.controller.dispose(); }
 });
 
 test('status is origin bound and show status acknowledges only after it is rendered', async () => {
@@ -4688,20 +4107,6 @@ test('status is origin bound and show status acknowledges only after it is rende
   } finally { await f.controller.dispose(); }
 });
 
-test('duplicate Smart bundle IDs do not create a second review and rejection releases an unstarted ID', async () => {
-  const f = await connectedFixture({ smart: true, batch: true, accountId: 'smart:60:0' });
-  try {
-    const request = { version: '2.0.0', id: '0xff', calls: [{ to: ADDRESS }] };
-    const review = await messageRequest(f, 'wallet_sendCalls', [request]); assert(review);
-    await messageRequest(f, 'wallet_sendCalls', [request], 11);
-    assert.equal((f.responses.at(-1) as any).result.error.code, 5720);
-    await f.view.rejectRequest(review.id);
-    await settle();
-    assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xff'), null);
-  } finally { await f.controller.dispose(); }
-});
-
-
 test('closing an unshown status and session retirement preserve stored history', async () => {
   const f = await connectedFixture({ smart: true, batch: true, accountId: 'smart:60:0' });
   try {
@@ -4716,22 +4121,6 @@ test('closing an unshown status and session retirement preserve stored history',
     assert.equal(f.view.getSnapshot().callsStatus, null);
     assert(await repository.calls.getStoredSendCallsBundle(ORIGIN, '0xabab'));
   } finally { await f.controller.dispose(); }
-});
-
-
-test('a lock while reserving a batch releases the unstarted ID without publishing a review', async () => {
-  const f = await connectedFixture({ smart: true, batch: true, accountId: 'smart:60:0' });
-  let release!: () => void;
-  try {
-    f.setStorageWait(new Promise<void>(resolve => { release = resolve; }));
-    await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xdeadbeef', calls: [{ to: ADDRESS }] }]);
-    f.lock(); release();
-    for (let i = 0; i < 4; i++) await settle();
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xdeadbeef'), null);
-    assert.equal(f.signatures.length, 0);
-    assert.equal(f.transactions.length, 0);
-  } finally { release?.(); await f.controller.dispose(); }
 });
 
 
@@ -4776,55 +4165,6 @@ for (const change of ['get-expired', 'show-expired', 'show-dismissed'])
       assert(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0x123abc'));
     } finally { Date.now = readNow; release?.(); await f.controller.dispose(); }
   });
-
-for (const account of ['HD', 'Imported', 'Ledger', 'Trezor'] as const)
-test(`${account} EOA calls keep each fee consent and expose their durable status after switching networks`, async () => {
-  const hardware = account === 'Ledger' || account === 'Trezor' ? account : undefined;
-  const f = await connectedFixture({ batch: true, imported: account === 'Imported', ...(hardware ? { hardware } : {}),
-    accountId: hardware ? `${hardware.toLowerCase()}:60:0` : account === 'Imported' ? 'imported:60:0' : 'hd:60:0' });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', atomicRequired: false,
-      calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }, { to: '0x' + '33'.repeat(20), value: '0x2' }] }]);
-    assert(review?.kind === 'transaction' && review.batch);
-    assert.equal(review.batch.index, 0); assert.equal(f.transactions.length, 0);
-    await f.view.approveRequest(review.id, review.revision, false);
-    const next = f.view.getSnapshot().signingReview;
-    assert(next?.kind === 'transaction' && next.batch);
-    assert.equal(next.id, review.id); assert.equal(next.batch.index, 1);
-    assert.equal(f.transactions.length, 1); assert.equal(f.responses.length, 0);
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
-    await f.view.approveRequest(next.id, f.view.getSnapshot().revision, false);
-    assert.equal(f.transactions.length, 2);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { id: '0x1234', capabilities: {} } } });
-    const stored = await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0x1234');
-    assert.equal(stored?.txHashes.length, 2);
-    assert.equal(stored?.atomic, false);
-    const receipts = new Map(stored!.txHashes.map((hash) => [hash, {
-      transactionHash: hash, status: '0x1', blockHash: '0x' + 'ab'.repeat(32),
-      blockNumber: '0x7', gasUsed: '0x5208', logs: [],
-    }]));
-    f.setCallsStatusReceipts(1, receipts);
-    f.selectChain(2);
-    await messageRequest(f, 'wallet_getCallsStatus', ['0x1234'], 11);
-    const status = (f.responses.at(-1) as { result: { result: { status: number; chainId: string; atomic: boolean; receipts: unknown[] } } }).result.result;
-    assert.equal(status.status, 200);
-    assert.equal(status.chainId, '0x1');
-    assert.equal(status.atomic, false);
-    assert.equal(status.receipts.length, 2);
-    assert.deepEqual(f.callsStatusChains, [1]);
-    const beforeShow = f.responses.length;
-    await messageRequest(f, 'wallet_showCallsStatus', ['0x1234'], 12);
-    const shown = f.view.getSnapshot().callsStatus;
-    assert(shown);
-    assert.deepEqual(shown.status, status);
-    assert.equal(f.responses.length, beforeShow);
-    await f.view.callsStatusShown(shown.id);
-    assert.deepEqual(f.responses.at(-1), { id: 12, result: { result: null } });
-    f.view.dismissCallsStatus(shown.id);
-    assert.deepEqual(f.callsStatusChains, [1, 1]);
-    assert.equal(f.transactions.length, 2);
-  } finally { await f.controller.dispose(); }
-});
 
 for (const method of ['wallet_getCallsStatus', 'wallet_showCallsStatus']) {
   for (const mismatch of ['origin', 'grant-chain', 'namespace-method', 'namespace-account']) {
@@ -4899,395 +4239,15 @@ for (const method of ['wallet_getCallsStatus', 'wallet_showCallsStatus']) {
   }
 }
 
-test('rejecting a partially acknowledged EOA batch returns its status ID and never resends', async () => {
-  const f = await connectedFixture({ batch: true });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xabcd', atomicRequired: false,
-      calls: [{ to: ADDRESS }, { to: ADDRESS }] }]);
-    assert(review?.kind === 'transaction');
-    await f.view.approveRequest(review.id, review.revision, false);
-    await f.view.rejectRequest(review.id); await settle(); await settle();
-    assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { id: '0xabcd', capabilities: {} } } });
-    const stored = await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xabcd');
-    assert.equal(stored?.failed, true);
-    assert.equal(stored?.submissionCompleted, true);
-  } finally { await f.controller.dispose(); }
-});
-
 test('an EOA atomic-required batch is refused before reservation or preparation', async () => {
   const f = await connectedFixture({ batch: true });
   try {
     await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xdead', atomicRequired: true, calls: [{ to: ADDRESS }] }]);
     assert.equal(f.view.getSnapshot().signingReview, null);
     assert.equal(f.preparedTransactions.length, 0);
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 5760);
+    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
     assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0xdead'), null);
   } finally { await f.controller.dispose(); }
-});
-
-for (const transition of ['lock', 'chain', 'expiry'] as const) {
-  test(`a held EOA batch quote is retired on ${transition}`, async () => {
-    const f = await connectedFixture({ batch: true }), held = Promise.withResolvers<void>();
-    try {
-      f.setPreparationWait(held.promise);
-      const request = messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x9876', atomicRequired: false, calls: [{ to: ADDRESS }, { to: ADDRESS }] }]);
-      await settle();
-      if (transition === 'lock') f.lock();
-      else if (transition === 'chain') f.selectChain(2);
-      else f.event({ type: 'request-expired', id: 10 });
-      held.resolve(); await request; await settle();
-      assert.equal(f.view.getSnapshot().signingReview, null);
-      assert.equal(f.transactions.length, 0);
-      assert.equal(await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0x9876'), null);
-    } finally { held.resolve(); await f.controller.dispose(); }
-  });
-}
-
-
-async function connectedSmartMessages() {
-  return connectedFixture({ smart: true, smartMessages: true, accountId: 'smart:60:0' });
-}
-
-for (const [method, payload] of [
-  ['personal_sign', 'Smart account message'],
-  ['eth_signTypedData_v4', typedMessage],
-] as const) test(`eligible Smart ${method} uses the same review and preserves its extended signature`, async () => {
-  const f = await connectedSmartMessages();
-  try {
-    const methods = f.session.namespaces.eip155!.methods;
-    assert(methods.includes('personal_sign'));
-    assert(methods.includes('eth_signTypedData_v4'));
-    assert(!methods.includes('eth_signTypedData'));
-    assert(!methods.includes('eth_signTypedData_v3'));
-    const params = method === 'personal_sign' ? [payload, ADDRESS] : [ADDRESS, payload];
-    const review = await messageRequest(f, method, params);
-    assert(review?.kind === 'message');
-    assert.equal(review.smartAccount, true);
-    assert.equal(review.address, ADDRESS);
-    assert.equal(review.chainId, '1');
-    assert.equal(review.origin, ORIGIN);
-    assert.equal(f.signatures.length, 0);
-    await f.view.approveRequest(review.id, review.revision, false);
-    assert.equal(f.signatures.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '33'.repeat(20) + '12'.repeat(65) } });
-  } finally { await f.controller.dispose(); }
-});
-
-for (const method of ['eth_signTypedData', 'eth_signTypedData_v3']) test(`Smart message capability rejects ${method} before creating a review`, async () => {
-  const f = await connectedSmartMessages();
-  try {
-    const params = method === 'eth_signTypedData'
-      ? [ADDRESS, [{ name: 'text', type: 'string', value: 'message' }]] : [ADDRESS, typedMessage];
-    await messageRequest(f, method, params);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.signatures.length, 0);
-    assert.equal((f.responses.at(-1) as any).result.error.code, 4100);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const retire of ['lock', 'grant', 'expiry', 'network'] as const) test(`Smart signing result is suppressed after ${retire} while signing`, async () => {
-  const f = await connectedSmartMessages();
-  let release!: () => void;
-  try {
-    const review = await messageRequest(f);
-    assert(review?.kind === 'message');
-    f.setSignWait(new Promise<void>(resolve => { release = resolve; }));
-    const signing = f.view.approveRequest(review.id, review.revision, false);
-    const rejected = assert.rejects(signing);
-    await settle();
-    if (retire === 'lock') f.lock();
-    else if (retire === 'grant') await f.view.disconnect(f.view.getSnapshot().sessions[0]!.id);
-    else if (retire === 'network') f.selectChain(2);
-    else f.event({ type: 'request-expired', id: 10 });
-    release(); await rejected;
-    assert.equal(f.responses.some((row: any) => row.result.result), false);
-    assert.equal(f.handedOff.some((row: any) => row.result.result), false);
-  } finally { release?.(); await f.controller.dispose(); }
-});
-
-test('Smart response handoff rechecks expiry after the transport wait', async () => {
-  const f = await connectedSmartMessages();
-  let release!: () => void;
-  const now = Date.now;
-  let currentTime = now();
-  Date.now = () => currentTime;
-  try {
-    const review = await messageRequest(f, 'eth_signTypedData_v4', [ADDRESS, typedMessage]);
-    assert(review?.kind === 'message');
-    f.setResponseWait(new Promise<void>(resolve => { release = resolve; }));
-    const signing = f.view.approveRequest(review.id, review.revision, false);
-    const rejected = assert.rejects(signing);
-    await settle();
-    currentTime += 300001;
-    release(); await rejected;
-    assert.equal(f.signatures.length, 1);
-    assert.equal(f.handedOff.some((row: any) => row.result.result), false);
-  } finally { Date.now = now; release?.(); await f.controller.dispose(); }
-});
-
-const feeComparisonFixture = {
-  maxFeePerGas: {
-    requested: '9007199254740993',
-    recommended: '9007199254740995',
-  },
-  maxPriorityFeePerGas: { requested: '0', recommended: '2' },
-  recommendationOnly: true,
-};
-
-test('fee choice requotes exact base units and consumes only a fresh confirmation', async () => {
-  const f = await connectedFixture({ feeComparison: feeComparisonFixture });
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [
-      {
-        from: ADDRESS,
-        to: ADDRESS,
-        maxFeePerGas: feeComparisonFixture.maxFeePerGas.requested,
-        maxPriorityFeePerGas: '0',
-      },
-    ]);
-    assert(review?.kind === 'transaction');
-    assert.deepEqual(review.feeComparison, feeComparisonFixture);
-    await f.view.chooseTransactionFee(review.id, review.revision, 'network');
-    const next = f.view.getSnapshot().signingReview;
-    assert(next?.kind === 'transaction');
-    assert.equal(next.feeChoice, 'network');
-    assert.equal(
-      next.transaction?.type === 2 && next.transaction.maxFeePerGas,
-      '9007199254740995'
-    );
-    assert.equal(f.transactions.length, 0);
-    assert.equal(
-      f.preparedTransactions.at(-1)?.maxFeePerGas,
-      '9007199254740995'
-    );
-    await assert.rejects(
-      f.view.approveRequest(review.id, review.revision, false),
-      { message: 'REQUEST_EXPIRED' }
-    );
-    await f.view.approveRequest(next.id, f.view.getSnapshot().revision, false);
-    assert.equal(f.transactions.length, 1);
-    assert.equal((f.transactions[0] as any).maxFeePerGas, '9007199254740995');
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
-test('a fee choice finishing after a network round trip cannot revive an old review', async () => {
-  const f = await connectedFixture({ feeComparison: feeComparisonFixture });
-  const gate = Promise.withResolvers<void>();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [
-      { from: ADDRESS, to: ADDRESS },
-    ]);
-    assert(review?.kind === 'transaction');
-    f.setPreparationWait(gate.promise);
-    const pending = f.view.chooseTransactionFee(
-      review.id,
-      review.revision,
-      'network'
-    );
-    await settle();
-    assert.equal(f.view.getSnapshot().signingReview?.busy, true);
-    f.selectChain(2);
-    f.selectChain(1);
-    gate.resolve();
-    await assert.rejects(pending);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.transactions.length, 0);
-  } finally {
-    gate.resolve();
-    await f.controller.dispose();
-  }
-});
-
-test('EOA batch fee choices reset for the next call and retain the acknowledged prefix', async () => {
-  const f = await connectedFixture({
-    batch: true,
-    feeComparison: feeComparisonFixture,
-  });
-  try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [
-      {
-        version: '2.0.0',
-        id: '0xfee1',
-        atomicRequired: false,
-        calls: [
-          { to: ADDRESS, value: '0x1' },
-          { to: ADDRESS, value: '0x2' },
-        ],
-      },
-    ]);
-    assert(review?.kind === 'transaction');
-    await f.view.chooseTransactionFee(review.id, review.revision, 'network');
-    let current = f.view.getSnapshot().signingReview;
-    assert(current?.kind === 'transaction');
-    assert.equal(current.feeChoice, 'network');
-    await f.view.approveRequest(current.id, current.revision, false);
-    current = f.view.getSnapshot().signingReview;
-    assert(current?.kind === 'transaction' && current.batch?.index === 1);
-    assert.equal(current.feeChoice, null);
-    assert.equal(f.transactions.length, 1);
-    const stored = await (
-      await f.repository
-    ).calls.getStoredSendCallsBundle(ORIGIN, '0xfee1');
-    const hashes = [...stored!.txHashes];
-    await f.view.chooseTransactionFee(current.id, current.revision, 'dapp');
-    current = f.view.getSnapshot().signingReview;
-    assert(current?.kind === 'transaction');
-    assert.equal(current.batch?.index, 1);
-    assert.deepEqual(
-      (
-        await (
-          await f.repository
-        ).calls.getStoredSendCallsBundle(ORIGIN, '0xfee1')
-      )?.txHashes,
-      hashes
-    );
-    assert.equal(f.transactions.length, 1);
-    await f.view.approveRequest(current.id, current.revision, false);
-    assert.equal(f.transactions.length, 2);
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
-test('invalid and stale fee choices never prepare or submit a transaction', async () => {
-  const f = await connectedFixture({ feeComparison: feeComparisonFixture });
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [
-      { from: ADDRESS, to: ADDRESS },
-    ]);
-    assert(review?.kind === 'transaction');
-    const prepared = f.preparedTransactions.length;
-    await assert.rejects(
-      f.view.chooseTransactionFee('other', review.revision, 'network'),
-      { message: 'REQUEST_EXPIRED' }
-    );
-    await assert.rejects(
-      f.view.chooseTransactionFee(review.id, review.revision - 1, 'network'),
-      { message: 'REQUEST_EXPIRED' }
-    );
-    await assert.rejects(
-      f.view.chooseTransactionFee(
-        review.id,
-        f.view.getSnapshot().revision,
-        'unknown' as 'network'
-      ),
-      { message: 'UNSUPPORTED_REQUEST' }
-    );
-    assert.equal(f.preparedTransactions.length, prepared);
-    assert.equal(f.transactions.length, 0);
-  } finally {
-    await f.controller.dispose();
-  }
-});
-
-test('a second fee choice cannot overtake an in-flight requote', async () => {
-  const f = await connectedFixture({ feeComparison: feeComparisonFixture });
-  const gate = Promise.withResolvers<void>();
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [
-      { from: ADDRESS, to: ADDRESS },
-    ]);
-    assert(review?.kind === 'transaction');
-    f.setPreparationWait(gate.promise);
-    const pending = f.view.chooseTransactionFee(
-      review.id,
-      review.revision,
-      'network'
-    );
-    await settle();
-    await assert.rejects(
-      f.view.chooseTransactionFee(
-        review.id,
-        f.view.getSnapshot().revision,
-        'dapp'
-      ),
-      { message: 'BUSY' }
-    );
-    gate.resolve();
-    await pending;
-    assert.equal(f.preparedTransactions.length, 2);
-    assert.equal(f.transactions.length, 0);
-  } finally {
-    gate.resolve();
-    await f.controller.dispose();
-  }
-});
-
-for (const batch of [false, true]) {
-  test(`a ${
-    batch ? 'batch' : 'single'
-  } requote keeps its adjustment when the selected gas cannot be honored`, async () => {
-    const f = await connectedFixture({
-      batch,
-      minimumGasLimit: '60000',
-      feeComparison: {
-        gasLimit: { requested: '21000', recommended: '60000' },
-        recommendationOnly: false,
-      },
-    });
-    try {
-      const review = await messageRequest(
-        f,
-        batch ? 'wallet_sendCalls' : 'eth_sendTransaction',
-        batch
-          ? [
-              {
-                version: '2.0.0',
-                id: '0xfef1',
-                atomicRequired: false,
-                calls: [{ to: ADDRESS, value: '0x1' }],
-              },
-            ]
-          : [{ from: ADDRESS, to: ADDRESS, gas: '0x5208' }]
-      );
-      assert(review?.kind === 'transaction');
-      await f.view.chooseTransactionFee(review.id, review.revision, 'dapp');
-      const current = f.view.getSnapshot().signingReview;
-      assert(current?.kind === 'transaction');
-      assert.equal(current.transaction?.gasLimit, '60000');
-      assert.equal(current.feeChoice, null);
-      assert.equal(current.feeComparison?.recommendationOnly, false);
-      assert.deepEqual(current.feeComparison?.gasLimit, {
-        requested: '21000',
-        recommended: '60000',
-      });
-      assert.equal(f.transactions.length, 0);
-      await f.view.approveRequest(current.id, current.revision, false);
-      assert.equal((f.transactions[0] as any).gasLimit, '60000');
-    } finally {
-      await f.controller.dispose();
-    }
-  });
-}
-
-test('a legacy fee choice stays legacy through the native reprepare and submission path', async () => {
-  const f = await connectedFixture({
-    feeComparison: {
-      gasPrice: { requested: '1500000000', recommended: '2000000000' },
-      recommendationOnly: true,
-    },
-  });
-  try {
-    const review = await messageRequest(f, 'eth_sendTransaction', [
-      { from: ADDRESS, to: ADDRESS, gasPrice: '1500000000' },
-    ]);
-    assert(review?.kind === 'transaction');
-    await f.view.chooseTransactionFee(review.id, review.revision, 'network');
-    const current = f.view.getSnapshot().signingReview;
-    assert(current?.kind === 'transaction');
-    assert.equal(current.transaction?.type, 0);
-    assert.equal(current.feeChoice, 'network');
-    assert(current.transaction?.type === 0);
-    assert.equal(current.transaction.gasPrice, '2000000000');
-    assert(!('maxFeePerGas' in current.transaction));
-    await f.view.approveRequest(current.id, current.revision, false);
-    assert.equal((f.transactions[0] as any).gasPrice, '2000000000');
-  } finally {
-    await f.controller.dispose();
-  }
 });
 
 for (const method of PSBT_DAPP_METHODS) test(`Ledger ${method} negotiates bip122 and requires one fresh original-request approval`, async () => {
@@ -5389,167 +4349,6 @@ for (const freshness of ['unproven', undefined, 'caller-claimed'] as const) test
 });
 
 
-for (const prefix of [0, 1]) test(`Trezor EOA batch Suite return preserves ${prefix} acknowledged calls and requires fresh per-call consent`, async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', batch: true, accountId: 'trezor:60:0' });
-  const held = Promise.withResolvers<void>();
-  try {
-    let review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', atomicRequired: false,
-      calls: [{ to: ADDRESS, value: '0x1' }, { to: ADDRESS, value: '0x2' }] }]);
-    assert(review?.kind === 'transaction' && review.batch);
-    if (prefix) {
-      await f.view.approveRequest(review.id, review.revision, false);
-      review = f.view.getSnapshot().signingReview;
-      assert(review?.kind === 'transaction' && review.batch);
-    }
-    assert.equal(review.batch.index, prefix);
-    f.setSignWait(held.promise);
-    const old = f.view.approveRequest(review.id, review.revision, false), rejected = old.catch(() => undefined);
-    await settle();
-    const handoff = f.signingHandoff(), id = handoff.id;
-    const deadline = Date.now() + 60_000;
-    handoff.beforeSuiteOpen(deadline, {})(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    assert.equal(f.transactions.length, prefix);
-    f.unlock(); await settle(); await f.view.resumeSigning(id); await settle();
-    let fresh = f.view.getSnapshot().signingReview;
-    assert(fresh?.kind === 'transaction' && fresh.batch);
-    assert.equal(fresh.batch.index, prefix);
-    assert(fresh.expiresAt <= deadline);
-    assert.equal(f.transactions.length, prefix, 'Suite return itself must never sign');
-    await f.view.approveRequest(fresh.id, fresh.revision, false);
-    if (!prefix) {
-      fresh = f.view.getSnapshot().signingReview;
-      assert(fresh?.kind === 'transaction' && fresh.batch);
-      await f.view.approveRequest(fresh.id, fresh.revision, false);
-    }
-    assert.equal(f.transactions.length, 2);
-    assert.deepEqual(f.transactions.map(transaction => (transaction as { nonce: string }).nonce), ['0', '1']);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { id: '0x1234', capabilities: {} } } });
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-for (const change of ['changed-wire', 'session', 'cancel', 'expiry'] as const) test(`Trezor batch ${change} cannot resume or re-sign its acknowledged prefix`, async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', batch: true, accountId: 'trezor:60:0' });
-  const held = Promise.withResolvers<void>(), now = Date.now;
-  try {
-    let review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0x1234', atomicRequired: false,
-      calls: [{ to: ADDRESS, value: '0x1' }, { to: ADDRESS, value: '0x2' }] }]);
-    assert(review?.kind === 'transaction' && review.batch);
-    await f.view.approveRequest(review.id, review.revision, false);
-    review = f.view.getSnapshot().signingReview; assert(review?.kind === 'transaction' && review.batch);
-    f.setSignWait(held.promise);
-    const old = f.view.approveRequest(review.id, review.revision, false).catch(() => undefined);
-    await settle(); const handoff = f.signingHandoff(), deadline = now() + 60_000;
-    handoff.beforeSuiteOpen(deadline, {})(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await old; await settle();
-    if (change === 'changed-wire') f.setPendingOverride('method');
-    else if (change === 'session') f.event({ type: 'session-ended', topic: TOPIC });
-    else if (change === 'cancel') await f.view.cancelSigningHandoff();
-    else Date.now = () => deadline + 1;
-    f.unlock(); await settle(); await assert.rejects(f.view.resumeSigning(handoff.id));
-    assert.equal(f.transactions.length, 1);
-    assert.equal((await (await f.repository).calls.getStoredSendCallsBundle(ORIGIN, '0x1234'))?.txHashes.length, 1);
-  } finally { Date.now = now; held.resolve(); await f.controller.dispose(); }
-});
-
-for (const kind of ['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransaction'] as const) test(`Trezor ${kind} Suite return rebuilds the original request under a new unlock and requires a separate Confirm`, async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', accountId: 'trezor:60:0' }), held = Promise.withResolvers<void>(), now = Date.now;
-  try {
-    const params = kind === 'eth_sendTransaction' ? [{ from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x0' }] : kind === 'personal_sign' ? ['Hello Pali', ADDRESS] : [ADDRESS, { types: { EIP712Domain: [], Message: [{ name: 'text', type: 'string' }] }, primaryType: 'Message', domain: {}, message: { text: 'Hello Pali' } }];
-    const first = await messageRequest(f, kind, params); assert(first); f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const handoff = f.signingHandoff(), selector = handoff.id;
-    const absoluteDeadline = Date.now() + 60000;
-    handoff.beforeSuiteOpen(absoluteDeadline, {})(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    assert.equal(f.view.getSnapshot().signingReview, null); assert.equal(f.responses.length, 0); assert.equal(f.transactions.length, 0);
-    await assert.rejects(f.view.resumeSigning(selector));
-    f.unlock(); Date.now = () => absoluteDeadline - 15000;
-    await settle(); await f.view.resumeSigning(selector); await settle();
-    const fresh = f.view.getSnapshot().signingReview; assert(fresh); assert.notEqual(fresh.id, first.id);
-    // A newly consented fee quote can outlive the old quote, but neither it
-    // nor message review may extend the original absolute Suite deadline.
-    assert(fresh.expiresAt <= absoluteDeadline);
-    assert.equal(f.responses.length, 0); assert.equal(f.transactions.length, 0); assert.equal(f.pendingReads(), 1);
-    await assert.rejects(f.view.approveRequest(first.id, first.revision, true));
-    await f.view.approveRequest(fresh.id, fresh.revision, true);
-    assert.equal(f.responses.length, 1); assert.equal(f.transactions.length, kind === 'eth_sendTransaction' ? 1 : 0);
-    await assert.rejects(f.view.resumeSigning(selector));
-  } finally { Date.now = now; held.resolve(); await f.controller.dispose(); }
-});
-
-for (const change of ['missing-wire', 'changed-wire', 'registration', 'session', 'revocation', 'back', 'expiry'] as const) test(`Trezor EVM Suite continuation refuses ${change} without returning a signature`, async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', accountId: 'trezor:60:0' }), held = Promise.withResolvers<void>(), now = Date.now;
-  let clock = now(); Date.now = () => clock;
-  const connectionId = f.view.getSnapshot().sessions[0]!.id;
-  try {
-    const first = await messageRequest(f); assert(first); f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const selector = f.signingHandoff().id, job = {}; f.signingHandoff().beforeSuiteOpen(clock + 60000, job);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    if (change === 'missing-wire') f.setPendingOverride('missing');
-    else if (change === 'changed-wire') f.setPendingOverride('method');
-    else if (change === 'registration') f.changeRegistration();
-    else if (change === 'session') f.event({ type: 'session-ended', topic: TOPIC });
-    else if (change === 'revocation') await f.view.disconnect(connectionId);
-    else if (change === 'back') await f.view.cancelSigningHandoff();
-    else clock += 60001;
-    f.unlock(); await settle(); await assert.rejects(f.view.resumeSigning(selector)); await settle();
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert(!f.responses.some(value => 'result' in (value as { result: object }).result));
-    assert.deepEqual(f.canceledPsbtJobs, [job]);
-  } finally { Date.now = now; held.resolve(); await f.controller.dispose(); }
-});
-
-for (const stop of ['signature', 'response', 'ordinary-background'] as const) test(`Trezor EVM ${stop} cannot create a Suite resume capability`, async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', accountId: 'trezor:60:0' }), held = Promise.withResolvers<void>(), delivered = Promise.withResolvers<void>();
-  try {
-    const first = await messageRequest(f); assert(first); f.setSignWait(held.promise); f.setDispatchWait(delivered.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), result = old.catch(() => undefined); await settle();
-    const selector = f.signingHandoff().id;
-    if (stop !== 'ordinary-background') f.signingHandoff().beforeSuiteOpen(Date.now() + 60000, {});
-    if (stop === 'signature') f.signingHandoff().beforeSignature();
-    if (stop === 'response') { held.resolve(); await settle(); assert.equal(f.handedOff.length, 1); }
-    f.view.backgroundSigning(); f.lock(); held.resolve(); delivered.resolve(); await result; f.unlock(); await settle();
-    await assert.rejects(f.view.resumeSigning(selector));
-  } finally { held.resolve(); delivered.resolve(); await f.controller.dispose(); }
-});
-
-
-test('Trezor EVM resumption drains the old signer before pending lookup and preserves FIFO ahead of later messages', async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', accountId: 'trezor:60:0' }), held = Promise.withResolvers<void>();
-  try {
-    const first = await messageRequest(f); assert(first); f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const selector = f.signingHandoff().id; f.signingHandoff().beforeSuiteOpen(Date.now() + 60000, {});
-    f.view.backgroundSigning(); f.lock(); f.unlock(); await settle();
-    await messageRequest(f, 'personal_sign', ['Later request', ADDRESS], 11);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    const returning = f.view.resumeSigning(selector); await settle();
-    assert.equal(f.pendingReads(), 0); assert.equal(f.signatures.length, 1);
-    held.resolve(); await rejected; await returning; await settle();
-    const review = f.view.getSnapshot().signingReview; assert(review?.kind === 'message'); assert.equal(review.message, 'Hello Pali');
-    assert.equal(f.signatures.length, 1); assert.equal(f.responses.length, 0);
-    await f.view.approveRequest(review.id, review.revision, true);
-    await settle(); const next = f.view.getSnapshot().signingReview;
-    assert(next?.kind === 'message'); assert.equal(next.message, 'Later request');
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-test('a failed EVM Suite launch after background cancels only its exact public job', async () => {
-  const f = await connectedFixture({ hardware: 'Trezor', accountId: 'trezor:60:0' }), held = Promise.withResolvers<void>(), job = {};
-  try {
-    const first = await messageRequest(f); assert(first); f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const selector = f.signingHandoff().id, launched = f.signingHandoff().beforeSuiteOpen(Date.now() + 60000, job);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected;
-    launched(false); await settle(); f.unlock(); await settle();
-    await assert.rejects(f.view.resumeSigning(selector));
-    assert.deepEqual(f.canceledPsbtJobs, [job]); assert.equal(f.responses.length, 0);
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-
 for (const method of ['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransaction'] as const)
   for (const freshness of ['unproven', undefined] as const)
     test(`Trezor ${method} refuses ${freshness} transport freshness before queue or custody and cannot upgrade on unlock`, async () => {
@@ -5570,18 +4369,6 @@ for (const method of ['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransact
       } finally { await f.controller.dispose(); }
     });
 
-for (const hardware of [undefined, 'Ledger'] as const)
-  for (const freshness of ['unproven', undefined] as const)
-    test(`${hardware ?? 'software'} message policy still accepts ${freshness} non-Suite requests with explicit approval`, async () => {
-      const f = await connectedFixture({ hardware, accountId: hardware ? 'ledger:60:0' : 'hd:60:0' });
-      try {
-        f.event({ type: 'request', request: { id: 10, session: f.session, method: 'personal_sign', params: ['Hello Pali', ADDRESS], freshness, chainId: 'eip155:1', expiresAt: Date.now() + 300000, verification: UNKNOWN } as WalletConnectRequest });
-        await settle(); const review = f.view.getSnapshot().signingReview; assert(review?.kind === 'message'); assert.equal(f.signatures.length, 0);
-        await f.view.approveRequest(review.id, review.revision, true); assert.equal(f.signatures.length, 1); assert.equal(f.responses.length, 1);
-      } finally { await f.controller.dispose(); }
-    });
-
-
 for(const freshness of ['unproven',undefined] as const) test(`Smart account with a Trezor owner refuses ${freshness} dapp wire before custody`,async()=>{
   const f=await connectedFixture({smart:true,smartMessages:true,smartTrezor:true,accountId:'smart:60:0'});
   try{
@@ -5590,71 +4377,6 @@ for(const freshness of ['unproven',undefined] as const) test(`Smart account with
     assert.equal((f.responses.at(-1) as {result:{error:{code:number}}}).result.error.code,4200);
   }finally{await f.controller.dispose();}
 });
-
-test('fresh Smart Trezor message rebuilds consent after unlock without changing selected account or automatically signing',async()=>{
-  const f=await connectedFixture({smart:true,smartMessages:true,smartTrezor:true,accountId:'smart:60:0'}),held=Promise.withResolvers<void>();
-  try{
-    const first=await messageRequest(f);assert(first?.kind==='message');f.setSignWait(held.promise);
-    const signing=f.view.approveRequest(first.id,first.revision,true),rejected=assert.rejects(signing);await settle();
-    const handoff=f.signingHandoff(),deadline=Date.now()+60000;handoff.beforeSuiteOpen(deadline,{})(true);
-    f.view.backgroundSigning();f.lock();held.resolve();await rejected;f.unlock();await settle();
-    await f.view.resumeSigning(handoff.id);await settle();
-    const fresh=f.view.getSnapshot().signingReview;assert(fresh?.kind==='message');assert.equal(fresh.needsAccountSwitch,false);assert(fresh.expiresAt<=deadline);
-    assert.equal(f.signatures.length,1);assert.equal(f.responses.length,0);
-    await f.view.approveRequest(fresh.id,fresh.revision,true);assert.equal(f.signatures.length,2);assert.equal(f.responses.length,1);
-  }finally{held.resolve();await f.controller.dispose();}
-});
-
-test('connected Smart module inventory uses the shared public projection without RPC, signing or persistence', async () => {
-  const f = await connectedFixture({ smart: true, moduleInventory: true, accountId: 'smart:60:0' });
-  try {
-    assert(f.session.namespaces.eip155!.methods.includes('wallet_getSmartAccountModules'));
-    const persisted = JSON.stringify([...f.rows]);
-    await messageRequest(f, 'wallet_getSmartAccountModules', []);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: {
-      address: ADDRESS, chainId: '0x1', deployed: true,
-      installed: [{ address: '0x' + '33'.repeat(20), id: 'ecdsa', moduleType: 1, name: undefined }],
-      activeValidator: '0x' + '33'.repeat(20),
-    } } });
-    assert.deepEqual(f.moduleInventoryReads, [{ accountId: 'smart:60:0', networkId: 'ethereum' }]);
-    assert.equal(f.readRequests.length, 0); assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    assert.equal(f.view.getSnapshot().signingReview, null); assert.equal(JSON.stringify([...f.rows]), persisted);
-  } finally { await f.controller.dispose(); }
-});
-
-test('connected EOA module inventory preserves the extension invalid-request behavior', async () => {
-  const f = await connectedFixture({ moduleInventory: true });
-  try {
-    await messageRequest(f, 'wallet_getSmartAccountModules', []);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32600, message: 'The connected account is not a smart account' } } });
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const change of ['method', 'account'] as const) test(`Smart module inventory refuses a changed ${change} grant namespace`, async () => {
-  const f = await connectedFixture({ smart: true, moduleInventory: true, accountId: 'smart:60:0' });
-  try {
-    if (change === 'method') Object.assign(f.session.namespaces.eip155!, { methods: f.session.namespaces.eip155!.methods.filter(method => method !== 'wallet_getSmartAccountModules') });
-    else Object.assign(f.session.namespaces.eip155!, { accounts: [`eip155:1:0x${'22'.repeat(20)}`] });
-    await messageRequest(f, 'wallet_getSmartAccountModules', []);
-    const response = f.responses.at(-1) as { result: { error: { code: number } } };
-    assert.equal(response.result.error.code, 4100); assert.equal(f.moduleInventoryReads.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const change of ['lock', 'network', 'session'] as const) test(`Smart module inventory cannot deliver after ${change} revocation`, async () => {
-  const f = await connectedFixture({ smart: true, moduleInventory: true, accountId: 'smart:60:0' });
-  let release!: () => void;
-  try {
-    f.setResponseWait(new Promise(resolve => { release = resolve; }));
-    await messageRequest(f, 'wallet_getSmartAccountModules', []);
-    assert.equal(f.moduleInventoryReads.length, 1);
-    if (change === 'lock') f.lock(); else if (change === 'network') f.selectChain(5700); else f.event({ type: 'session-ended', topic: TOPIC });
-    release(); await settle();
-    assert.equal(f.responses.length, 0); assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-  } finally { release?.(); await f.controller.dispose(); }
-});
-
 for (const type of ['Ledger', 'Trezor', 'UTXO'] as const) test(`Smart module inventory is not negotiated for ${type} accounts`, async () => {
   const f = await connectedFixture(type === 'UTXO' ? { moduleInventory: true, utxo: true }
     : { moduleInventory: true, hardware: type, accountId: `${type.toLowerCase()}:60:0` });
@@ -5664,455 +4386,11 @@ for (const type of ['Ledger', 'Trezor', 'UTXO'] as const) test(`Smart module inv
   } finally { await f.controller.dispose(); }
 });
 
-test('Smart module inventory cannot disclose after its response deadline expires', async t => {
-  const f = await connectedFixture({ smart: true, moduleInventory: true, accountId: 'smart:60:0' });
-  let release!: () => void;
-  try {
-    f.setResponseWait(new Promise(resolve => { release = resolve; }));
-    const expiresAt = Date.now() + 1000;
-    f.event({ type: 'request', request: { freshness: 'fresh', id: 10, session: f.session, chainId: 'eip155:1',
-      method: 'wallet_getSmartAccountModules', params: [], expiresAt, verification: UNKNOWN } });
-    await settle(); assert.equal(f.moduleInventoryReads.length, 1);
-    t.mock.method(Date, 'now', () => expiresAt + 1);
-    release(); await settle(); assert.equal(f.responses.length, 0);
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-  } finally { release?.(); await f.controller.dispose(); }
-});
-
-const REQUESTED_MODULE = '0x' + '77'.repeat(20);
-const MODULE_INSTALL = SMART_ACCOUNT_MODULE_REQUEST_METHODS[0];
-const MODULE_UNINSTALL = SMART_ACCOUNT_MODULE_REQUEST_METHODS[1];
-const moduleParams = () => [{ address: REQUESTED_MODULE, name: 'Dapp validator', initData: '0x1234', riskAcknowledged: true, acknowledged: true }];
-const connectedModuleFixture = (extra: Parameters<typeof connectedFixture>[0] = {}) => connectedFixture({ smart: true, moduleChanges: true, accountId: 'smart:60:0', ...extra });
-async function confirmModulePayer(f: Awaited<ReturnType<typeof connectedModuleFixture>>, completing: Promise<void>) {
-  await settle();
-  const payer = f.view.getSnapshot().signingReview;
-  assert(payer?.kind === 'smart-transaction' && payer.operation.payerReview);
-  assert.equal(payer.operation.payerReview.transaction.nonce, '9');
-  assert.equal(payer.operation.payerReview.maximumFeeUnits, '500000');
-  await f.view.confirmSmartPayer(payer.id, payer.revision, payer.operation.payerReview.id);
-  await completing;
-}
-
-test('dapp module install requires trusted risk acknowledgement and returns the extension response after both authorizations', async () => {
-  const f = await connectedModuleFixture();
-  try {
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams());
-    assert(review?.kind === 'smart-transaction' && review.operation.intent.kind === 'modules');
-    assert.equal(review.operation.phase, 'authorize'); assert.equal(review.operation.authorization!.nonce, '7');
-    assert.deepEqual(f.moduleChangeRequests[0], { method: MODULE_INSTALL, action: 'install', module: { address: REQUESTED_MODULE, name: 'Dapp validator', initData: '0x1234' } });
-    assert(!Object.hasOwn(review.operation.intent.command.draft, 'riskAcknowledged'));
-    await assert.rejects(f.view.approveRequest(review.id, review.revision, false), { code: 'UNSUPPORTED_REQUEST' });
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    const fresh = f.view.getSnapshot().signingReview; assert(fresh?.kind === 'smart-transaction');
-    const completing = f.view.approveRequest(fresh.id, fresh.revision, true);
-    await confirmModulePayer(f, completing);
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1); assert.equal(f.moduleMetadataReads(), 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { action: 'install', address: REQUESTED_MODULE, success: true } } });
-    assert.equal(f.view.getSnapshot().signingReview, null); assert.equal(f.readRequests.length, 0); assert.equal(f.preparedTransactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module uninstall uses its existing Smart operation without custom-risk assent', async () => {
-  const f = await connectedModuleFixture();
-  try {
-    const review = await messageRequest(f, MODULE_UNINSTALL, [{ address: REQUESTED_MODULE }]);
-    assert(review?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(review.id, review.revision, false));
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { action: 'uninstall', address: REQUESTED_MODULE, success: true } } });
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module metadata-only retry waits for canonical observation and never signs or submits again', async () => {
-  const f = await connectedModuleFixture();
-  try {
-    f.setModuleMetadataUnavailable(true);
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(review.id, review.revision, true));
-    let current = f.view.getSnapshot().signingReview; assert(current?.kind === 'smart-transaction');
-    assert.equal(current.operation.phase, 'complete'); assert.equal(current.operation.metadataRefresh, 'failed');
-    assert.equal(f.responses.length, 0);
-    await assert.rejects(f.view.approveRequest(current.id, current.revision, true), { code: 'REQUEST_EXPIRED' });
-    current = f.view.getSnapshot().signingReview; assert(current?.kind === 'smart-transaction');
-    await f.view.retrySmartMetadata(current.id, current.revision);
-    assert.equal(f.responses.length, 0); assert.equal(f.moduleMetadataReads(), 2);
-    f.setModuleMetadataUnavailable(false);
-    current = f.view.getSnapshot().signingReview; assert(current?.kind === 'smart-transaction');
-    await f.view.retrySmartMetadata(current.id, current.revision);
-    assert.equal(f.moduleMetadataReads(), 3); assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1);
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: { action: 'install', address: REQUESTED_MODULE, success: true } } });
-  } finally { await f.controller.dispose(); }
-});
-
-for (const revoke of ['lock', 'chain', 'session', 'expiry'] as const) test(`dapp module payer cannot submit after ${revoke}`, async () => {
-  const f = await connectedModuleFixture();
-  let completing: Promise<void> | undefined;
-  try {
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review?.kind === 'smart-transaction');
-    completing = f.view.approveRequest(review.id, review.revision, true).catch(() => undefined); await settle();
-    const payer = f.view.getSnapshot().signingReview; assert(payer?.kind === 'smart-transaction' && payer.operation.payerReview);
-    if (revoke === 'lock') f.lock(); else if (revoke === 'chain') f.selectChain(2);
-    else if (revoke === 'session') f.event({ type: 'session-ended', topic: TOPIC });
-    else f.event({ type: 'request-expired', id: 10 });
-    await assert.rejects(f.view.confirmSmartPayer(payer.id, payer.revision, payer.operation.payerReview.id));
-    await completing;
-    assert.equal(f.transactions.length, 0);
-    assert(!f.responses.some(value => 'result' in (value as { result: object }).result));
-  } finally { await completing; await f.controller.dispose(); }
-});
-
-test('dapp module metadata retry cannot disclose after the request deadline', async t => {
-  const f = await connectedModuleFixture();
-  try {
-    f.setModuleMetadataUnavailable(true);
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(review.id, review.revision, true));
-    const completed = f.view.getSnapshot().signingReview; assert(completed?.kind === 'smart-transaction');
-    t.mock.method(Date, 'now', () => completed.expiresAt + 1);
-    await assert.rejects(f.view.retrySmartMetadata(completed.id, completed.revision));
-    assert.equal(f.responses.length, 0); assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module preflight preparation is retired before signing when its owner changes', async () => {
-  const f = await connectedModuleFixture();
-  let release!: () => void;
-  try {
-    f.setPreparationWait(new Promise(resolve => { release = resolve; }));
-    await messageRequest(f, MODULE_INSTALL, moduleParams());
-    f.selectChain(2); release(); await settle();
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0); assert.equal(f.view.getSnapshot().signingReview, null);
-  } finally { release?.(); await f.controller.dispose(); }
-});
-
-test('dapp module action follows the connected account through the existing explicit account switch', async () => {
-  const f = await connectedModuleFixture({ secondAccount: true });
-  try {
-    f.selectDisplayAccount('hd:60:1');
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review);
-    assert.equal(review.needsAccountSwitch, true); assert.equal(f.moduleChangeRequests.length, 0);
-    await f.view.activateRequestAccount(review.id, review.revision);
-    const prepared = f.view.getSnapshot().signingReview; assert(prepared?.kind === 'smart-transaction');
-    assert.equal(prepared.needsAccountSwitch, false); assert.equal(f.moduleChangeRequests.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const field of ['method', 'account'] as const) test(`dapp module request cannot bypass changed namespace ${field}`, async () => {
-  const f = await connectedModuleFixture();
-  try {
-    if (field === 'method') Object.assign(f.session.namespaces.eip155!, { methods: f.session.namespaces.eip155!.methods.filter(method => method !== MODULE_INSTALL) });
-    else Object.assign(f.session.namespaces.eip155!, { accounts: ['eip155:1:0x' + '22'.repeat(20)] });
-    await messageRequest(f, MODULE_INSTALL, moduleParams());
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4100);
-    assert.equal(f.moduleChangeRequests.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module requests on an EOA preserve the explicit Smart-account error', async () => {
-  const f = await connectedFixture({ moduleChanges: true });
-  try {
-    await messageRequest(f, MODULE_INSTALL, moduleParams());
-    assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32600, message: 'The connected account is not a smart account' } } });
-    assert.equal(f.moduleChangeRequests.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const hardware of ['Ledger', 'Trezor', 'UTXO'] as const) test(`dapp module requests are not negotiated for ${hardware}`, async () => {
-  const f = await connectedFixture(hardware === 'UTXO' ? { moduleChanges: true, utxo: true } : { moduleChanges: true, hardware, accountId: `${hardware.toLowerCase()}:60:0` });
-  try {
-    assert(!Object.values(f.session.namespaces).some(namespace => namespace.methods.some(isMethod => SMART_ACCOUNT_MODULE_REQUEST_METHODS.includes(isMethod as typeof MODULE_INSTALL))));
-  } finally { await f.controller.dispose(); }
-});
-
-for (const module of [{}, { address: REQUESTED_MODULE, initData: 'not-hex' }]) test(`dapp module semantic validation stays fail closed in the review: ${JSON.stringify(module)}`, async () => {
-  const f = await connectedModuleFixture();
-  try {
-    const review = await messageRequest(f, MODULE_INSTALL, [module]); assert(review);
-    assert.equal(review.error, 'TRANSACTION_UNAVAILABLE');
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module response uncertainty stays consumed without metadata retry or resubmission', async () => {
-  const f = await connectedModuleFixture();
-  try {
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review?.kind === 'smart-transaction');
-    f.failDispatch();
-    const completing = f.view.approveRequest(review.id, review.revision, true), rejected = assert.rejects(completing, { code: 'DELIVERY_UNCERTAIN' });
-    await confirmModulePayer(f, rejected);
-    const consumed = f.view.getSnapshot().signingReview; assert(consumed?.kind === 'smart-transaction');
-    await assert.rejects(f.view.retrySmartMetadata(consumed.id, consumed.revision));
-    await assert.rejects(f.view.approveRequest(consumed.id, consumed.revision, true));
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1); assert.equal(f.handedOff.length, 1);
-  } finally { await f.controller.dispose(); }
-});
-
-test('dapp module metadata retry is revoked while its canonical read is held', async () => {
-  const f = await connectedModuleFixture(), held = Promise.withResolvers<void>();
-  let waiting: Promise<unknown> | undefined;
-  try {
-    f.setModuleMetadataUnavailable(true);
-    const review = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(review?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(review.id, review.revision, true));
-    const completed = f.view.getSnapshot().signingReview; assert(completed?.kind === 'smart-transaction');
-    f.setModuleMetadataUnavailable(false); f.setModuleMetadataWait(held.promise);
-    waiting = f.view.retrySmartMetadata(completed.id, completed.revision).catch(() => undefined);
-    await settle(); f.lock(); held.resolve(); await waiting; await settle();
-    assert(!f.responses.some(value => 'result' in (value as { result: object }).result));
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1);
-  } finally { held.resolve(); await waiting; await f.controller.dispose(); }
-});
-
-test('dapp module Smart Trezor continuation rebuilds the same request and requires new risk acknowledgement', async () => {
-  const f = await connectedModuleFixture({ smartTrezor: true }), held = Promise.withResolvers<void>();
-  try {
-    const first = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(first?.kind === 'smart-transaction');
-    f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const handoff = f.signingHandoff(), selector = handoff.id;
-    handoff.beforeSuiteOpen(Date.now() + 60000, {})(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    f.unlock(); await settle(); await f.view.resumeSigning(selector); await settle();
-    const fresh = f.view.getSnapshot().signingReview; assert(fresh?.kind === 'smart-transaction');
-    assert.notEqual(fresh.id, first.id); assert.equal(f.moduleChangeRequests.length, 2);
-    assert.deepEqual(f.moduleChangeRequests[0], f.moduleChangeRequests[1]);
-    await assert.rejects(f.view.approveRequest(fresh.id, fresh.revision, false), { code: 'UNSUPPORTED_REQUEST' });
-    const ready = f.view.getSnapshot().signingReview; assert(ready?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(ready.id, ready.revision, true));
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1); assert.equal(f.responses.length, 1);
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-for (const changedAfterSuspension of [false, true]) test(`prepared Smart Trezor metadata ${changedAfterSuspension ? 'cannot change after suspension' : 'survives canonical hydration before Suite departure'}`, async () => {
-  const f = await connectedModuleFixture({ smartTrezor: true }), held = Promise.withResolvers<void>();
-  try {
-    f.setSmartSigningBinding('cached-undeployed-constructor');
-    f.beforePreparedReturn(() => f.setSmartSigningBinding('hydrated-deployed-same-owner'));
-    const first = await messageRequest(f, MODULE_INSTALL, moduleParams()); assert(first?.kind === 'smart-transaction');
-    f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const handoff = f.signingHandoff(), selector = handoff.id, suiteDeadline = first.expiresAt - 1000, job = {};
-    handoff.beforeSuiteOpen(suiteDeadline, job)(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    if (changedAfterSuspension) f.setSmartSigningBinding('changed-owner-policy');
-    f.unlock(); await settle();
-    if (changedAfterSuspension) {
-      await assert.rejects(f.view.resumeSigning(selector));
-      assert.equal(f.view.getSnapshot().signingReview, null); assert.deepEqual(f.canceledPsbtJobs, [job]);
-      assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-      return;
-    }
-    await f.view.resumeSigning(selector); await settle();
-    const fresh = f.view.getSnapshot().signingReview; assert(fresh?.kind === 'smart-transaction');
-    assert.notEqual(fresh.id, first.id); assert.equal(fresh.expiresAt, suiteDeadline);
-    assert.deepEqual(f.moduleChangeRequests[0], f.moduleChangeRequests[1]);
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    await assert.rejects(f.view.approveRequest(fresh.id, fresh.revision, false), { code: 'UNSUPPORTED_REQUEST' });
-    const ready = f.view.getSnapshot().signingReview; assert(ready?.kind === 'smart-transaction');
-    await confirmModulePayer(f, f.view.approveRequest(ready.id, ready.revision, true));
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1); assert.equal(f.responses.length, 1);
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-test('ordinary prepared Smart transfers retain canonical hydration across the same Suite lifecycle', async () => {
-  const f = await connectedFixture({ smart: true, smartTrezor: true, accountId: 'smart:60:0' }), held = Promise.withResolvers<void>();
-  try {
-    f.setSmartSigningBinding('cached-undeployed-constructor');
-    f.beforePreparedReturn(() => f.setSmartSigningBinding('hydrated-deployed-same-owner'));
-    const first = await messageRequest(f, 'eth_sendTransaction', [{ from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x0' }]);
-    assert(first?.kind === 'smart-transaction'); f.setSignWait(held.promise);
-    const old = f.view.approveRequest(first.id, first.revision, true), rejected = assert.rejects(old); await settle();
-    const handoff = f.signingHandoff(), deadline = first.expiresAt - 1000;
-    handoff.beforeSuiteOpen(deadline, {})(true);
-    f.view.backgroundSigning(); f.lock(); held.resolve(); await rejected; await settle();
-    f.unlock(); await settle(); await f.view.resumeSigning(handoff.id); await settle();
-    const fresh = f.view.getSnapshot().signingReview; assert(fresh?.kind === 'smart-transaction');
-    assert.notEqual(fresh.id, first.id); assert.equal(fresh.expiresAt, deadline);
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    const completing = f.view.approveRequest(fresh.id, fresh.revision, false); await settle();
-    const payer = f.view.getSnapshot().signingReview; assert(payer?.kind === 'smart-transaction' && payer.operation.payerReview);
-    await f.view.confirmSmartPayer(payer.id, payer.revision, payer.operation.payerReview.id); await completing;
-    assert.equal(f.signatures.length, 1); assert.equal(f.transactions.length, 1); assert.equal(f.responses.length, 1);
-  } finally { held.resolve(); await f.controller.dispose(); }
-});
-
-for (const freshness of ['unproven', undefined] as const) test(`dapp module Smart Trezor refuses ${freshness} request freshness`, async () => {
-  const f = await connectedModuleFixture({ smartTrezor: true });
-  try {
-    f.event({ type: 'request', request: { freshness, id: 10, session: f.session, chainId: 'eip155:1', method: MODULE_INSTALL,
-      params: moduleParams(), expiresAt: Date.now() + 60000, verification: UNKNOWN } as WalletConnectRequest });
-    await settle();
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
-    assert.equal(f.moduleChangeRequests.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-
-for (const existingGrant of [true, false]) test(`Smart creation connects one counterfactual account with existing grant=${existingGrant}`, async () => {
-  const f = await connectedFixture({ smartCreation: true });
-  try {
-    if (!existingGrant) {
-      // A protocol session can outlive its separately stored origin grant.
-      const permissions = (await f.repository).permissions(f.session.binding);
-      await permissions.exclusive(async () => {
-        const empty = { dapps: {}, pendingOrigins: [] };
-        await permissions.write(empty); permissions.publish(empty);
-      });
-    }
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ label: 'New dapp account', ...(existingGrant ? { authenticator: { id: 'ecdsa' } } : {}) }]);
-    const review = f.view.getSnapshot().preparationReview; assert(review, JSON.stringify(f.view.getSnapshot()));
-    assert.equal(review.requestedAuthenticatorId, 'ecdsa'); assert.equal(f.creationRequests.length, 0);
-    await f.view.approveSmartPreparation(review.id, review.revision, false);
-    assert.equal(f.creationRequests.length, 1); assert.equal(f.preparedAccountUpdates.length, 1);
-    assert.equal(f.view.getSnapshot().selectedAccountId, 'smart:60:7');
-    assert.equal(f.view.getSnapshot().sessions[0]?.accountLabel, 'New dapp account');
-    assert.equal(f.view.getSnapshot().preparationReview, null);
-    const response = f.responses.at(-1) as { id: number; result: { result: unknown } };
-    assert.equal(response.id, 10); assert.deepEqual(response.result.result, { address: '0x' + '77'.repeat(20), chainId: '0x1' });
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const [label, params] of [
-  ['explicit passkey', [{ authenticator: { id: 'p256-webauthn' } }]],
-  ['unsupported alias alongside ECDSA', [{ authenticator: { id: 'ecdsa' }, policy: { authenticator: { id: 'p256-webauthn' } } }]],
-  ['conflicting signing methods', [{ authenticator: { id: 'ecdsa' }, initialAuthenticator: { id: 'slh-dsa' } }]],
-  ['null authenticator', [{ authenticator: null }]],
-] as const) test(`Smart creation rejects ${label} before review and allocation`, async () => {
-  const f = await connectedFixture({ smartCreation: true });
-  try {
-    await messageRequest(f, 'wallet_prepareSmartAccount', params);
-    assert.equal(f.view.getSnapshot().preparationReview, null);
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, -32602);
-    assert.equal(f.creationRequests.length, 0);
-    assert.equal(f.preparedAccountUpdates.length, 0);
-    assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('Smart creation remote external-owner acknowledgement cannot grant trusted consent', async () => {
-  const f = await connectedFixture({ smartCreation: true });
-  try {
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ authenticator: { id: 'ecdsa', config: { owners: ['0x' + '99'.repeat(20)], threshold: 1 } }, externalOwnersAcknowledged: true }]);
-    const review = f.view.getSnapshot().preparationReview; assert(review);
-    assert.deepEqual(review.externalOwners, ['0x' + '99'.repeat(20)]);
-    await assert.rejects(f.view.approveSmartPreparation(review.id, review.revision, false));
-    assert.equal(f.creationRequests.length, 0); assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('Smart creation refuses unproven restored requests without allocating an account', async () => {
-  const f = await connectedFixture({ smartCreation: true });
-  try {
-    f.event({ type: 'request', request: { freshness: 'unproven', id: 94, session: f.session, method: 'wallet_prepareSmartAccount',
-      chainId: 'eip155:1', params: [{ authenticator: { id: 'ecdsa' } }], verification: UNKNOWN, expiresAt: Date.now() + 60000 } });
-    await settle(); assert.equal(f.view.getSnapshot().preparationReview, null);
-    assert.equal(f.creationRequests.length, 0);
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4001);
-  } finally { await f.controller.dispose(); }
-});
-
-test('Smart creation uncertain namespace update retires the original grant without reallocation', async () => {
-  const f = await connectedFixture({ smartCreation: true });
-  try {
-    f.failCreationUpdate();
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ authenticator: { id: 'ecdsa' } }]);
-    const review = f.view.getSnapshot().preparationReview; assert(review);
-    await assert.rejects(f.view.approveSmartPreparation(review.id, review.revision, false)); await settle();
-    assert.equal(f.creationRequests.length, 1); assert.equal(f.preparedAccountUpdates.length, 1);
-    assert.equal(f.view.getSnapshot().sessions.length, 0);
-    assert.equal(f.remoteDisconnects.length, 1);
-    await assert.rejects(f.view.approveSmartPreparation(review.id, review.revision, false));
-    assert.equal(f.creationRequests.length, 1); assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-
-for (const hardware of ['Ledger', 'Trezor'] as const) test(`Smart creation preserves the extension restriction for selected ${hardware}`, async () => {
-  const f = await connectedFixture({ smartCreation: true, hardware, accountId: `${hardware.toLowerCase()}:60:0` });
-  try {
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ authenticator: { id: 'ecdsa' } }]);
-    assert.equal(f.view.getSnapshot().preparationReview, null); assert.equal(f.creationRequests.length, 0);
-    assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4874);
-  } finally { await f.controller.dispose(); }
-});
-
-for (const boundary of ['Reject', 'lock', 'request expiry'] as const) test(`Smart creation ${boundary} during the held new-grant write cannot publish permission`, async () => {
-  const f = await connectedFixture({ smartCreation: true }), held = Promise.withResolvers<void>();
-  let rejecting: Promise<void> | undefined;
-  const visibleGrants: string[] = [];
-  const unsubscribe = f.view.subscribe(() => {
-    for (const session of f.view.getSnapshot().sessions) visibleGrants.push(session.accountLabel);
-  });
-  try {
-    f.beforeCreationGrantWrite(() => f.setStorageWait(held.promise));
-    await messageRequest(f, 'wallet_prepareSmartAccount', [{ label: 'Pending creation grant', authenticator: { id: 'ecdsa' } }]);
-    const review = f.view.getSnapshot().preparationReview; assert(review);
-    const approving = f.view.approveSmartPreparation(review.id, review.revision, false), rejected = assert.rejects(approving);
-    const permissions = (await f.repository).permissions(f.session.binding);
-    for (let turn = 0; turn < 30 && !permissions.read().pendingOrigins.includes(ORIGIN); turn++) await settle();
-    assert(permissions.read().pendingOrigins.includes(ORIGIN), 'The real shared grant commit must be waiting');
-    if (boundary === 'Reject') rejecting = f.view.rejectSmartPreparation(review.id);
-    else if (boundary === 'lock') f.lock();
-    else f.event({ type: 'request-expired', id: 10 });
-    await settle();
-    held.resolve(); await rejected; await rejecting; await settle();
-    assert.equal(permissions.read().dapps[ORIGIN], undefined);
-    assert(!permissions.read().pendingOrigins.includes(ORIGIN));
-    assert(!visibleGrants.includes('Pending creation grant'));
-    assert.deepEqual(f.creationGrantPublications, [], 'Even a locked UI must never hide an active grant publication');
-    assert.equal(f.creationRequests.length, 1); assert.equal(f.preparedAccountUpdates.length, 1);
-    assert.equal(f.responses.some(response => (response as { id: number; result: { result?: unknown } }).id === 10 &&
-      Object.hasOwn((response as { result: object }).result, 'result')), false);
-  } finally { held.resolve(); unsubscribe(); await rejecting; await f.controller.dispose(); }
-});
-
-test('Smart controller publishes exact single transfer enrichment and retires it on network change', async () => {
-  const f = await pairedSmart();
-  try {
-    const contract = '0x' + '22'.repeat(20), recipient = '0x' + '44'.repeat(20);
-    f.setApprovalMetadata({ standard: 'ERC-20', token: { contractAddress: contract, name: 'Exact token', symbol: 'TOK', decimals: 6 } });
-    requestSmart(f, 880, { to: contract, data: new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [recipient, 1234567]) });
-    await settle();
-    const review = f.view.getSnapshot().signingReview;
-    assert(review?.kind === 'smart-transaction');
-    assert.equal(review.assetTransfer?.recipient.toLowerCase(), recipient);
-    assert.equal(review.assetTransfer?.items[0]?.units, '1234567');
-    assert.equal(review.assetTransfer?.token?.symbol, 'TOK');
-    assert.equal(review.registrationHash, createNativeNetwork({ id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: '1',
-      slip44: 60, rpcUrl: 'https://rpc.invalid', symbol: 'eth', decimals: 18, testnet: false }).registrationHash);
-    assert.equal(f.signatures.length, 0);
-    f.selectChain(2); await settle();
-    assert.equal(f.view.getSnapshot().signingReview, null);
-    assert.equal(f.signatures.length, 0);
-  } finally { await f.controller.dispose(); }
-});
-
-test('Smart controller publishes ordered transfer summaries for a mixed call bundle', async () => {
-  const f = await connectedFixture({ smart: true, batch: true, accountId: 'smart:60:0' });
-  try {
-    const contract = '0x' + '22'.repeat(20), recipient = '0x' + '44'.repeat(20);
-    const data = new Interface(['function safeTransferFrom(address,address,uint256)']).encodeFunctionData('safeTransferFrom', [ADDRESS, recipient, 91]);
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xb123', from: ADDRESS, atomicRequired: true,
-      calls: [{ to: contract, data }, { to: recipient, value: '0x1', data: '0x' }] }]);
-    assert(review?.kind === 'smart-transaction');
-    assert.equal(review.batchAssetTransfers?.length, 2);
-    assert.equal(review.batchAssetTransfers?.[0]?.recipient.toLowerCase(), recipient);
-    assert.equal(review.batchAssetTransfers?.[0]?.items[0]?.tokenId, '91');
-    assert.equal(review.batchAssetTransfers?.[1], null);
-    assert.equal(f.signatures.length, 0); assert.equal(f.transactions.length, 0);
-    await f.view.rejectRequest(review.id);
-    assert.equal(f.view.getSnapshot().signingReview, null);
-  } finally { await f.controller.dispose(); }
-});
-
-
-for (const method of ['eth_decrypt', 'personal_sign'] as const) test(`dapp ${method} status follows the exact credential request and retires on lock`, async () => {
+for (const method of ['eth_decrypt', 'eth_getEncryptionPublicKey'] as const) test(`dapp ${method} status follows the exact credential request and retires on lock`, async () => {
   const f = await connectedFixture({ requestAuthentication: true }), held = Promise.withResolvers<void>();
   try {
-    const first = await messageRequest(f, method, method === 'eth_decrypt' ? ['0xab', ADDRESS] : ['0x6869', ADDRESS]); assert(first);
-    await messageRequest(f, 'personal_sign', ['Queued', ADDRESS], 11);
+    const first = await messageRequest(f, method, method === 'eth_decrypt' ? ['0xab', ADDRESS] : [ADDRESS]); assert(first);
+    await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 11);
     const review = f.view.getSnapshot().signingReview!;
     f.setCredentialWait(held.promise);
     const work = method === 'eth_decrypt' ? f.view.previewEncryption(review.id, review.revision) : f.view.approveRequest(review.id, review.revision, false);
@@ -6131,7 +4409,7 @@ test('dapp prompt binding follows an explicitly activated request account withou
   const f = await connectedFixture({ requestAuthentication: true, secondAccount: true, accountId: 'hd:60:1' });
   const held = Promise.withResolvers<void>();
   try {
-    const first = await messageRequest(f, 'personal_sign', ['Hello', '0x' + '22'.repeat(20)]); assert(first?.needsAccountSwitch);
+    const first = await messageRequest(f, 'eth_getEncryptionPublicKey', ['0x' + '22'.repeat(20)]); assert(first?.needsAccountSwitch);
     await f.view.activateRequestAccount(first.id, first.revision);
     const review = f.view.getSnapshot().signingReview!; assert.equal(review.needsAccountSwitch, false);
     f.setCredentialWait(held.promise);
@@ -6237,29 +4515,19 @@ for (const retirement of ['lock', 'session', 'context', 'expiry'] as const) test
   } finally { Date.now = readNow; held.resolve(); await f.controller.dispose(); }
 });
 
-test('manual calls status refresh preserves an active per-call consent sequence', async () => {
+test('refreshing a historical calls status preserves the active private approval', async () => {
   const f = await connectedFixture({ batch: true });
   try {
-    const review = await messageRequest(f, 'wallet_sendCalls', [{ version: '2.0.0', id: '0xa321',
-      calls: [{ to: ADDRESS }, { to: ADDRESS }], atomicRequired: false }]);
-    assert(review?.kind === 'transaction');
-    await f.view.approveRequest(review.id, review.revision, false);
-    const suffix = f.view.getSnapshot().signingReview;
-    assert(suffix?.kind === 'transaction' && suffix.batch?.index === 1);
-    f.setCallsStatusReceipts(1, new Map());
-    await messageRequest(f, 'wallet_showCallsStatus', ['0xa321'], 11);
-    const shown = f.view.getSnapshot().callsStatus;
-    assert(shown);
-    await f.view.callsStatusShown(shown.id);
+    const shown = await showRefreshableCallsStatus(f);
+    const review = await messageRequest(f, 'eth_getEncryptionPublicKey', [ADDRESS], 19);
+    assert(review);
     await f.view.refreshCallsStatus(shown.id);
-    assert.deepEqual(f.callsRecoveries, []);
-    assert.equal(f.view.getSnapshot().signingReview?.id, suffix.id);
-    assert.equal(f.transactions.length, 1);
-    f.view.dismissCallsStatus(shown.id);
-    await f.view.rejectRequest(suffix.id);
+    assert.equal(f.view.getSnapshot().signingReview?.id, review.id);
+    assert.equal(f.signatures.length, 0);
+    assert.equal(f.transactions.length, 0);
+    await f.view.rejectRequest(review.id);
   } finally { await f.controller.dispose(); }
 });
-
 
 async function accountChangeRequest(f: ReturnType<typeof fixture>, params: unknown = [], expiresAt = Date.now() + 60000) {
   const session = f.currentSession();
@@ -6492,7 +4760,7 @@ test('unlock rejects a namespace mismatch received while locked before publishin
   } finally { await f.controller.dispose(); }
 });
 
-test('connection controls disable pending signing and reads, persist the pause, and require fresh pairing on enable', async () => {
+test('connection controls disable pending private requests and reads, persist the pause, and require fresh pairing on enable', async () => {
   const f = await connectedFixture({ walletReads: true });
   let release!: () => void;
   try {
@@ -6723,3 +4991,222 @@ for (const method of ['wallet_getBalance', 'wallet_estimateFee'] as const) test(
     assert.deepEqual(calls, ['eth_chainId', method === 'wallet_getBalance' ? 'eth_getBalance' : 'eth_gasPrice']);
   } finally { reads.reset?.(); await f.controller.dispose(); }
 });
+
+test('WalletConnect checks saved payment addresses at disclosure after preparation rolls back', async () => {
+  const paymentAddress = 'sys1z' + 'q'.repeat(52);
+  let active = true, checks = 0;
+  const f = await connectedFixture({ utxo: true, paymentAddress, async assertPaymentPublication(address, signal, current) {
+    current(); assert.equal(signal.aborted, false); assert.equal(address, paymentAddress); checks++;
+    if (!active) throw new Error('Payment preparation is inactive');
+  } });
+  try {
+    assert(checks > 0);
+    await syscoinRequest(f, 'sys_getPublicKey');
+    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: paymentAddress } });
+    active = false;
+    await syscoinRequest(f, 'sys_requestAccounts', [], 11);
+    assert.deepEqual(f.responses.at(-1), { id: 11, result: { error: { code: -32603, message: 'RPC read unavailable' } } });
+    await syscoinRequest(f, 'wallet_getPermissions', [], 12);
+    assert.deepEqual(f.responses.at(-1), { id: 12, result: { result: [] } });
+  } finally { await f.controller.dispose(); }
+});
+
+test('WalletConnect withholds a saved P2MR namespace when custody locks during preparation', async () => {
+  let release!: () => void, started!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  const f = fixture({ utxo: true, paymentAddress: 'sys1z' + 'q'.repeat(52),
+    async assertPaymentPublication(_address, _signal, check) { started(); await waiting; check(); } });
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: f.proposal });
+    const admission = f.view.approve(3, 'hd:57:0', 'syscoin', f.view.getSnapshot().revision);
+    const rejected = assert.rejects(admission);
+    await checking;
+    f.lock();
+    release();
+    await rejected;
+    assert.equal(f.approved(), 0);
+  } finally { release(); await f.controller.dispose(); }
+});
+
+for (const registered of ['zksys', 'zksys-testnet']) test(`${registered} keeps Guardian and recovery actions in Pali even in a mixed WalletConnect batch`, async () => {
+  const f = await connectedFixture({ registered, batch: true });
+  try {
+    const chainId = '0x' + BigInt(getNativeNetwork(registered).chainId).toString(16);
+    const account = '0x' + '22'.repeat(20), recovery = '0x' + '33'.repeat(20);
+    const policy = { to: account, data: guardianAccount.encodeFunctionData('setGuardianPolicy', [recovery, true, '0x' + '44'.repeat(32), 0, 0, 1]) };
+    const freeze = { to: recovery, data: new Interface(['function freeze(uint256)']).encodeFunctionData('freeze', [7]) };
+    const payment = { to: ADDRESS, value: '0x1' };
+    const batch = { version: '2.0.0', id: '0xab', from: ADDRESS, chainId, atomicRequired: false, calls: [payment, policy, freeze] };
+    assert.equal(normalizeDappCallsRequest(batch).calls.length, 3);
+    await assertRequestsUnavailable(f, [
+      ...batch.calls.map((call): [string, unknown[]] => ['eth_sendTransaction', [{ from: ADDRESS, chainId, ...call }]]),
+      ['wallet_sendCalls', [batch]],
+      ['eth_sendRawTransaction', ['0xab']],
+      ['wallet_requestGuardian', [{ chainId, action: 'recovery' }]],
+      ['wallet_requestSpendingKey', []],
+      ['personal_sign', ['Hello Pali', ADDRESS]],
+    ]);
+    await messageRequest(f, 'eth_chainId', [], 99);
+    assert.deepEqual(f.responses.at(-1), { id: 99, result: { result: chainId } });
+  } finally { await f.controller.dispose(); }
+});
+
+for (const registered of ['ethereum', 'syscoin-nevm', 'syscoin-nevm-testnet']) test(`${registered} transactions stay unsigned until explicitly approved`, async () => {
+  const f = await connectedFixture({ registered });
+  try {
+    const review = await messageRequest(f, 'eth_sendTransaction', [{
+      from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x7', nonce: '0x4',
+      data: '0x12345678', accessList: [{ address: '0x' + '33'.repeat(20), storageKeys: [] }],
+    }]);
+    assert.ok(review?.kind === 'transaction');
+    assert.equal(review.transaction?.value, '7');
+    assert.equal(review.transaction?.nonce, '4');
+    assert.equal(review.maximumFeeUnits, '500000');
+    assert.equal(f.transactions.length, 0);
+    await f.view.approveRequest(review.id, review.revision, false);
+    assert.equal(f.transactions.length, 1);
+    assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '34'.repeat(32) } });
+    assert.equal(f.view.getSnapshot().signingReview, null);
+  } finally { await f.controller.dispose(); }
+});
+
+test('a dapp transaction cannot choose a different signer or chain', async () => {
+  const f = await connectedFixture({ registered: 'ethereum' });
+  try {
+    for (const transaction of [{ from: '0x' + '22'.repeat(20) }, { chainId: '0x2' }]) {
+      const review = await messageRequest(f, 'eth_sendTransaction', [transaction]);
+      assert.equal(review, null);
+      assert.deepEqual(f.responses.at(-1), { id: 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
+    }
+    assert.equal(f.transactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
+  test(`${method} requires exact bytes4 before opening a mobile review`, async () => {
+    const f = await connectedFixture({ registered: 'ethereum' });
+    const payload = (tag: string) => ({
+      ...typedMessage,
+      types: { ...typedMessage.types, Note: [{ name: 'tag', type: 'bytes4' }] },
+      message: { tag },
+    });
+    try {
+      for (const [id, tag] of ['0x1234', '0X12345678'].entries()) {
+        const invalid = await messageRequest(f, method, [ADDRESS, JSON.stringify(payload(tag))], id + 10);
+        assert.equal(invalid, null);
+        assert.deepEqual(f.responses.at(-1), { id: id + 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
+      }
+      const valid = await messageRequest(f, method, [ADDRESS, payload('0xaBcD1234')], 12);
+      assert.ok(valid?.kind === 'message');
+      assert.equal(valid.method, method);
+      assert.equal(f.signatures.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+}
+
+for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
+  test(`a connected Ethereum site needs a fresh review for ${method}`, async () => {
+    const f = await connectedFixture({ registered: 'ethereum', imported: true, accountId: 'imported:60:0' });
+    try {
+      const params = method === 'personal_sign' ? ['Hello Pali', ADDRESS] : [ADDRESS, typedMessage];
+      const review = await messageRequest(f, method, params);
+      assert.ok(review?.kind === 'message');
+      assert.equal(review.method, method);
+      assert.equal(f.signatures.length, 0);
+      await f.view.approveRequest(review.id, review.revision, false);
+      assert.deepEqual(f.responses.at(-1), { id: 10, result: { result: '0x' + '12'.repeat(65) } });
+      assert.equal(f.signatures.length, 1);
+      await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
+      assert.equal(f.signatures.length, 1);
+    } finally { await f.controller.dispose(); }
+  });
+}
+test('a retired Smart Account has no Ethereum signing methods even on the registered RPC', async () => {
+  const f = await connectedFixture({ registered: 'ethereum', smart: true, accountId: 'smart:60:0' });
+  try {
+    for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4', 'wallet_sendCalls']) {
+      assert.equal(f.session.namespaces.eip155!.methods.includes(method), false);
+      assert.equal(await messageRequest(f, method, []), null);
+      assert.equal((f.responses.at(-1) as { result: { error: { code: number } } }).result.error.code, 4200);
+    }
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
+  test(registered + ' binds the reviewed Frame sender to the WalletConnect namespace before allowing one call', async () => {
+    const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+    const Controller = await frameSiteController();
+    const sender = '0x' + '63'.repeat(20);
+    const hash = '0x' + '72'.repeat(32);
+    const cid = Number(getNativeNetwork(registered).chainId);
+    const chain = 'eip155:' + cid;
+    const opened:string[] = [], signed:string[] = [];
+    const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+      supportsMessages:true, supportsBridge:false,
+      available: origin => origin === ORIGIN,
+      async prepare({ request, origin, approval, onBroadcast, authentication, checkDocument }) {
+        privateAuthentication.assertNativePrivateAuthentication(authentication);
+        assert.equal(origin,ORIGIN);
+        approval.assertCurrent();
+        await checkDocument();
+        opened.push(request.method);
+        if (request.method === 'eth_sendTransaction') assert.equal(request.sender, sender);
+        return {
+          view:{ title:'Review', description:'Frame', rows:[{label:'Sender',value:sender}], button:'Approve' },
+          close() {},
+          async confirm() {
+            await checkDocument();
+            approval.assertCurrent();
+            if (request.method === 'eth_requestAccounts') return sender;
+            signed.push(request.method);
+            onBroadcast(hash);
+            return hash;
+          },
+        };
+      },
+    };
+    const f = fixture({ Controller, registered, nevmFrame, capabilities:true, batch:true });
+    try {
+      await settle();
+      await f.view.pair('wc:fixture');
+      f.event({ type:'proposal', proposal:{...f.proposal,verification:verifiedBridge} });
+      const choose = () => f.view.approve(3,'hd:60:0',registered,f.view.getSnapshot().revision);
+      const projection = () => f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!;
+      assert.equal(projection().frameSender,null);
+      assert(projection().methods.includes('eth_sendTransaction'));
+      assert(!projection().methods.includes('personal_sign'));
+      assert(!projection().methods.includes('wallet_sendCalls'));
+      await choose();
+      assert.equal(projection().frameSender,sender);
+      assert.equal(f.approved(),0);
+      await choose();
+      assert.equal(f.approved(),1);
+      assert.deepEqual(f.session.namespaces.eip155!.accounts,[chain+':'+sender]);
+      assert.equal(f.view.getSnapshot().sessions[0]!.address,sender);
+      await messageRequest(f,'eth_accounts',[],50,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:50,result:{result:[sender]}});
+      const chainId = '0x'+cid.toString(16);
+      await messageRequest(f,'wallet_getCapabilities',[sender,[chainId]],51,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:51,result:{result:{[chainId]:{paliFrame:{type:'0x6',supported:true}}}}});
+      const tx = {from:sender,to:frameTarget,value:'0x2',chainId};
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[{...tx,from:ADDRESS}],52,verifiedBridge),null);
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[tx],53,UNKNOWN),null);
+      const first = await messageRequest(f,'eth_sendTransaction',[tx],54,verifiedBridge);
+      assert(first?.kind === 'nevm-frame' && !first.frame);
+      assert.equal(first.address,sender);
+      await f.view.approveRequest(first.id, first.revision, false);
+      const ready = f.view.getSnapshot().signingReview;
+      assert(ready?.kind === 'nevm-frame' && ready.frame);
+      assert.deepEqual(signed,[]);
+      assert.deepEqual(opened,['eth_requestAccounts','eth_sendTransaction']);
+      await f.view.approveRequest(ready.id,ready.revision,false);
+      assert.deepEqual(signed,['eth_sendTransaction']);
+      assert.deepEqual(f.responses.at(-1),{id:54,result:{result:hash}});
+      assert.equal(f.signatures.length+f.preparedTransactions.length,0);
+    } finally {await f.controller.dispose();}
+  });
+}

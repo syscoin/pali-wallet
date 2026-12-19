@@ -214,7 +214,7 @@ test('stale import previews do not return from a collection or replace the reope
         await page
           .locator('#account-name-input')
           .fill('Stored collection account');
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

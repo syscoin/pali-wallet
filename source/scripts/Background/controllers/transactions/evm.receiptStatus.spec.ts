@@ -5,6 +5,14 @@ import { EVM_TRANSACTION_HISTORY_SOURCE } from 'utils/evmNonce';
 
 import EvmTransactionsController from './evm';
 
+const originalFetch = global.fetch;
+beforeEach(() => {
+  global.fetch = jest.mocked(retryableFetch) as unknown as typeof fetch;
+});
+afterAll(() => {
+  global.fetch = originalFetch;
+});
+
 jest.mock('state/store', () => ({
   __esModule: true,
   default: {

@@ -4,6 +4,7 @@ import type { NativeUtxoReplacement } from '../src/custody/utxoSend.ts';
 import type { UtxoActivityRow, UtxoActivityState } from '../src/core/utxoActivity.ts';
 import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.ts';
 import { screenElements, screenFixture } from './screenFixture.ts';
+import * as participants from '../../../source/shared/utxoActivityParticipants.ts';
 import { formatSyscoinTokenAmount } from '../../../source/shared/utxoTokenAmounts.ts';
 import { createUtxoActivityReader } from '../src/core/utxoActivity.ts';
 import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
@@ -12,7 +13,7 @@ import { formatBaseUnits } from '../src/core/amounts.ts';
 function fixture(row: UtxoActivityRow, replacement?: {
   availableReplacements(txid: string, check: () => void): Promise<readonly NativeUtxoReplacement['mode'][]>;
   onReplace(replacement: NativeUtxoReplacement): void;
-}) {
+}, destinations = ['recipient']) {
   const context = { accountId: 'watch', networkId: 'syscoin' as const, address: 'sys1public', generation: 1 };
   let state: UtxoActivityState = { status: 'ready', context, rows: [row], detail: null,
     firstPage: 1, page: 1, hasMore: false, hasNewer: false, windowed: false };
@@ -24,7 +25,7 @@ function fixture(row: UtxoActivityRow, replacement?: {
     isCurrent() { return true; }
     selectDetail(txid: string) {
       const selected = state.rows.find(entry => entry.txid === txid)!;
-      state = { ...state, detail: { txid, row: selected, from: ['sender'], to: ['recipient'], status: 'ready' } };
+      state = { ...state, detail: { txid, row: selected, from: ['sender'], to: destinations, status: 'ready' } };
     }
     loadMore() {
       assert(olderRow);
@@ -42,6 +43,7 @@ function fixture(row: UtxoActivityRow, replacement?: {
       StyleSheet: { create: (value: unknown) => value } },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     'expo-clipboard': { setStringAsync() { throw Error('No clipboard read during status render'); } },
+    '../../../../source/shared/utxoActivityParticipants': participants,
     '../../../../source/shared/utxoTokenAmounts': { formatSyscoinTokenAmount },
     '../core/amounts': { formatBaseUnits },
     '../core/utxoActivity': { UtxoActivity: Activity },
@@ -92,6 +94,25 @@ test('UTXO Activity waits for a successful page and keeps the target details aft
     f.render();
     await Promise.resolve();
     assert.equal(opened, 2, 'a new deliberate visit can open the same transaction');
+  } finally { f.close(); }
+});
+
+test('UTXO details shorten individual addresses and keep the entire destination list', () => {
+  const row: UtxoActivityRow = { txid: 'a'.repeat(64), block: null, observedConfirmations: 0,
+    receivedUnits: '0', spentUnits: '10000', netUnits: '-10000', transactionFeeUnits: '100',
+    hasAssetData: false, zdag: false, assetAmount: null, nativeTransfer: null };
+  const destinations = ['sys1qa11111111111111111111111abcdef', 'sys1qb22222222222222222222222123456', 'sys1qc33333333333333333333333fedcba'];
+  const f = fixture(row, undefined, destinations);
+  try {
+    f.row().props.onPress();
+    const rows = f.render().find(item => item.type === 'TransactionDetailLayout')!.props.rows;
+    const to = rows.find((r: { label: string }) => r.label === 'To');
+    assert.equal(to.value, destinations.join('\n'));
+    assert.equal(to.displayValue, 'sys1qa…abcdef\nsys1qb…123456 +1');
+    assert.equal(rows.find((r: { label: string }) => r.label === 'From').displayValue, undefined);
+    f.render().find(item => item.type === 'Button' && item.props.title === 'Details')!.props.onPress();
+    const expanded = f.render().filter(item => item.type === 'Text' && item.props.selectable).map(item => item.children.join(''));
+    assert.deepEqual(expanded.filter(value => destinations.includes(value)), destinations);
   } finally { f.close(); }
 });
 

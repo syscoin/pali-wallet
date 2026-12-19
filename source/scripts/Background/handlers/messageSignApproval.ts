@@ -12,6 +12,8 @@ import {
   type DappMessageMethod,
 } from '../../../shared/dappMessageRequest';
 import { assertDappTypedDataChain } from '../../../shared/dappTypedDataValidation';
+import { isFrameDappMethod } from '../../../shared/frameMessage';
+import { frameSiteNetwork, isSiteRequest } from '../../../shared/frameSite';
 import {
   prepareDappEncryptionApproval,
   type DappEncryptionSdk,
@@ -45,7 +47,14 @@ export const watchConnectedMessageSignGrant = ({
   signal,
 }: IEnhancedRequestContext['originalRequest']) => {
   if (
-    (!isDappMessageMethod(method) && !isDappEncryptionMethod(method)) ||
+    (!isDappMessageMethod(method) &&
+      !isDappEncryptionMethod(method) &&
+      !isFrameDappMethod(method) &&
+      !(
+        method !== 'wallet_requestPermissions' &&
+        isSiteRequest(method) &&
+        frameSiteNetwork(store.getState()?.vault?.activeNetwork)
+      )) ||
     !sender?.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
     getMessageSignGrantReplacement(signal)

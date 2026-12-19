@@ -11,10 +11,4 @@ module.exports = merge(common, {
     ...common.optimization,
     minimize: false,
   },
-  devServer: {
-    compress: true,
-    port: 9090,
-    hot: true,
-    watchFiles: ['*'],
-  },
 });

@@ -10,7 +10,14 @@ import {
 } from '@testing-library/react';
 import React from 'react';
 
+import * as framePort from '../../../shared/guardianPort';
+import * as frames from '../../../shared/nevmWalletPort';
+
 import { TransactionsPanel } from './ActivityPanel';
+
+jest.mock('hooks/useController', () => ({
+  useController: () => ({ isUnlocked: true }),
+}));
 
 // Subject: actual ActivityPanel, actual useEvmActivityHistory, actual contextual
 // state and request-owner hooks. All inputs are synthetic public history DTOs.
@@ -54,7 +61,10 @@ jest.mock('utils/strings', () => ({
 jest.mock('scripts/Background/controllers/controllerEmitter', () => ({
   controllerEmitter: (...args: any[]) => mockEmitter(...args),
 }));
-jest.mock('components/Icon/Icon', () => ({ ExternalLinkSvg: () => null }));
+jest.mock('components/Icon/Icon', () => ({
+  ExternalLinkSvg: () => null,
+  LoadingSvg: () => null,
+}));
 jest.mock('components/Loader/SkeletonLoader', () => ({
   __esModule: true,
   default: () => <span>Skeleton</span>,
@@ -299,4 +309,65 @@ it('shows indexed Activity for a watch-only import without reading local signed 
   expect(screen.getByTestId('rows')).toHaveTextContent(HASH);
   expect(mockEmitter).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'receive.retry' })).toBeNull();
+});
+
+it('opens Frame history separately from Activity and closes it on a scope change', async () => {
+  mockState.vault.activeNetwork.chainId = 5700;
+  mockState.publicTransactions.ethereum[5700] = [];
+  mockEmitter.mockResolvedValue({ transactions: [], nextCursor: null });
+  const route = () => (
+    <React.Suspense fallback={null}>
+      <TransactionsPanel />
+    </React.Suspense>
+  );
+  const view = render(route());
+  const title = 'nevmPayment.history';
+  expect(screen.queryByText(title)).toBeNull();
+  const enabled = jest.spyOn(frames, 'canOpenNevmWallet').mockReturnValue(true);
+  let release!: (rows: unknown[]) => void;
+  const send = jest.fn(
+    () =>
+      new Promise<any>((resolve) => {
+        release = resolve;
+      })
+  );
+  const close = jest.fn();
+  const open = jest
+    .spyOn(framePort, 'openGuardianPort')
+    .mockReturnValue({ send, close });
+  const visibleRefreshes = () =>
+    mockEmitter.mock.calls.filter(
+      ([path, args]) =>
+        path[1] === 'refreshTransactionHistory' && args[1] === 'visible'
+    );
+  try {
+    view.rerender(route());
+    fireEvent(document, new Event('visibilitychange'));
+    expect(visibleRefreshes()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: title }));
+    const password = await screen.findByLabelText('localPasskey.password');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(visibleRefreshes()).toHaveLength(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByText(/Syscoin NEVM Testnet/)).toBeVisible();
+    fireEvent.change(password, { target: { value: 'fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: 'nevmPayment.view' }));
+    expect(send).toHaveBeenCalledWith({
+      kind: 'frame-history',
+      password: 'fixture',
+    });
+    mockScope = { ...mockScope, account: 'different' };
+    view.rerender(route());
+    expect(close).toHaveBeenCalled();
+    await act(async () => release([{ id: HASH }]));
+    expect(screen.queryByText(HASH)).toBeNull();
+    expect(screen.queryByLabelText('localPasskey.password')).toBeNull();
+    mockState.vaultGlobal.transactionHistoryStatus.scope = mockScope;
+    view.rerender(route());
+    fireEvent(document, new Event('visibilitychange'));
+    expect(visibleRefreshes()).toHaveLength(2);
+  } finally {
+    enabled.mockRestore();
+    open.mockRestore();
+  }
 });

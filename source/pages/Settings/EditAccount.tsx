@@ -5,21 +5,17 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
-import { LockIconSvg } from 'components/Icon/Icon';
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
+import { useP2MRPublication } from 'hooks/useP2MRPublication';
 import type { AccountLabelEditContext } from 'scripts/Background/controllers/MainController';
 import { HardWallets } from 'scripts/Background/controllers/message-handler/types';
 import { RootState } from 'state/store';
 import { KeyringAccountType } from 'types/network';
 import { ellipsis } from 'utils/format';
-import {
-  createBrowsingNavigationContext,
-  getWalletNavigationScope,
-  navigateBack,
-  navigateWithContext,
-} from 'utils/navigationState';
+import { getWalletNavigationScope, navigateBack } from 'utils/navigationState';
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 
 const EditAccountView = () => {
@@ -43,7 +39,7 @@ const EditAccountView = () => {
   const chainId = useSelector(
     (reduxState: RootState) => reduxState.vault.activeNetwork?.chainId
   );
-  const canPublishAddress = canPublishAccountAddress(
+  const canPublishIdentity = canPublishAccountAddress(
     account,
     accountType,
     chainId
@@ -64,6 +60,8 @@ const EditAccountView = () => {
     account?.xpub,
     walletScope,
   ]);
+  const publication = useP2MRPublication(account?.address, entryKey, chainId);
+  const canPublishAddress = canPublishIdentity && publication.active;
   const entry = useRef({ key: entryKey });
   if (entry.current.key !== entryKey) entry.current = { key: entryKey };
   const currentEntry = entry.current;
@@ -138,7 +136,7 @@ const EditAccountView = () => {
   const onSubmit = async (data: { label: string }) => {
     if (
       !mounted.current ||
-      !account ||
+      !account?.address ||
       entry.current !== currentEntry ||
       saveRequest.current?.entry === currentEntry ||
       JSON.stringify(getWalletNavigationScope()) !== walletScope
@@ -179,17 +177,12 @@ const EditAccountView = () => {
     }
   };
 
-  const handleCopyToClipboard = () => {
-    if (canPublishAddress) void copyText(state.address);
-  };
-
-  const openSmartAccountPolicy = () => {
-    navigateWithContext(
-      navigate,
-      '/settings/account/smart-account-policy',
-      { id: state.id, accountType },
-      createBrowsingNavigationContext(location, { id: state.id, accountType })
-    );
+  const handleCopyToClipboard = async () => {
+    if (
+      canPublishAddress &&
+      (!p2mrAddressChain(state.address) || (await publication.check()))
+    )
+      void copyText(state.address);
   };
 
   if (!account) return null;
@@ -276,33 +269,13 @@ const EditAccountView = () => {
           />
         </Form.Item>
 
-        {isSmartAccount && (
-          <button
-            type="button"
-            className="mb-4 flex w-full cursor-pointer items-center justify-between rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left text-sm hover:bg-brand-blue500 hover:bg-opacity-20"
-            onClick={openSmartAccountPolicy}
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <LockIconSvg className="shrink-0 w-6 h-6 text-white opacity-90" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-white">
-                  {t('settings.smartAccountAccountPolicy')}
-                </span>
-                <span className="mt-1 block text-xs text-brand-graylight">
-                  {t('settings.smartAccountAccountPolicySummary')}
-                </span>
-              </span>
-            </span>
-            <Icon name="arrowright" isSvg size={24} className="shrink-0" />
-          </button>
-        )}
-
         <PageActionFooter>
           <Button
             variant="neutral"
             className="text-sm text-brand-royalblue"
             type="submit"
             fullWidth
+            disabled={!account.address}
             loading={loading}
           >
             {t('buttons.save')}

@@ -49,3 +49,23 @@ describe('smart-account execution chunk isolation', () => {
     );
   });
 });
+
+test('Sentry shares async hashes without duplicating an initial worker hash', () => {
+  const group =
+    require('./webpack.common').optimization.splitChunks.cacheGroups
+      .sentryCryptoShared;
+  const crypto =
+    '/repo/node_modules/@sidhujag/sysweb3-sentry/node_modules/@noble/';
+  const test = (file: string, chunks: string[]) =>
+    group.test(
+      { resource: crypto + file },
+      {
+        chunkGraph: {
+          getModuleChunksIterable: () => chunks.map((name) => ({ name })),
+        },
+      }
+    );
+  expect(test('hashes/sha3.js', ['background', 'sentry-sdk'])).toBe(false);
+  expect(test('hashes/sha3.js', ['sentry-sdk', 'offscreen'])).toBe(true);
+  expect(test('curves/bls12-381.js', ['background', 'offscreen'])).toBe(true);
+});

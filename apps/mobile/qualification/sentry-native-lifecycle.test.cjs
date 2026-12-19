@@ -47,6 +47,13 @@ test('the original window and scene fence new work and results while disposal ca
   assert.match(receive, /guard document\?\.ownsForegroundWindow == true else/);
 });
 
+test('only a stopped simulator worker gets additional document retirement time', () => {
+  const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
+  assert.match(retire, /if !retirementRequested \{[\s\S]*?#if targetEnvironment\(simulator\)[\s\S]*?let disposalSeconds = workerRetired \? 15 : 3\s*#else\s*let disposalSeconds = 3\s*#endif/);
+  assert.equal(retire.match(/asyncAfter/g)?.length, 1);
+  assert.match(retire, /self\.executionFailure = \.disposalTimeout\s*self\.finish\(clean: false\)/);
+});
+
 test('window removal remains behind document retirement and outstanding resource-read drainage', () => {
   assert.equal((source.match(/removeFromSuperview\(\)/g) ?? []).length, 1);
   const retire = section('func retire(contentProcessTerminated:', 'func detach()');
@@ -62,8 +69,7 @@ test('attachment preserves the isolated origin, pins, deadlines and poisoning bo
   assert.match(source, /pali-sentry-crypto:\/\/\\\(id\)\/index\.html/);
   assert.match(source, /hash == pin\.sha256/);
   assert.match(source, /worker-src/);
-  assert.match(source, /\.now\(\) \+ 120/);
-  assert.match(source, /\.now\(\) \+ 3/);
+  assert.match(source, /\.now\(\) \+ \.seconds\(disposalSeconds\), execute: timeout/);
   assert.match(source, /poisoned = poisoned \|\| !clean/);
   assert.match(source, /message\.frameInfo\.isMainFrame/);
 });
@@ -78,16 +84,38 @@ test('native SDK timeout evidence requires one exact observed entry and leaves b
   }
   const run = section('func runSentry(', 'func close()');
   assert.match(run, /self\.submitted \? \(self\.sdkStarted \? \.sdkJobTimeout : \.jobTimeout\) : \.readinessTimeout/);
-  assert.match(run, /\.now\(\) \+ 120/);
+  assert.equal((run.match(/asyncAfter\(deadline:/g) ?? []).length, 1);
+  assert.match(run, /\.now\(\) \+ \.seconds\(120\), execute: timeout/);
+  assert.doesNotMatch(run, /slh-dsa-shake|jobSeconds/);
   const receive = section('fileprivate func receive(', 'fileprivate func fail(');
   const entry = receive.indexOf('type == "sdk-start"');
   assert(receive.indexOf('guard !isRevoked') < entry);
   assert(receive.indexOf('document?.ownsForegroundWindow == true') < entry);
   const branch = receive.slice(entry, receive.indexOf('} else if', entry));
-  assert.doesNotMatch(branch, /resolve|deadline|cancel|invoke/);
+  assert.doesNotMatch(branch, /resolve|deadline|cancel|invoke|asyncAfter/);
   assert.match(branch, /emit\(event: "progress", payload: json\)/);
   assert.match(android, /!sdkStarted -> \{\s*sdkStarted = true\s*emit\("progress", json\)/);
   assert.match(android, /if \(submitted\) \{ if \(sdkStarted\) SentryFailure\.SDK_JOB_TIMEOUT else SentryFailure\.JOB_TIMEOUT \} else SentryFailure\.READINESS_TIMEOUT/);
   assert.match(android, /main\.postDelayed\(it, 120000\)/);
   assert.match(android, /main\.postDelayed\(it, 3000\)/);
+});
+
+test('native frame slots are not enrolled without acknowledged durable writes', () => {
+  const screen = readFileSync(path.join(__dirname, '../src/screens/PrivateZksysProfile.tsx'), 'utf8');
+  const factory = screen.indexOf('const frameSlots =');
+  const storage = screen.indexOf('const storage =');
+  assert(factory >= 0 && storage > factory);
+  assert.match(screen.slice(factory, storage),
+    /Platform\.OS === 'ios'\s*\? privateFrameSlots\(\{[\s\S]*?write: \(value\) => SecureStore\.setItemAsync\(frameSlotKey, value, prefs\),[\s\S]*?\}\)\s*:\s*undefined;/);
+  assert.equal((screen.match(/privateFrameSlots\(\{/g) ?? []).length, 1);
+  assert.match(screen, /keychainAccessible: SecureStore\.WHEN_UNLOCKED_THIS_DEVICE_ONLY/);
+  assert.match(screen, /await frameSlots\?\.save\(value, true\)/);
+  assert.match(screen, /await frameSlots\?\.save\(value, false\)/);
+});
+
+test('only public SYS watch records are available to background reads after first unlock', () => {
+  const slots = section('private enum CompactSlots', 'public final class PaliSentryCryptoModule');
+  assert.match(slots, /let watch = key\.hasPrefix\("sys-payment-watch-v1\."\)/);
+  assert.match(slots, /row\[kSecAttrAccessible as String\] = watch\s*\? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly\s*:\s*kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
+  assert.match(slots, /kSecAttrSynchronizable as String: false/);
 });

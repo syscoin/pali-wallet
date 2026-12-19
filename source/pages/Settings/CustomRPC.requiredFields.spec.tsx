@@ -10,6 +10,7 @@ import { ConfigProvider } from 'antd';
 import React from 'react';
 import { Provider } from 'react-redux';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import MainController from 'scripts/Background/controllers/MainController';
 import { loadState, walletPersistenceGate } from 'state/paliStorage';
 import store, { persistCommittedWalletState } from 'state/store';
@@ -88,7 +89,7 @@ const mockLocation = {
   key: 'network-whitespace-proof',
   state: {} as any,
 };
-const RPC = 'https://rpc.fields.synthetic.invalid';
+const RPC = createExtensionEvmNetworks()[5757].url;
 const source = {
   chainId: 1,
   kind: INetworkType.Ethereum,
@@ -156,7 +157,7 @@ beforeEach(async () => {
     return {
       ok: true,
       status: 200,
-      json: async () => ({ jsonrpc: '2.0', id: body.id, result: '0x7a69' }),
+      json: async () => ({ jsonrpc: '2.0', id: body.id, result: '0x167d' }),
     } as Response;
   });
   global.chrome = {
@@ -250,7 +251,7 @@ async function submit(
     host: 'https://dapp.synthetic.invalid',
     eventName: 'wallet_addEthereumChain',
     chainConfig: {
-      chainId: '0x7a69',
+      chainId: '0x167d',
       chainName: label,
       rpcUrls: [RPC],
       nativeCurrency: { name: 'Synthetic', symbol, decimals: 18 },
@@ -281,7 +282,7 @@ async function submit(
   if (mode === 'ordinary') {
     const id = screen.getByPlaceholderText('settings.chainIdCustomEvm');
     await user.clear(id);
-    await user.type(id, '31337');
+    await user.type(id, '5757');
   }
   const currency = screen.getByPlaceholderText('settings.symbol');
   await user.clear(currency);
@@ -310,16 +311,16 @@ describe.each(['ordinary', 'external'] as const)(
             'settings.rpcSuccessfullyAdded'
           )
         );
-        const live = store.getState().vaultGlobal.networks.ethereum[31337];
+        const live = store.getState().vaultGlobal.networks.ethereum[5757];
         expect(live).toMatchObject({
           label,
           currency: symbol.toLowerCase(),
-          chainId: 31337,
+          chainId: 5757,
           url: RPC,
         });
-        expect(
-          (await loadState()).vaultGlobal.networks.ethereum[31337]
-        ).toEqual(live);
+        expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
+          live
+        );
         expect(calls()).toHaveLength(1);
         expect(reads.length).toBeGreaterThan(0);
         expect(reads.every((read) => read.method === 'eth_chainId')).toBe(true);
@@ -347,10 +348,10 @@ describe.each(['ordinary', 'external'] as const)(
         expect(currency).toHaveValue(symbol);
         expect(calls()).toHaveLength(0);
         expect(
-          store.getState().vaultGlobal.networks.ethereum[31337]
+          store.getState().vaultGlobal.networks.ethereum[5757]
         ).toBeUndefined();
         expect(
-          (await loadState()).vaultGlobal.networks.ethereum[31337]
+          (await loadState()).vaultGlobal.networks.ethereum[5757]
         ).toBeUndefined();
         expect(mockAlert.success).not.toHaveBeenCalled();
         expect(
@@ -366,7 +367,7 @@ describe.each(['ordinary', 'external'] as const)(
 async function editExisting(label: string | null) {
   const previous = {
     ...source,
-    chainId: 31337,
+    chainId: 5757,
     label,
     currency: 'tst',
     url: RPC,
@@ -374,7 +375,7 @@ async function editExisting(label: string | null) {
   };
   store.dispatch(
     setNetworks({
-      ethereum: { 1: source, 31337: previous },
+      ethereum: { 1: source, 5757: previous },
       syscoin: {},
     } as any)
   );
@@ -383,7 +384,7 @@ async function editExisting(label: string | null) {
     ...mockLocation.state,
     isEditing: true,
     isDefault: false,
-    selected: { chainId: 31337, kind: INetworkType.Ethereum },
+    selected: { chainId: 5757, kind: INetworkType.Ethereum },
   };
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
   render(
@@ -409,7 +410,7 @@ it.each(['', '   ', null])(
       await screen.findByText('settings.networkNameRequired')
     ).toBeVisible();
     expect(edits()).toHaveLength(0);
-    expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+    expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
       previous
     );
     expect(mockAlert.success).not.toHaveBeenCalled();
@@ -426,13 +427,13 @@ it.each(['', '   ', null])(
     expect(edits()[0][1][1]).toBe(
       networkRegistrationFingerprint(previous as any)
     );
-    const live = store.getState().vaultGlobal.networks.ethereum[31337];
+    const live = store.getState().vaultGlobal.networks.ethereum[5757];
     expect(live).toMatchObject({
       label: '  Repaired chain  ',
       currency: 'tst',
       url: RPC,
     });
-    expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+    expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
       live
     );
     expect(calls()).toHaveLength(0);
@@ -456,11 +457,9 @@ it('keeps a valid padded edit label hidden and preserves its registration identi
   expect(edits()[0][1][1]).toBe(
     networkRegistrationFingerprint(previous as any)
   );
-  const live = store.getState().vaultGlobal.networks.ethereum[31337];
+  const live = store.getState().vaultGlobal.networks.ethereum[5757];
   expect(live.label).toBe(previous.label);
-  expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
-    live
-  );
+  expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(live);
 });
 
 // Real Form/field semantics for the Add-network Name, without CSS timing.

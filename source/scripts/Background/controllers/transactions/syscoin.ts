@@ -3,6 +3,7 @@ import * as sys from 'syscoinjs-lib';
 
 import {
   createBlockbookAccountHistory,
+  readPaymentWindowHistory,
   isHistoryResponseObject,
   readHistoryCount,
 } from '../../../../shared/blockbookAccountHistory';
@@ -157,7 +158,12 @@ const storeActivitySnapshot = (
   accountActivitySnapshots.set(key, snapshot);
 };
 
-const SysTransactionController = (): ISysTransactionsController => {
+const SysTransactionController = (
+  readSuccessorAddresses?: (
+    signal: AbortSignal | undefined,
+    check: () => void
+  ) => Promise<readonly string[]>
+): ISysTransactionsController => {
   const fetchTransactionDetailsFromBlockbook: ISysTransactionsController['fetchTransactionDetailsFromBlockbook'] =
     async (txid, networkUrl, read) => {
       if (!txid || !networkUrl) return null;
@@ -179,27 +185,81 @@ const SysTransactionController = (): ISysTransactionsController => {
       return { ...transaction, [UTXO_DETAIL_OBSERVATION]: observation };
     };
 
+  const readAccountPage = async (
+    identifier: string,
+    networkUrl: string,
+    page: number,
+    pageSize: number,
+    signal?: AbortSignal
+  ) => {
+    const { activeAccount, accounts, activeNetwork } = store.getState().vault;
+    const account = accounts?.[activeAccount.type]?.[activeAccount.id];
+    const hd =
+      account?.xpub === identifier && account.paymentProfile === 'p2mr-hd-v1';
+    const pages = hd ? account.paymentWatchPages ?? [] : [];
+    const check = () => {
+      assertHistoryReadCurrent(signal);
+      if (hd) {
+        const current = store.getState().vault;
+        if (
+          current.activeNetwork.url !== activeNetwork.url ||
+          networkUrl !== activeNetwork.url ||
+          current.activeAccount.type !== activeAccount.type ||
+          current.activeAccount.id !== activeAccount.id ||
+          current.accounts[activeAccount.type]?.[activeAccount.id]?.xpub !==
+            identifier
+        )
+          throw new Error('HD history account changed');
+      }
+    };
+    check();
+    const addresses =
+      hd && account.paymentKeyDerivation === 'slip27-shrincs-v1'
+        ? (await readSuccessorAddresses?.(signal, check)) ?? []
+        : [];
+    check();
+    const sources = [...new Set([identifier, ...pages, ...addresses])];
+    const fetch = (descriptor: string, cursor: number) =>
+      fetchAccountHistory(
+        networkUrl,
+        descriptor,
+        getHistoryRequestOptions(
+          networkUrl,
+          descriptor,
+          cursor === 1 && sources.length === 1 ? undefined : cursor,
+          pageSize
+        ),
+        cursor > 1,
+        {
+          assertCurrent: check,
+          fetch: (url, target, options, parseData) =>
+            signal
+              ? fetchBackendAccountCached(
+                  url,
+                  target,
+                  options,
+                  parseData,
+                  signal
+                )
+              : fetchBackendAccountCached(url, target, options, parseData),
+        }
+      );
+    return sources.length > 1
+      ? readPaymentWindowHistory(sources, page, pageSize, fetch, check)
+      : fetch(identifier, page);
+  };
+
   const getInitialUserTransactionsByXpub = async (
     xpubOrAddress: string,
     networkUrl: string,
     signal?: AbortSignal
   ): Promise<ISysTransaction[]> => {
-    const accountData = await fetchAccountHistory(
-      networkUrl,
+    const accountData = await readAccountPage(
       xpubOrAddress,
-      getHistoryRequestOptions(networkUrl, xpubOrAddress),
-      false,
-      signal && {
-        assertCurrent: () => assertHistoryReadCurrent(signal),
-        fetch: (url, identifier, options, parseData) =>
-          fetchBackendAccountCached(
-            url,
-            identifier,
-            options,
-            parseData,
-            signal
-          ),
-      }
+      networkUrl,
+      1,
+      30,
+      signal
     );
     assertHistoryReadCurrent(signal);
 
@@ -235,7 +295,7 @@ const SysTransactionController = (): ISysTransactionsController => {
 
     // Use the balance controller's exact request so both reads coalesce in
     // either order. Blockbook omits the pending balance delta at basic detail.
-    if (isRapidPolling) {
+    if (isRapidPolling && !xpubOrAddress.startsWith('p2mrw1:')) {
       const snapshotKey = getSnapshotKey(networkUrl, xpubOrAddress);
       const previousSnapshot = accountActivitySnapshots.get(snapshotKey);
 
@@ -319,17 +379,11 @@ const SysTransactionController = (): ISysTransactionsController => {
     page: number,
     pageSize: number = 30
   ): Promise<ISysTransaction[]> => {
-    const requestOptions = getHistoryRequestOptions(
-      networkUrl,
+    const accountData = await readAccountPage(
       xpubOrAddress,
+      networkUrl,
       page,
       pageSize
-    );
-    const accountData = await fetchAccountHistory(
-      networkUrl,
-      xpubOrAddress,
-      requestOptions,
-      page > 1
     );
     return historyRows(accountData, page);
   };

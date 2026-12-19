@@ -290,7 +290,7 @@ for (const { width, height } of viewports) {
       });
       const page = wallet.page;
       await wallet.importSeedAndCreatePassword();
-      await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet.restoreLegacyTestnet(fixture.userAddress);
       await wallet.ensureOnHome();
       await page.locator('#assets-btn').click();
       await page.getByText('Import Token', { exact: true }).click();

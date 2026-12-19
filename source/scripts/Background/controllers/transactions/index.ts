@@ -21,7 +21,10 @@ const transactionCacheOwners = new Map<string, ITransactionRead>();
 const CACHE_TTL = 60000; // 1 minute TTL
 const IN_FLIGHT_TTL = 5000; // Match the transport deduplication window.
 
-const TransactionsManager = (): ITransactionsManager => {
+const TransactionsManager = (
+  readSuccessorAddresses?: Parameters<typeof SysTransactionController>[0]
+): ITransactionsManager => {
+  const sys = SysTransactionController(readSuccessorAddresses);
   const clearExpiredCache = () => {
     const now = Date.now();
     for (const [key, value] of transactionCache.entries()) {
@@ -148,7 +151,7 @@ const TransactionsManager = (): ITransactionsManager => {
       try {
         let result;
         if (isBitcoinBased) {
-          result = await SysTransactionController().pollingSysTransactions(
+          result = await sys.pollingSysTransactions(
             currentAccount.xpub,
             activeNetworkUrl,
             isRapidPolling && !forceRefresh,
@@ -197,7 +200,7 @@ const TransactionsManager = (): ITransactionsManager => {
   };
 
   return {
-    sys: SysTransactionController(),
+    sys,
     utils: {
       updateTransactionsFromCurrentAccount,
       clearCache,

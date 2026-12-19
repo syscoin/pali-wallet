@@ -41,6 +41,7 @@ export function createNativeWalletReadHost(ports: Readonly<{
     };
     check();
     if (method === 'wallet_getTokens') {
+      if (account.xpub?.startsWith('p2mrw1:')) return { ethereum: [], syscoin: [] };
       const observed = ports.cachedTokens(walletTokenScope(account.id, account.address, selected));
       if (selected.kind !== 'evm') return projectWalletTokens(observed ?? { ethereum: [], syscoin: [] }, { kind: 'chain', family: 'syscoin', chainId: selected.chainId });
       const chainId = walletTokenChainId(selected.chainId);
@@ -66,10 +67,11 @@ export function createNativeWalletReadHost(ports: Readonly<{
       }
       const reader = createUtxoBalanceReader({ fetch: ports.fetch });
       const identity = parseUtxoPublicIdentifier(account.xpub, selected);
-      const value = identity.kind === 'account'
+      const hd = account.xpub.startsWith('p2mrw1:');
+      const value = !hd && identity.kind === 'account'
         ? await reader.readAccount(selected, account.xpub, signal, check)
         : await reader.readBalance(selected, account.address, signal, check);
-      check(); ports.observeUtxo(account, selected, value);
+      check(); if (!hd) ports.observeUtxo(account, selected, value);
       return projectWalletAvailableBalanceUnits(value.confirmedUnits, value.pendingDeltaUnits, selected.decimals);
     }
     return readWalletFee(async () => {

@@ -129,6 +129,15 @@ beforeEach(async () => {
   });
   const initial = vaultReducer(undefined, { type: 'test/init' });
   const global = vaultGlobalReducer(undefined, { type: 'test/init' });
+  const network = {
+    ...initial.activeNetwork,
+    kind: INetworkType.Syscoin,
+    chainId: 57,
+    slip44: 57,
+    currency: 'sys',
+    utxoBackendChain: 'main' as const,
+    url: 'https://utxo.invalid',
+  };
   mockStore = configureStore({
     reducer: combineReducers({
       vault: vaultReducer,
@@ -141,20 +150,19 @@ beforeEach(async () => {
         ...initial,
         isBitcoinBased: true,
         activeAccount: { id: 0, type: KeyringAccountType.HDAccount },
-        activeNetwork: {
-          ...initial.activeNetwork,
-          kind: INetworkType.Syscoin,
-          chainId: 57,
-          slip44: 57,
-          url: 'https://utxo.invalid',
-        },
+        activeNetwork: network,
         accounts: {
           ...initial.accounts,
           HDAccount: { 0: hd, 1: hdSecond },
           Imported: { 0: imported },
         },
       },
-      vaultGlobal: { ...global, activeSlip44: 57, networkStatus: 'idle' },
+      vaultGlobal: {
+        ...global,
+        networks: { ...global.networks, syscoin: { 57: network } },
+        activeSlip44: 57,
+        networkStatus: 'idle',
+      },
       dapp: {
         dapps: {
           [HOST]: {

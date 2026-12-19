@@ -49,7 +49,7 @@ export function NativeSentryReview({ review, controller }: { review: Review; con
     : value;
   const unavailable = !details || !!review.error || expired;
   const blocked = unavailable || review.busy || submitting ||
-    !!operation && !key || !!vote && (!vote.nodes.length || !!vote.missingVotingKeys.length);
+    !!operation && !operation.fundingOnly && !key || !!vote && (!vote.nodes.length || !!vote.missingVotingKeys.length);
   const reject = useCallback(() => { if (currentReview.current === review) void controller.rejectSentry(review.id).catch(() => undefined); }, [controller, review]);
   // Busy/error snapshots replace the review object without replacing its request.
   useLayoutEffect(() => {
@@ -66,8 +66,8 @@ export function NativeSentryReview({ review, controller }: { review: Review; con
     const ticket = {}; attempt.current = ticket;
     busy.current = true; setPendingScope(requestScope); setFailure(null); Keyboard.dismiss();
     const assent: NativeSentryAssent = details.kind === 'link' ? { kind: 'link' } : details.kind === 'vote'
-      ? { kind: 'vote' } : { kind: 'operation', keyId: key!.id,
-        ...(key!.authorizationId ? { authorizationId: key!.authorizationId } : {}) };
+      ? { kind: 'vote' } : { kind: 'operation', keyId: key?.id ?? '',
+        ...(key?.authorizationId ? { authorizationId: key.authorizationId } : {}) };
     try { await controller.approveSentry(review.id, review.revision, assent); }
     catch { if (alive.current && attempt.current === ticket && !currentReview.current.error) setFailure({ scope: requestScope, message: t("mobile.sentryViews.couldNotAuthorizeThisRequestTryAgain") }); }
     finally { if (attempt.current === ticket) { attempt.current = null; busy.current = false; if (alive.current) setPendingScope(null); } }
@@ -111,7 +111,7 @@ export function NativeSentryReview({ review, controller }: { review: Review; con
         subtitle={`${item.scheme}${key === item ? " " + t("mobile.sentryViews.selected") : ''}`} onPress={review.busy ? undefined : () => {
           setSelection({ id: identity, index });
         }} last={index === operation.keys.length - 1} />)}</Card>}
-      {!operation.keys.length && <Notice title={t("mobile.sentryViews.authorityKeyUnavailable")} body={t("mobile.sentryViews.importTheMatchingNodeAuthorityKeyInSentrySettingsBeforeApprovingThisRequest")} />}
+      {!operation.fundingOnly && !operation.keys.length && <Notice title={t("mobile.sentryViews.authorityKeyUnavailable")} body={t("mobile.sentryViews.importTheMatchingNodeAuthorityKeyInSentrySettingsBeforeApprovingThisRequest")} />}
       <Button title={showDetails ? t("mobile.sentryViews.hideRequestDetails") : t("mobile.sentryViews.viewRequestDetails")} variant="quiet" size="compact" expanded={showDetails} onPress={() => setExpandedReview(showDetails ? null : identity)} />
       {showDetails && <>
         <Card style={s.card}>

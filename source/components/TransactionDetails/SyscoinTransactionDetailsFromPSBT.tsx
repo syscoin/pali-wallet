@@ -21,6 +21,7 @@ import { formatSyscoinValue } from 'utils/formatSyscoinValue';
 import type { SentryFeeReview } from 'utils/sentry/feeAuthorization';
 import {
   getAssetReviewRows,
+  getCanonicalOutputRecipient,
   getSyscoinPsbtReviewError,
 } from 'utils/syscoinPsbtReview';
 import { getSyscoinTransactionTypeLabel } from 'utils/syscoinTransactionUtils';
@@ -73,6 +74,7 @@ export interface IDecodedTransaction {
     };
     txtype?: string;
   };
+  sysxConversionSatoshis?: string;
   txid?: string;
   version?: number;
   vin?: Array<{
@@ -99,10 +101,18 @@ export interface IDecodedTransaction {
   weight?: number;
 }
 
+const outputAmount = (
+  output: NonNullable<IDecodedTransaction['vout']>[number]
+) =>
+  output.valueSatoshis === undefined
+    ? output.value
+    : formatSyscoinValue(output.valueSatoshis, 8);
+
 interface ISyscoinTransactionDetailsProps {
   onReviewStateChange?: (reviewError: string | null) => void;
   psbt?: string;
   reviewOnly?: boolean;
+  showRequestedRate?: boolean;
   showTechnicalDetails?: boolean;
   showTransactionOptions?: boolean;
   transaction?: any;
@@ -236,6 +246,7 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   psbt,
   transaction,
   reviewOnly = false,
+  showRequestedRate = false,
   showTechnicalDetails = true,
   showTransactionOptions = false,
   onReviewStateChange,
@@ -318,6 +329,8 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                 assetMap[assetGuid] = { assetGuid, symbol: 'Unknown' };
               }
             }
+            if (assetGuid === SYSX_ASSET_GUID && assetMap[assetGuid])
+              assetMap[assetGuid] = { ...assetMap[assetGuid], symbol: 'SYSX' };
           }
 
           setAssetInfoMap(assetMap);
@@ -363,9 +376,13 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
     }
   };
 
-  const reviewError = getSyscoinPsbtReviewError(decodedTx, assetInfoMap);
+  const reviewError = getSyscoinPsbtReviewError(
+    decodedTx,
+    assetInfoMap,
+    activeNetwork
+  );
   const assetReviewRows = decodedTx
-    ? getAssetReviewRows(decodedTx, assetInfoMap)
+    ? getAssetReviewRows(decodedTx, assetInfoMap, activeNetwork)
     : [];
 
   useEffect(() => {
@@ -398,7 +415,24 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   }
 
   if (!decodedTx) return null;
+  const conversion =
+    decodedTx.sysxConversionSatoshis &&
+    formatSyscoinValue(decodedTx.sysxConversionSatoshis);
   const isToken = decodedTx?.syscoin?.allocations?.assets?.length > 0;
+  // The parent check permits one verified asset per input. Use that same
+  // amount in both views, independent of optional PSBT display hints.
+  const inputAmounts = new Map<number, string>();
+  for (const { inputIndex, assetGuid, value } of decodedTx.syscoin
+    ?.inputAssets ?? []) {
+    const metadata = assetInfoMap[assetGuid];
+    const symbol =
+      metadata?.symbol ||
+      (assetGuid === SYSX_ASSET_GUID ? 'SYSX' : t('components.unknown'));
+    const amount = Number.isInteger(metadata?.decimals)
+      ? formatSyscoinValue(value, metadata.decimals)
+      : `${value} base units`;
+    inputAmounts.set(inputIndex, `${amount} ${symbol}`);
+  }
 
   // Use responsive padding - less padding for dapp popup (simple mode), more for internal wallet
   const isSimpleMode = !showTechnicalDetails && !showTransactionOptions;
@@ -467,7 +501,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           {transaction.feeRate && (
             <div className="flex justify-between items-center">
               <Typography.Text className="text-brand-gray200 text-xs">
-                {t('transactions.feeRateLabel')}
+                {showRequestedRate
+                  ? t('send.requestedFeeRate')
+                  : t('transactions.feeRateLabel')}
               </Typography.Text>
               <Typography.Text className="text-white text-xs">
                 {transaction.feeRate.toFixed(8)}{' '}
@@ -529,10 +565,14 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
         {decodedTx.syscoin?.txtype && (
           <div className="flex justify-between items-center gap-2">
             <Typography.Text className="text-brand-gray200 text-xs sm:text-sm flex-shrink-0">
-              {t('components.type')}
+              {conversion
+                ? t('transactions.sysxConversion')
+                : t('components.type')}
             </Typography.Text>
             <Typography.Text className="text-white text-xs sm:text-sm font-medium text-right">
-              {decodedTx.sentry
+              {conversion
+                ? `${conversion} ${activeNetwork.currency.toUpperCase()} → ${conversion} SYSX`
+                : decodedTx.sentry
                 ? t('sentry.feeType')
                 : translateTransactionType(
                     getTransactionTypeText(decodedTx.syscoin.txtype),
@@ -667,17 +707,10 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           </Typography.Text>
           {decodedTx.vout.map((output) => {
             const outputType = output.scriptPubKey?.type;
-            const isCanonicalAddressOutput = [
-              'pubkeyhash',
-              'scripthash',
-              'witness_v0_keyhash',
-              'witness_v0_scripthash',
-              'witness_v1_taproot',
-            ].includes(outputType);
-            const recipient = isCanonicalAddressOutput
-              ? output.scriptPubKey?.addresses?.[0]
-              : undefined;
-            const rawValue = output.valueSatoshis;
+            const recipient = getCanonicalOutputRecipient(
+              output,
+              activeNetwork
+            );
 
             return (
               <div
@@ -689,9 +722,7 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                     {t('transactions.outputNumber', { index: output.n })}:
                   </Typography.Text>
                   <Typography.Text className="text-white text-xs sm:text-sm font-semibold text-right">
-                    {rawValue !== undefined
-                      ? formatSyscoinValue(rawValue, 8)
-                      : output.value}{' '}
+                    {outputAmount(output)}{' '}
                     {activeNetwork.currency.toUpperCase()}
                   </Typography.Text>
                 </div>
@@ -830,7 +861,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                           >
                             <div className="flex justify-between items-center gap-3">
                               <Typography.Text className="text-brand-gray200 text-xs sm:text-sm">
-                                {row.isBurn
+                                {conversion
+                                  ? t('transactions.sysxOutputTotal')
+                                  : row.isBurn
                                   ? t('transactions.burnAmount')
                                   : t('send.amount')}
                                 :
@@ -869,55 +902,39 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
               {t('send.assetsInvolved')} · {t('send.inputs')}
             </Typography.Text>
             <div className="space-y-2">
-              {decodedTx.syscoin.inputAssets.map((inputAsset) => {
-                const assetInfo = assetInfoMap[inputAsset.assetGuid] || {
-                  decimals: 8,
-                  symbol:
-                    inputAsset.assetGuid === SYSX_ASSET_GUID
-                      ? 'SYSX'
-                      : t('components.unknown'),
-                };
-
-                return (
-                  <div
-                    key={`${inputAsset.previousTxid}-${inputAsset.previousOutputIndex}-${inputAsset.assetGuid}`}
-                    className="bg-brand-blue800 p-4 rounded-lg space-y-2"
-                  >
-                    <div className="flex justify-between items-center gap-3">
-                      <Typography.Text className="text-brand-gray200 text-xs sm:text-sm">
-                        {t('send.inputs')} #{inputAsset.inputIndex}:
-                      </Typography.Text>
-                      <Typography.Text className="text-white text-xs sm:text-sm font-semibold text-right">
-                        {formatSyscoinValue(
-                          inputAsset.value,
-                          assetInfo.decimals ?? 8
-                        )}{' '}
-                        {assetInfo.symbol}
-                      </Typography.Text>
-                    </div>
-                    <CopyableField
-                      label={t('send.assetGuid')}
-                      value={inputAsset.assetGuid}
-                      displayValue={ellipsis(inputAsset.assetGuid, 12, 12)}
-                      monospace
-                      copyMessage={t('home.assetGuidCopied')}
-                    />
-                    <CopyableField
-                      label={`${t('send.transactionId')} / ${t(
-                        'send.outputs'
-                      )}`}
-                      value={`${inputAsset.previousTxid}:${inputAsset.previousOutputIndex}`}
-                      displayValue={`${ellipsis(
-                        inputAsset.previousTxid,
-                        10,
-                        10
-                      )}:${inputAsset.previousOutputIndex}`}
-                      monospace
-                      copyMessage={t('home.hashCopied')}
-                    />
+              {decodedTx.syscoin.inputAssets.map((inputAsset) => (
+                <div
+                  key={`${inputAsset.previousTxid}-${inputAsset.previousOutputIndex}-${inputAsset.assetGuid}`}
+                  className="bg-brand-blue800 p-4 rounded-lg space-y-2"
+                >
+                  <div className="flex justify-between items-center gap-3">
+                    <Typography.Text className="text-brand-gray200 text-xs sm:text-sm">
+                      {t('send.inputs')} #{inputAsset.inputIndex}:
+                    </Typography.Text>
+                    <Typography.Text className="text-white text-xs sm:text-sm font-semibold text-right">
+                      {inputAmounts.get(inputAsset.inputIndex)}
+                    </Typography.Text>
                   </div>
-                );
-              })}
+                  <CopyableField
+                    label={t('send.assetGuid')}
+                    value={inputAsset.assetGuid}
+                    displayValue={ellipsis(inputAsset.assetGuid, 12, 12)}
+                    monospace
+                    copyMessage={t('home.assetGuidCopied')}
+                  />
+                  <CopyableField
+                    label={`${t('send.transactionId')} / ${t('send.outputs')}`}
+                    value={`${inputAsset.previousTxid}:${inputAsset.previousOutputIndex}`}
+                    displayValue={`${ellipsis(
+                      inputAsset.previousTxid,
+                      10,
+                      10
+                    )}:${inputAsset.previousOutputIndex}`}
+                    monospace
+                    copyMessage={t('home.hashCopied')}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -932,55 +949,14 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
             defaultExpanded={decodedTx.vout.length <= 3}
           >
             <div className="space-y-2">
-              {decodedTx.vout.map((output: any, index: number) => {
-                // Check if this output contains any asset allocations
-                let assetInfo = null;
-                let assetAmount = null;
-
-                // First check if output has embedded assetInfo
-                if (output.assetInfo) {
-                  // Find asset info
-                  assetInfo = activeAccountAssets?.syscoin?.find(
-                    (a: any) => a.assetGuid === output.assetInfo.assetGuid
-                  ) ||
-                    assetInfoMap[output.assetInfo.assetGuid] || {
-                      assetGuid: output.assetInfo.assetGuid,
-                      symbol:
-                        output.assetInfo.assetGuid === SYSX_ASSET_GUID
-                          ? 'SYSX'
-                          : 'SPT',
-                      decimals: 8,
-                    };
-                  // Get the amount
-                  if (output.assetInfo.value) {
-                    assetAmount = formatSyscoinValue(
-                      output.assetInfo.value.toString(),
-                      assetInfo.decimals ?? 8
-                    );
-                  }
-                } else if (decodedTx.syscoin?.allocations?.assets) {
-                  // Check if this output index has an asset allocation
-                  for (const asset of decodedTx.syscoin.allocations.assets) {
-                    const allocation = asset.values?.find(
-                      (v: any) => v.n === index
-                    );
-                    if (allocation) {
-                      assetInfo = assetInfoMap[asset.assetGuid] || {
-                        assetGuid: asset.assetGuid,
-                        symbol:
-                          asset.assetGuid === SYSX_ASSET_GUID
-                            ? 'SYSX'
-                            : t('components.unknown'),
-                        decimals: 8,
-                      };
-                      assetAmount = formatSyscoinValue(
-                        allocation.value.toString(),
-                        assetInfo.decimals ?? 8
-                      );
-                      break;
-                    }
-                  }
-                }
+              {decodedTx.vout.map((output, index) => {
+                const address = getCanonicalOutputRecipient(
+                  output,
+                  activeNetwork
+                );
+                const allocations = assetReviewRows.filter(
+                  (row) => row.outputIndex === output.n
+                );
                 return (
                   <div
                     key={index}
@@ -994,38 +970,35 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                         </Typography.Text>
                         <div className="text-right">
                           <Typography.Text className="text-white text-xs sm:text-sm font-medium block">
-                            {output.value}{' '}
+                            {outputAmount(output)}{' '}
                             {activeNetwork.currency.toUpperCase()}
                           </Typography.Text>
-                          {assetInfo && assetAmount && (
-                            <Typography.Text className="text-brand-royalbluemedium text-xs sm:text-sm font-medium block mt-1">
-                              {assetAmount} {assetInfo.symbol || 'SYSX'}
+                          {allocations.map((row) => (
+                            <Typography.Text
+                              key={row.assetGuid}
+                              className="text-brand-royalbluemedium text-xs sm:text-sm font-medium block mt-1"
+                            >
+                              {row.amount} {row.symbol}
                             </Typography.Text>
-                          )}
+                          ))}
                         </div>
                       </div>
 
                       {/* Address section */}
-                      {output.scriptPubKey?.addresses?.[0] ? (
+                      {address ? (
                         <div className="flex items-center justify-between bg-brand-blue900 p-2 rounded gap-2">
                           <Typography.Text className="text-brand-gray200 text-xs sm:text-sm flex-shrink-0">
                             {t('send.address')}
                           </Typography.Text>
                           <div className="flex items-center gap-1">
-                            <Tooltip content={output.scriptPubKey.addresses[0]}>
+                            <Tooltip content={address}>
                               <Typography.Text className="text-white text-xs sm:text-sm font-mono">
-                                {ellipsis(
-                                  output.scriptPubKey.addresses[0],
-                                  10,
-                                  10
-                                )}
+                                {ellipsis(address, 10, 10)}
                               </Typography.Text>
                             </Tooltip>
                             <IconButton
                               aria-label={t('buttons.copy')}
-                              onClick={() =>
-                                copyAddress(output.scriptPubKey.addresses[0])
-                              }
+                              onClick={() => copyAddress(address)}
                               className="flex-shrink-0"
                             >
                               <Icon
@@ -1209,18 +1182,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                               {activeNetwork.currency.toUpperCase()}
                             </Typography.Text>
                           )}
-                          {input.assetInfo && (
+                          {inputAmounts.has(index) && (
                             <Typography.Text className="text-brand-royalbluemedium text-xs font-medium block mt-1">
-                              {input.assetInfo.value
-                                ? formatSyscoinValue(
-                                    input.assetInfo.value.toString(),
-                                    input.assetInfo.decimals ?? 8
-                                  )
-                                : '0'}{' '}
-                              {input.assetInfo.symbol ||
-                                (input.assetInfo.assetGuid === SYSX_ASSET_GUID
-                                  ? 'SYSX'
-                                  : 'SPT')}
+                              {inputAmounts.get(index)}
                             </Typography.Text>
                           )}
                         </div>
@@ -1286,6 +1250,8 @@ export const SyscoinTransactionDetailsFromPSBT = React.memo(
     prevProps.psbt === nextProps.psbt &&
     prevProps.transaction?.psbt === nextProps.transaction?.psbt &&
     prevProps.reviewOnly === nextProps.reviewOnly &&
+    prevProps.showRequestedRate === nextProps.showRequestedRate &&
+    prevProps.transaction?.feeRate === nextProps.transaction?.feeRate &&
     prevProps.showTechnicalDetails === nextProps.showTechnicalDetails &&
     prevProps.showTransactionOptions === nextProps.showTransactionOptions &&
     prevProps.onReviewStateChange === nextProps.onReviewStateChange

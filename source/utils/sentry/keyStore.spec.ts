@@ -1,5 +1,8 @@
 import { webcrypto } from 'crypto';
 
+import core from '../../../scripts/shrincs-dev/sentry-owner-core-vector.json';
+import { SENTRY_NETWORKS } from '../../shared/sentryNetworks';
+import { executeSentryCryptoJob } from '../../wallet/sentryCryptoExecution';
 import {
   createSentryKeyVault,
   sentryKeyVaultStorageKey,
@@ -14,6 +17,7 @@ import {
   saveSentryKey,
   saveSentryKeys,
 } from './keyStore';
+import type { SentryAuthorityKey } from '../../wallet/sentryKeyVault';
 
 jest.mock('utils/storageAPI', () => ({
   chromeStorage: { getItems: jest.fn(), setItem: jest.fn() },
@@ -161,9 +165,9 @@ it('does not overwrite a replaced Chrome bucket after its first read', async () 
 it('preserves older stored metadata while rejecting newly disallowed role and scheme pairs', async () => {
   const vaultId = await getSentryVaultId('xpub-one');
   const scope = { vaultId, network: 'mainnet' as const, seed, assertCurrent };
-  await saveSentryKey({ ...scope, label: 'Stored key', key });
+  const legacy = await saveSentryKey({ ...scope, label: 'Stored key', key });
   const stored = [...records.values()][0] as {
-    keys: Array<{ summary: { role: string } }>;
+    keys: Array<{ summary: { role: string; scheme: string } }>;
   };
   stored.keys[0]!.summary.role = 'voting';
   await expect(listSentryKeys(vaultId, 'mainnet')).resolves.toEqual([
@@ -176,14 +180,24 @@ it('preserves older stored metadata while rejecting newly disallowed role and sc
       key: { ...key, role: 'voting' },
     })
   ).rejects.toThrow('invalid key metadata');
-  await expect(
-    saveSentryKey({
-      ...scope,
-      label: 'Valid new key',
-      key: { ...key, publicKey: '56'.repeat(48) },
-    })
-  ).resolves.toMatchObject({ role: 'operator' });
+  await expect(loadSentryKey({ ...scope, id: legacy.id })).rejects.toThrow();
+  const validKey = { ...key, publicKey: '56'.repeat(48) };
+  const valid = await saveSentryKey({
+    ...scope,
+    label: 'Valid new key',
+    key: validKey,
+  });
+  expect(await loadSentryKey({ ...scope, id: valid.id })).toEqual(validKey);
   expect(await listSentryKeys(vaultId, 'mainnet')).toHaveLength(2);
+
+  const saved = [...records.values()][0] as typeof stored;
+  saved.keys[0]!.summary.scheme = 'shrincs-sha256';
+  // BLS and SHRINCS keys have the same width. The encrypted binding must reject a substituted role or scheme.
+  await expect(loadSentryKey({ ...scope, id: legacy.id })).rejects.toThrow();
+  saved.keys[0]!.summary.scheme = 'slh-dsa-shake-128s';
+  await expect(listSentryKeys(vaultId, 'mainnet')).rejects.toThrow(
+    'Invalid Sentry key storage'
+  );
 });
 
 it('isolates identical operator keys across networks and wallet vaults', async () => {
@@ -522,24 +536,23 @@ it('fails closed when a stored Sentry bucket is a falsy malformed value', async 
   expect(chromeStorage.setItem).not.toHaveBeenCalled();
 });
 
-it('rejects either SHAKE secret component in a protected-store label', async () => {
+it('rejects every SHRINCS credential component in a protected-store label', async () => {
   const vaultId = await getSentryVaultId('synthetic-xpub');
   const network = 'testnet';
-  const secretKey =
-    '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16) + '46'.repeat(16);
-  const shakeKey = {
+  const secretKey = '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16);
+  const pqKey = {
     role: 'operator' as const,
-    scheme: 'slh-dsa-shake-128s' as const,
-    publicKey: secretKey.slice(64),
+    scheme: 'shrincs-sha256' as const,
+    publicKey: 'aa'.repeat(48),
     secretKey,
   };
-  for (const label of [secretKey.slice(0, 32), secretKey.slice(32, 64)]) {
+  for (const label of secretKey.match(/.{32}/g)!) {
     await expect(
       saveSentryKey({
         vaultId,
         network,
         label,
-        key: shakeKey,
+        key: pqKey,
         seed,
         assertCurrent,
       })
@@ -570,4 +583,187 @@ it('refuses a falsy replacement while admitting a new bucket', async () => {
   ).rejects.toThrow('Sentry key storage changed');
   expect(records.get(name)).toBe(false);
   expect(chromeStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('persists an enrollment nonce across retries and refuses reuse after disclosure or a marked Core import', async () => {
+  const { ownerDisclosure } = await import('./keyStore');
+  const vaultId = await getSentryVaultId('bootstrap-scope');
+  await expect(
+    saveSentryKey({
+      vaultId,
+      network: 'testnet',
+      label: 'Wrong role',
+      seed,
+      assertCurrent,
+      key: { ...key, initialOwnerOpened: true },
+    })
+  ).rejects.toThrow(/invalid key metadata/);
+  const pub = '51'.repeat(48);
+  const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
+  expect(
+    await ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      request,
+      false,
+      assertCurrent
+    )
+  ).toBe(request.nonce);
+  expect(records.size).toBe(0);
+  expect(
+    await ownerDisclosure(vaultId, 'testnet', pub, request, true, assertCurrent)
+  ).toBe(request.nonce);
+  expect(
+    await ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      { ...request, nonce: '66'.repeat(32) },
+      true,
+      assertCurrent
+    )
+  ).toBe(request.nonce);
+  await expect(
+    ownerDisclosure(
+      vaultId,
+      'testnet',
+      pub,
+      { ...request, intent: '33'.repeat(32) },
+      true,
+      assertCurrent
+    )
+  ).rejects.toThrow(/different enrollment/);
+  await ownerDisclosure(vaultId, 'testnet', pub, true, true, assertCurrent);
+  await expect(
+    ownerDisclosure(vaultId, 'testnet', pub, request, false, assertCurrent)
+  ).rejects.toThrow(/disclosed/);
+  const imported = {
+    role: 'owner' as const,
+    scheme: 'shrincs-sha256' as const,
+    publicKey: '75'.repeat(48),
+    secretKey: '12'.repeat(64),
+    ownerMaster: true as const,
+    initialOwnerOpened: true as const,
+  };
+  const row = await saveSentryKey({
+    vaultId,
+    network: 'testnet',
+    label: 'Imported',
+    key: imported,
+    seed,
+    assertCurrent,
+  });
+  await removeSentryKey(vaultId, 'testnet', row.id, assertCurrent);
+  await expect(
+    ownerDisclosure(
+      vaultId,
+      'testnet',
+      imported.publicKey,
+      request,
+      false,
+      assertCurrent
+    )
+  ).rejects.toThrow(/disclosed/);
+});
+
+it('attaches a verified retired path without duplicating or replacing an owner', async () => {
+  const scope = {
+    vaultId: await getSentryVaultId('local-owner'),
+    network: 'testnet' as const,
+    seed,
+    assertCurrent,
+  };
+  const parse = (secretKey: string) =>
+    executeSentryCryptoJob<SentryAuthorityKey>(
+      {
+        type: 'importOwnerMaster',
+        scheme: 'shrincs-sha256',
+        genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+        secretKey,
+      },
+      assertCurrent
+    );
+  const master = await parse(core.backup);
+  const retired = await parse(
+    core.backup.slice(0, -8) + core.retiredPathAndChecksum
+  );
+  const initial = await saveSentryKey({
+    ...scope,
+    label: 'Original',
+    key: master,
+  });
+  const backup = { label: 'Imported', key: retired };
+  const save = () => saveSentryKey({ ...scope, ...backup });
+  const before = structuredClone([...records.values()]);
+  await expect(
+    saveSentryKey({ ...scope, ...backup, seed: 'wrong seed' })
+  ).rejects.toThrow();
+  await expect(
+    saveSentryKeys({ ...scope, entries: [backup, backup] })
+  ).rejects.toThrow(/repeated/);
+  expect([...records.values()]).toEqual(before);
+  expect(await save()).toEqual(initial);
+  expect(await listSentryKeys(scope.vaultId, scope.network)).toEqual([initial]);
+  const reopened = await loadSentryKey({ ...scope, id: initial.id });
+  expect(reopened.ownerBackupPath).toBe(retired.ownerBackupPath);
+  expect(reopened.secretKey).toBe(master.secretKey);
+  expect(JSON.stringify([...records.values()])).not.toContain(
+    retired.ownerBackupPath
+  );
+  await expect(save()).rejects.toThrow(/already imported/);
+  await expect(
+    saveSentryKey({ ...scope, ...backup, key: master })
+  ).rejects.toThrow(/already imported/);
+  expect(await loadSentryKey({ ...scope, id: initial.id })).toEqual(reopened);
+});
+
+it('keeps a Core SHRINCS owner disclosed through storage and removal', async () => {
+  const { ownerDisclosure } = await import('./keyStore');
+  const vaultId = await getSentryVaultId('testnet-owner');
+  const network = 'testnet';
+  const imported = await executeSentryCryptoJob<SentryAuthorityKey>(
+    {
+      type: 'importOwnerMaster',
+      scheme: 'shrincs-sha256',
+      genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+      secretKey: core.backup.slice(0, -8) + core.retiredPathAndChecksum,
+    },
+    assertCurrent
+  );
+  const row = await saveSentryKey({
+    vaultId,
+    network,
+    seed,
+    assertCurrent,
+    label: 'Imported',
+    key: imported,
+  });
+  expect(row.publicKey).toBe(core.opening);
+  expect(row).not.toHaveProperty('ownerBackupPath');
+  const reopened = await loadSentryKey({
+    vaultId,
+    network,
+    seed,
+    assertCurrent,
+    id: row.id,
+  });
+  expect(reopened.ownerBackupPath).toBe(
+    core.retiredPathAndChecksum.slice(0, -8)
+  );
+  await removeSentryKey(vaultId, network, row.id, assertCurrent);
+  const claim = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
+  const enroll = (id: string, request = claim) =>
+    ownerDisclosure(vaultId, network, id, request, true, assertCurrent);
+  await expect(enroll(core.opening)).rejects.toThrow(/disclosed/);
+  const fresh = '27'.repeat(48);
+  for (const id of ['0'.repeat(96), fresh.slice(2), '04' + fresh]) {
+    await expect(enroll(id)).rejects.toThrow(/Invalid Sentry owner disclosure/);
+  }
+  for (const field of ['intent', 'nonce']) {
+    await expect(enroll(fresh, { ...claim, [field]: fresh })).rejects.toThrow(
+      /Invalid Sentry owner disclosure/
+    );
+  }
+  await expect(enroll(fresh)).resolves.toBe(claim.nonce);
 });

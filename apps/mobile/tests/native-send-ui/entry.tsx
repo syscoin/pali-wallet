@@ -1,3 +1,4 @@
+import '../../src/platform/browserBuffer';
 import { NativeAccountChangeFixture } from './nativeAccountChangeFixture';
 import { NativeGuardianRecoveryFixture } from './nativeGuardianRecoveryFixture';
 import { NativeGuardianPolicyFixture } from './nativeGuardianPolicyFixture';
@@ -9,7 +10,6 @@ import { NativeSentryFixture } from './nativeSentryFixture';
 import { NativeSmartCurrencyFixture } from './nativeSmartCurrencyFixture';
 import { NativeSmartDappFixture } from './nativeSmartDappFixture';
 import { UTXO_NETWORKS } from '../../src/core/utxoNetworks.ts';
-import './fixturePlatform';
 // Isolated browser fixture: the production app never imports this entrypoint.
 import React, { useState, useSyncExternalStore } from 'react';
 import { NativeNetworkPortfolioFixture } from './nativeNetworkPortfolioFixture';
@@ -27,7 +27,6 @@ import { NativeMessageReviewFixture } from './nativeMessageReviewFixture';
 import { NativeTransactionReviewFixture } from './nativeTransactionReviewFixture';
 import { NativeSmartAccountOperationFixture } from './nativeSmartAccountDeploymentFixture';
 import { NativeSmartManagementFixture } from './nativeSmartManagementFixture';
-import { NativeSmartPreparationFixture } from './nativeSmartPreparationFixture';
 import { NativeInfrastructureFixture } from './nativeInfrastructureFixture';
 import { registerRootComponent } from 'expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -318,7 +317,7 @@ const accountController: NativeAccountView = {
       catalogueRevision !== accountSnapshot.revision
     )
       throw Error('CANCELLED');
-    if (request.kind === 'create' || request.kind === 'create-smart' || request.kind === 'remove') {
+    if (request.kind === 'create' || request.kind === 'remove') {
       const captured = accountSnapshot, revision = accountContext, abort = new AbortController();
       accountAuthentication = abort;
       const check = () => { if (abort.signal.aborted || accountSnapshot !== captured || accountContext !== revision) throw Error('CANCELLED'); };
@@ -438,8 +437,6 @@ function Fixture() {
         <NativeSmartManagementFixture kind="modules" />
       ) : route.has('smart-authenticator') ? (
         <NativeSmartManagementFixture kind="authenticator" />
-      ) : route.has('smart-preparation') ? (
-        <NativeSmartPreparationFixture />
       ) : route.has('smart-infrastructure') ? (
         <NativeInfrastructureFixture />
       ) : new URLSearchParams(window.location.search).has('guardian-recovery') ? (

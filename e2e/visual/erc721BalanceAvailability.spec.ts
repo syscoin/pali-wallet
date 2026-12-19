@@ -7,10 +7,15 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -132,7 +137,7 @@ const availabilityCases = (
 
 for (const { mode, width } of availabilityCases) {
   test(`ERC721 custom import distinguishes ${mode} balance availability at ${width}px`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -217,13 +222,10 @@ for (const { mode, width } of availabilityCases) {
     );
     // The zero-native-balance fixture requests the initial, unpaged history
     // endpoints. Discovery is independent of the custom contract under test.
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      owner
+    )) {
       auxiliaryReplies.set(requestKey(url), {
         family: `evm-account-${action}`,
         body: {
@@ -310,6 +312,7 @@ for (const { mode, width } of availabilityCases) {
       // fixture evidence and must not be silently excused by the deny proxy.
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         const url = new URL(request.url());
         if (['http:', 'https:'].includes(url.protocol))
@@ -509,6 +512,7 @@ for (const { mode, width } of availabilityCases) {
       await wallet.step(
         `${mode}-${width}px: create the isolated wallet and enable normal Refresh`,
         async () => {
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();

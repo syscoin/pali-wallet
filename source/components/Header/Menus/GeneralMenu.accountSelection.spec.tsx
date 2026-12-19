@@ -92,6 +92,7 @@ jest.mock('components/Icon/Icon', () => ({
 
 const originalChrome = global.chrome;
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
   mockState.vault.activeAccount = { id: 0, type: 'HDAccount' };
   mockEmitter.mockImplementation(async (path, args) => {
@@ -104,11 +105,17 @@ beforeEach(() => {
   } as unknown as typeof chrome;
 });
 afterEach(() => {
+  jest.useRealTimers();
   global.chrome = originalChrome;
 });
 
 const open = async () => {
-  const user = userEvent.setup();
+  // Allow a frame for outside clicks without letting CI stalls expire
+  // Headless UI's 350 ms search between letters.
+  const user = userEvent.setup({
+    advanceTimers: jest.advanceTimersByTimeAsync,
+    delay: 16,
+  });
   render(
     <MemoryRouter initialEntries={['/home']}>
       <GeneralMenu />
@@ -162,7 +169,7 @@ it.each(['Escape', 'Tab'])(
     await user.keyboard(`{${dismissal}}`);
     expect(screen.queryByRole('menu')).toBeNull();
     expect(mockEmitter).not.toHaveBeenCalled();
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 400)));
+    await act(async () => jest.advanceTimersByTimeAsync(400));
     await user.click(trigger);
     await user.keyboard('Beta');
     const beta = screen.getByRole('menuitem', { name: 'Beta (tsys1qbeta)' });
@@ -193,7 +200,7 @@ it('starts account typeahead after outside dismissal and the native query timeou
   await expectActive('Alpha (tsys1qalpha)');
   await user.click(screen.getByRole('button', { name: 'After header' }));
   expect(screen.queryByRole('menu')).toBeNull();
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 400)));
+  await act(async () => jest.advanceTimersByTimeAsync(400));
   await user.click(trigger);
   await user.keyboard('Beta');
   await expectActive('Beta (tsys1qbeta)');

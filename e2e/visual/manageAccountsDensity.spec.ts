@@ -3,11 +3,13 @@ import fs from 'fs';
 import path from 'path';
 
 import { E2E_CONFIG } from '../harness/config';
+import {
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
 import {
-  createUtxoFixture,
-  installUtxoFixtureRoutes,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -30,16 +32,16 @@ test('account lists remain compact with 44px actions and seven accounts', async 
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createUtxoFixture(),
+      createIsolatedVaultFixture(),
       server.url
     );
     await wallet.step(
-      'import the disposable wallet and select UTXO',
+      'import the disposable wallet and select NEVM',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
       }
     );
     const page = wallet.page;
@@ -49,7 +51,7 @@ test('account lists remain compact with 44px actions and seven accounts', async 
         await page
           .locator('#account-name-input')
           .fill(`Density account ${index}`);
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await page.getByRole('button', { name: /^ok$/i }).first().click();
         await wallet!.ensureOnHome();
       });

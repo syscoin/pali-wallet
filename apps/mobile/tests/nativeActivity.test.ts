@@ -1000,6 +1000,37 @@ test('optional pending reads leave history usable, deduplicate mined and local r
   assert.equal(reopened.getSnapshot(), invalidated);
 });
 
+test('fresh pending replaces only a bare cached hash while confirmed history is empty', async () => {
+  const f = fixture({ network: 'syscoin-nevm', cached: [candidate(1), candidate(2)] });
+  const requests: string[] = [];
+  const explorer = new ActivityExplorerReader(async (url) => {
+    const action = new URL(url).searchParams.get('action')!;
+    requests.push(action);
+    const result = action === 'pendingtxlist' ? [1, 3].map(index => ({
+      hash: hash(index), from: OTHER, to: OWNER, nonce: String(index), value: '1', input: '0x',
+    })) : [];
+    return Response.json({ status: '1', result });
+  });
+  const activity = new NativeActivity(f.source, () => f.runtime, explorer, f.receipts);
+  await activity.refresh();
+  await until(() => activity.getSnapshot().rows.some(row => row.hash === hash(3)));
+  const rows = activity.getSnapshot().rows;
+  assert.deepEqual(rows.map(row => row.hash).sort(), [hash(1), hash(2), hash(3)]);
+  const fresh = rows.find(row => row.hash === hash(1))!;
+  assert.equal(fresh.indexedStatus, 'pending');
+  assert.equal(fresh.indexed?.from, OTHER);
+  assert.equal(fresh.candidate, undefined);
+  assert.equal(rows.find(row => row.hash === hash(2))?.candidate?.blockNumber, '998');
+  assert.deepEqual(f.cacheWrites.at(-1)?.rows, [1, 2].map(index => cachedCandidate(candidate(index))));
+  assert.deepEqual(requests.sort(), ['pendingtxlist', 'tokentx', 'txlist']);
+  assert.equal(f.receipts.calls.length, 0);
+
+  activity.inspect(hash(1));
+  await until(() => activity.getSnapshot().rows.find(row => row.hash === hash(1))?.observation?.status === 'confirmed');
+  assert.equal(activity.getSnapshot().rows.find(row => row.hash === hash(1))?.indexedStatus, undefined);
+  assert.equal(f.receipts.calls.length, 1);
+});
+
 test('a healthy feed remains visible when the other feed fails, with explicit partial coverage', async () => {
   const explorer = new FakeExplorer(({ feed }) => { if (feed === 'txlist') throw Error('offline'); return [candidate(1, 100, true)]; });
   const f = fixture({ explorer });

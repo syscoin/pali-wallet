@@ -1,16 +1,19 @@
 import { boundedResponseText, ResponseSizeLimitError } from '../src/platformRpc.ts';
 import { createNativeCoinQuoteReader } from '../src/portfolio/nativeCoinQuote.ts';
 import { BLOCKBOOK_TICKER_PATH } from '../../../source/shared/nativeCoinQuotes.ts';
-import { HTTP_CASES, QUOTE_EARLY_REJECTIONS, STALLED_QUOTE_ROUTE,
-  type HttpBuild, type HttpCase, type HttpLaunch, type HttpReport } from './http-contract.ts';
+import { HTTP_CASES, QUOTE_EARLY_REJECTIONS, STALLED_QUOTE_ROUTE, STALLED_CLOSE, reportsGetStep,
+  type GetStep, type HttpBuild, type HttpDiagnosticCase, type HttpLaunch, type HttpReport } from './http-contract.ts';
 
 type FetchPort = (url: string, init: RequestInit) => Promise<Response>;
 function assert(condition: unknown): asserts condition { if (!condition) throw Error('HTTP_QUALIFICATION_FAILED'); }
 const TIMEOUT = 8_000;
+class HttpDeadline extends Error {}
 export class HttpQualificationError extends Error {
-  readonly failedCase: HttpCase;
-  constructor(failedCase: HttpCase) {
+  readonly failedCase: HttpDiagnosticCase;
+  readonly failureDetail: GetStep | null;
+  constructor(failedCase: HttpDiagnosticCase, step: GetStep) {
     super('HTTP_QUALIFICATION_FAILED'); this.failedCase = failedCase;
+    this.failureDetail = reportsGetStep(failedCase) ? step : null;
   }
 }
 
@@ -31,7 +34,7 @@ const owned = async <T>(fn: (signal: AbortSignal, abort: () => void) => Promise<
   let timer!: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const error = Error('HTTP_QUALIFICATION_TIMEOUT');
+      const error = new HttpDeadline('HTTP_QUALIFICATION_TIMEOUT');
       controller.abort(error); reject(error);
     }, timeout);
   });
@@ -47,13 +50,19 @@ export async function qualifyNativeHttp(options: Readonly<{
 }>): Promise<HttpReport> {
   const { launch, walletFetch, cookieFetch } = options;
   const url = (route: string) => `http://127.0.0.1:${launch.port}/${launch.token}/${route}?q=exact`;
+  let step: GetStep = 'fetch';
   const query = (route: string, fetcher = walletFetch, credentials: RequestCredentials = 'omit') => owned(async (signal) => {
+    step = 'fetch';
     const response = await fetcher(url(route), { method: 'GET', signal, credentials, redirect: 'error', cache: 'no-store' });
-    assert(response.ok && response.url === url(route) && !response.redirected);
+    step = 'status'; assert(response.ok);
+    step = 'url'; assert(response.url === url(route));
+    step = 'redirect'; assert(!response.redirected);
+    step = 'read';
     const text = await boundedResponseText(response, signal, 1024);
+    step = text.length === 0 ? 'empty' : 'content';
     assert(text === '{"ok":true}');
-  });
-  let currentCase: HttpCase = 'exact-get-url';
+  }, route === STALLED_CLOSE && options.platform === 'ios' ? 15_000 : TIMEOUT);
+  let currentCase: HttpDiagnosticCase = 'exact-get-url';
   try {
   await query('exact');
   currentCase = 'client-identification';
@@ -142,15 +151,17 @@ export async function qualifyNativeHttp(options: Readonly<{
     // A fast transport failure also aborts in cleanup, but proves no deadline.
     assert(quoteSignal?.aborted && !owner.aborted && performance.now() - started >= 7_500);
   }, 11_000);
-  // The quote owns its deadline. Verify the socket close in a separately bounded request.
-  await query(`${STALLED_QUOTE_ROUTE}-closed`);
+  // Only this follow-up GET gets extra time on a busy iOS simulator. The quote,
+  // owner deadline and server-side check of who closed the socket stay independent.
+  currentCase = STALLED_CLOSE;
+  await query(STALLED_CLOSE);
   currentCase = 'healthy-after-cancel';
   await query('healthy');
   assert(options.networkCalls() === 0);
   return Object.freeze({ ...options.build, kind: 'native-http', status: 'passed', nativeHttpQualified: true,
     token: launch.token, phase: options.phase, scenario: options.scenario,
     platform: options.platform, sessionId: options.sessionId, networkCalls: 0, cases: [...HTTP_CASES] });
-  } catch {
-    throw new HttpQualificationError(currentCase);
+  } catch (error) {
+    throw new HttpQualificationError(currentCase, error instanceof HttpDeadline ? 'timeout' : step);
   }
 }

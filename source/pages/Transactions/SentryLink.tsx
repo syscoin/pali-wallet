@@ -124,9 +124,9 @@ export default function SentryLink() {
         </dl>
       )}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex justify-center gap-3">
           <Button
-            className="flex-1"
+            variant="secondary"
             type="button"
             disabled={busy}
             onClick={() => window.close()}
@@ -134,7 +134,7 @@ export default function SentryLink() {
             {t('buttons.cancel')}
           </Button>
           <Button
-            className="flex-1"
+            variant="primary"
             type="button"
             disabled={busy || !approval || connectionUnavailable || !isUnlocked}
             loading={busy}

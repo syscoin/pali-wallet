@@ -71,9 +71,7 @@ const mockClear = jest.fn((id, done) => {
   },
   tabs: { create: mockTabsCreate },
 };
-(global as any).fetch = jest.fn(() => {
-  throw new Error('Public HTTP is denied');
-});
+(global as any).fetch = jest.fn((...args: any[]) => mockFetch(...args));
 
 jest.mock('state/store', () => ({
   __esModule: true,

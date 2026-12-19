@@ -12,8 +12,6 @@ A dapp de teste da Syscoin está hospedada em:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Ela inclui `wallet_prepareSmartAccount`, `wallet_sendCalls`, geração de lote de allowance ERC-20 e solicitações comuns de carteira.
-
 ## Dapp de teste local
 
 Se você precisa testar mudanças não publicadas:
@@ -36,11 +34,10 @@ yarn dev:chrome
 
 Depois carregue `build/chrome` pela página de desenvolvedor de extensões do navegador.
 
-## Testes de contas inteligentes
+## Solicitações EVM
 
-1. Conecte a Pali pelo seletor de provider padrão.
-2. Crie ou recupere uma conta inteligente.
-3. Implante a conta e adicione saldo se o teste exigir.
-4. Construa um lote ERC-20 approve mais `transferFrom`.
-5. Envie o lote com `wallet_sendCalls`.
-6. Confira as chamadas decodificadas e confirme o lote inteiro de uma só vez na Pali.
+Na Ethereum (1) e na NEVM (57 ou 5700), um site conectado pode solicitar a uma conta comum que envie uma transação ou assine uma mensagem. Revise cada solicitação separadamente. Na zkSYS (5757 e 57057), a Pali recusa solicitações de dapps para assinar mensagens ou transações e para retransmitir transações já assinadas.
+
+Use `eth_sendTransaction` para uma transação, `personal_sign` para uma mensagem e `eth_signTypedData_v4` para dados estruturados. Confirme separadamente a autorização do token e a transferência pela ponte.
+
+[Frames e alertas de guardiões](../users/frames-and-guardians.md)

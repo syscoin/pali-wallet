@@ -2,6 +2,10 @@
 title: Method matrix
 ---
 
+Ethereum(1)과 NEVM(57 또는 5700)에서는 연결된 사이트가 일반 계정에 트랜잭션 전송이나 메시지 서명을 요청할 수 있습니다. 각 요청을 개별적으로 검토하세요. zkSYS(5757 및 57057)에서는 Pali가 dapp의 메시지 및 트랜잭션 서명 요청과 서명된 트랜잭션의 중계 요청을 거부합니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)
+
 이 reference는 Pali의 현재 method registry 및 provider에서 document된 public dapp-facing method를 요약합니다.
 
 ## Wallet method
@@ -28,8 +32,6 @@ title: Method matrix
 | `wallet_watchAsset` | EVM | asset watch를 요청합니다. | Yes |
 | `wallet_addEthereumChain` | EVM | EVM chain을 추가합니다. | Yes |
 | `wallet_switchEthereumChain` | EVM | EVM chain을 전환합니다. | Yes |
-| `wallet_prepareSmartAccount` | EVM | 스마트 계정 만들기 | Yes |
-| `wallet_sendCalls` | EVM | EIP-5792 batch request를 전송합니다. | Yes |
 | `wallet_getCapabilities` | EVM | account capability를 읽습니다. | No |
 | `wallet_getCallsStatus` | EVM | 전송된 batch를 EIP-5792 status + receipts로 해석합니다. | No |
 | `wallet_showCallsStatus` | EVM | 배치 상태를 지갑 팝업으로 표시합니다. | Yes |
@@ -39,8 +41,8 @@ title: Method matrix
 | Method group | Method |
 | --- | --- |
 | Accounts | `eth_requestAccounts`, `eth_accounts` |
-| Transactions | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Signing | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| 사용자 승인 | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Network | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Chain data | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, block 및 transaction lookup method |
 | Node data | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

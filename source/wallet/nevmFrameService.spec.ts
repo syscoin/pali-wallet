@@ -1,0 +1,885 @@
+import { Transaction, opcodes, script } from 'bitcoinjs-lib';
+import { webcrypto } from 'crypto';
+import {
+  HDNodeWallet,
+  Interface,
+  ZeroAddress,
+  ZeroHash,
+  getAddress,
+  id,
+  keccak256,
+  toBeHex,
+  toQuantity,
+} from 'ethers';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+
+import { getMethodConfig } from '../scripts/Background/controllers/message-handler/method-registry';
+import * as networkPolicy from '../shared/nevmFrameNetwork';
+
+import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
+import { guardianDeployment } from './guardianDeployment.mjs';
+import { parseBridgeRequest } from './nevmFrameBridge.mjs';
+import {
+  openNevmFrameReview,
+  openNevmWalletReview,
+  readNevmWalletHistory,
+  type NevmHistoryJournal,
+} from './nevmFrameService';
+import {
+  paymentAttempt,
+  paymentHistory,
+  paymentJournal,
+} from './nevmPaymentHistory';
+import { localPaymentLock } from './privateReceiptJournal';
+import { runShrincsPaymentJob } from './regtestShrincsPayment';
+
+const origin = 'https://bridge.invalid';
+const phrase = 'test test test test test test test test test test test junk';
+const address = HDNodeWallet.fromPhrase(phrase).address;
+const network = {
+  kind: 'ethereum',
+  chainId: 57,
+  slip44: 60,
+  url: 'https://rpc.syscoin.org',
+};
+const genesisHash =
+  '0x2112327cad6deec6ada8bd7e5d33d263b57742a8495f3b641faa326b55b1c666';
+const vault = '0x' + '12'.repeat(20);
+const relay = '0x' + '34'.repeat(20);
+const blockHash = '0x' + '45'.repeat(32);
+const implementation = readFileSync(
+  resolve(
+    __dirname,
+    '../../scripts/shrincs-dev/eip8141-guardian-implementation.hex'
+  ),
+  'utf8'
+).trim();
+const factory =
+  '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
+const word = (n: string | number) => toBeHex(n, 32);
+const commitment = word(111);
+const pins = {
+  enabled: true as const,
+  origin,
+  chainId: 57 as const,
+  vault,
+  relay,
+  genesisHash,
+  vaultImplementationHash: keccak256('0x6101'),
+  relayImplementationHash: keccak256('0x6102'),
+  vaultCodeHash: keccak256('0x6001'),
+  relayCodeHash: keccak256('0x6002'),
+};
+
+function setup(balance = BigInt('100000000000000000000'), pending = '0x0') {
+  const store = new Map<string, string>();
+  const journal: NevmHistoryJournal = {
+    crypto: webcrypto as unknown as Crypto,
+    lock: localPaymentLock(),
+    read: async (key) => store.get(key) ?? null,
+    write: async (key, data) => {
+      store.set(key, data);
+    },
+  };
+  const sent: string[] = [];
+  let active = true;
+  const view = Object.entries({
+    'frameDepositsOnly()': word(1),
+    'paused()': ZeroHash,
+    'SYSAssetGuid()': word(123456),
+    'trustedRelayerContract()': word(relay),
+    'syscoinVaultManager()': word(vault),
+  });
+  function rpc(method: string, params: any[]) {
+    switch (method) {
+      case 'eth_chainId':
+        return '0x39';
+      case 'eth_getFrameStatus':
+        return {
+          active: true,
+          chainId: '0x39',
+          genesisHash,
+          blockHash,
+          blockNumber: '0x1',
+          frameFeeAsset: { kind: 'nativeSys' },
+          type: '0x6',
+          frameProfile: 'eip8141',
+        };
+      case 'eth_getBlockByNumber':
+        return params[0] === '0x0'
+          ? { number: '0x0', hash: genesisHash }
+          : { number: '0x1', hash: blockHash, baseFeePerGas: '0x3b9aca00' };
+      case 'eth_getStorageAt':
+        return word(params[0] === vault ? 1 : 2);
+      case 'eth_getCode':
+        if (BigInt(params[0]) === BigInt(1)) return '0x6101';
+        if (BigInt(params[0]) === BigInt(2)) return '0x6102';
+        if (
+          params[0].toLowerCase() ===
+          guardianDeployment.implementation.toLowerCase()
+        )
+          return implementation;
+        if (
+          params[0].toLowerCase() ===
+          '0x4e59b44847b379578588920ca78fbf26c0b4956c'
+        )
+          return factory;
+        return params[0] === vault
+          ? '0x6001'
+          : params[0] === relay
+          ? '0x6002'
+          : '0x';
+      case 'eth_call':
+        return view.find(
+          ([signature]) => id(signature).slice(0, 10) === params[0].data
+        )?.[1];
+      case 'eth_getBalance':
+        return toQuantity(balance);
+      case 'eth_getTransactionCount':
+        return params[1] === 'pending' ? pending : '0x0';
+      case 'eth_sendRawTransaction':
+        sent.push(params[0]);
+        return frameTransactionId(decodeFrameTransaction(params[0]));
+      default:
+        throw Error('Unrecognized RPC method');
+    }
+  }
+  const fetch = jest.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    const answer = (wire: any) => ({
+      jsonrpc: '2.0',
+      id: wire.id,
+      result: rpc(wire.method, wire.params),
+    });
+    return new Response(
+      JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)),
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+  });
+  const checkDocument = jest.fn(async () => {
+    if (!active) throw Error('Site changed');
+  });
+  const onBroadcast = jest.fn();
+  const options = {
+    journal,
+    method: 'pali_getFrameAccount',
+    origin,
+    phrase,
+    address,
+    index: 0,
+    network,
+    params: [],
+    current: jest.fn(),
+    checkDocument,
+    onBroadcast,
+    fetch,
+    run: runShrincsPaymentJob,
+  };
+  return {
+    options,
+    store,
+    rpc,
+    sent,
+    retire() {
+      active = false;
+    },
+  };
+}
+
+function deposit(from: string) {
+  const value = toQuantity(BigInt('1000000000000000000'));
+  return {
+    chainId: '0x39',
+    genesisHash,
+    from,
+    to: vault,
+    value,
+    action: 'deposit',
+    data: new Interface([
+      'function freezeBurnP2MR(uint256,address,uint256,bytes32)',
+    ]).encodeFunctionData('freezeBurnP2MR', [
+      value,
+      ZeroAddress,
+      0,
+      commitment,
+    ]),
+  };
+}
+
+afterEach(() => jest.restoreAllMocks());
+
+function walletFixture() {
+  const grant = jest
+    .spyOn(networkPolicy, 'nevmWalletNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const fixture = setup();
+  const payment = { recipient: address, amount: '0.500000000000000001' };
+  return { ...fixture, grant, payment };
+}
+
+it('recovers an encrypted attempt after a lost reply without sending, signing or trusting previously observed status', async () => {
+  const { options, store, grant, sent, payment, rpc } = walletFixture();
+  const read = async (key: string) => store.get(key) ?? null;
+  const reopen = {
+    ...options,
+    journal: { ...options.journal, read, lock: localPaymentLock() },
+  };
+  const fetch = options.fetch.getMockImplementation()!;
+  options.fetch.mockImplementation(async (url, init) => {
+    const body = JSON.parse(init.body as string);
+    if (body.method === 'eth_sendRawTransaction') {
+      expect(store.size).toBe(1);
+      sent.push(body.params[0]);
+      throw Error('lost reply');
+    }
+    return fetch(url, init);
+  });
+  const session = await openNevmWalletReview({ ...options, payment });
+  await expect(session.confirm()).rejects.toThrow();
+  expect(sent).toHaveLength(1);
+  const tx = decodeFrameTransaction(sent[0]);
+  const hash = frameTransactionId(tx);
+  const sender = getAddress(tx.sender);
+  const [key, ciphertext] = [...store.entries()][0];
+  expect(key).toMatch(/^pali\.nevm\.v1\.0x[0-9a-f]{64}$/);
+  expect(ciphertext).toMatch(/^0x[0-9a-f]+$/);
+  for (const secret of [
+    hash.slice(2),
+    sender.slice(2),
+    address.slice(2),
+    sent[0].slice(2),
+  ])
+    expect(key + ciphertext).not.toContain(secret);
+  const offline = jest.fn(async () => {
+    throw Error('offline');
+  });
+  const history = await readNevmWalletHistory({ ...reopen, fetch: offline });
+  expect(history).toEqual([
+    {
+      id: hash,
+      sender,
+      ...payment,
+      createdAt: expect.any(Number),
+      symbol: 'SYS',
+      status: 'unknown',
+    },
+  ]);
+  expect(options.onBroadcast).toHaveBeenCalledTimes(1);
+  const request = jest.fn(async (name: string, params: unknown[]) =>
+    rpc(name, params)
+  );
+  const entry = paymentAttempt(
+    { id: hash, raw: sent[0] },
+    pins,
+    { recipient: address, value: BigInt('500000000000000001') },
+    sender
+  );
+  const frames = tx.frames.map(() => ({ status: '0x1' }));
+  const receipt = {
+    type: '0x6',
+    status: '0x1',
+    payer: sender,
+    from: sender,
+    to: null,
+    transactionHash: hash,
+    blockHash,
+    blockNumber: '0x1',
+    transactionIndex: '0x0',
+    frameReceipts: frames,
+    frameFeeAsset: { kind: 'nativeSys' },
+    gasUsed: '0x3e8',
+    effectiveGasPrice: '0x2',
+    frameFeePaid: '0x7d0',
+  };
+  let headHash = blockHash;
+  const observe = async (record: unknown, pending: unknown = null) => {
+    const [item] = await paymentHistory(
+      [entry],
+      pins,
+      async (method, params) => {
+        if (method === 'eth_getTransactionReceipt') return record;
+        if (method === 'eth_getTransactionByHash') return pending;
+        if (method === 'eth_getBlockByNumber' && params[0] === '0x1')
+          return {
+            number: '0x1',
+            hash: headHash,
+            baseFeePerGas: '0x1',
+            transactions: [hash],
+          };
+        return request(method, params);
+      }
+    );
+    return item;
+  };
+  expect((await observe(null)).status).toBe('unknown');
+  const pending = {
+    type: '0x6',
+    hash,
+    raw: sent[0],
+    chainId: '0x39',
+    from: sender,
+    sender,
+    blockNumber: null,
+    blockHash: null,
+    transactionIndex: null,
+  };
+  expect((await observe(null, pending)).status).toBe('pending');
+  expect((await observe(null, { ...pending, raw: '0x' })).status).toBe(
+    'unknown'
+  );
+  expect(await observe(receipt)).toMatchObject({
+    status: 'included',
+    fee: '0.000000000000002',
+  });
+  headHash = word(101);
+  expect((await observe(receipt)).status).toBe('unknown');
+  headHash = blockHash;
+  expect(
+    await observe({
+      ...receipt,
+      status: '0x0',
+      frameReceipts: [...frames.slice(0, -1), { status: '0x0' }],
+    })
+  ).toMatchObject({ status: 'reverted', fee: '0.000000000000002' });
+  for (const change of [
+    { payer: address },
+    { transactionHash: ZeroHash },
+    { transactionIndex: '0x1' },
+    { type: '0x2' },
+    { status: '0x0' },
+    { frameReceipts: frames.slice(1) },
+    { frameReceipts: [{ status: '0x0' }, ...frames.slice(1)] },
+    {
+      status: '0x0',
+      frameReceipts: [...frames.slice(0, -1), { status: '0x2' }],
+    },
+    { frameFeeAsset: { kind: 'tank' } },
+    { frameFeePaid: '0x2' },
+    { frameFeePaid: toQuantity(tx.maxFee + BigInt(1)) },
+  ]) {
+    expect(await observe({ ...receipt, ...change })).toMatchObject({
+      status: 'unknown',
+    });
+  }
+  expect(
+    request.mock.calls.every(([name]) => name !== 'eth_sendRawTransaction')
+  ).toBe(true);
+  const index1 = HDNodeWallet.fromPhrase(
+    phrase,
+    undefined,
+    "m/44'/60'/0'/0/1"
+  ).address;
+  await expect(
+    readNevmWalletHistory({ ...reopen, index: 1, address: index1 })
+  ).resolves.toEqual([]);
+  grant.mockReturnValueOnce({
+    pins: { ...pins, chainId: 5700 },
+    url: network.url,
+  });
+  await expect(readNevmWalletHistory(reopen)).resolves.toEqual([]);
+  grant.mockReturnValueOnce({
+    pins: { ...pins, genesisHash: word(5) },
+    url: network.url,
+  });
+  await expect(readNevmWalletHistory(reopen)).resolves.toEqual([]);
+  expect(store.size).toEqual(1);
+  store.set(
+    key,
+    ciphertext.slice(0, -2) + (ciphertext.endsWith('00') ? '01' : '00')
+  );
+  await expect(readNevmWalletHistory(reopen)).rejects.toThrow();
+  expect(sent).toHaveLength(1);
+});
+
+it('does not dispatch if encrypted history cannot be read back or the document retires during storage', async () => {
+  const { options, sent, payment, retire } = walletFixture();
+  const journal = { ...options.journal, write: async () => undefined };
+  const failed = await openNevmWalletReview({ ...options, payment, journal });
+  await expect(failed.confirm()).rejects.toThrow(/history/);
+  const next = await openNevmWalletReview({
+    ...options,
+    payment,
+    journal: {
+      ...options.journal,
+      async write(k, v) {
+        await options.journal.write(k, v);
+        retire();
+      },
+    },
+  });
+  await expect(next.confirm()).rejects.toThrow(/Site changed/);
+  expect(sent).toEqual([]);
+  expect(options.onBroadcast).not.toHaveBeenCalled();
+});
+
+it('opens saved IDs within one shared read deadline even when a transport ignores cancellation', async () => {
+  const { options, payment, sent } = walletFixture();
+  const session = await openNevmWalletReview({ ...options, payment });
+  const hash = await session.confirm();
+  let started!: () => void;
+  const opening = new Promise<void>((ready) => {
+    started = ready;
+  });
+  const signals: AbortSignal[] = [];
+  jest.useFakeTimers({
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+  });
+  try {
+    const viewing = readNevmWalletHistory({
+      ...options,
+      async fetch(_url, init) {
+        signals.push(init.signal!);
+        started();
+        return new Promise<Response>(() => undefined);
+      },
+    });
+    await opening;
+    await jest.advanceTimersByTimeAsync(8000);
+    await expect(viewing).resolves.toMatchObject([
+      { id: hash, status: 'unknown' },
+    ]);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    expect(sent).toHaveLength(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('serializes simultaneous updates, deduplicates exact IDs and retains only the latest 30 in one slot', async () => {
+  const { options, store } = setup();
+  const root = new Uint8Array(48);
+  const entry = (n: number) => ({
+    id: word(n),
+    recipient: address,
+    sender: relay,
+    amount: '1.0',
+    createdAt: n,
+    gasCap: '100',
+    feeCap: '10',
+    frameCount: 4,
+  });
+  const append = (n: number) =>
+    paymentJournal(options.journal, root, options.current, entry(n));
+  await Promise.all([append(1), append(2)]);
+  expect(
+    await paymentJournal(options.journal, root, options.current)
+  ).toHaveLength(2);
+  for (let n = 3; n <= 31; n++) await append(n);
+  await append(31);
+  const saved = await paymentJournal(options.journal, root, options.current);
+  expect(saved).toEqual(Array.from({ length: 30 }, (_, i) => entry(31 - i)));
+  expect(store.size).toBe(1);
+});
+
+it.each(['0x0', '0x1'])(
+  'only shows funding or pending details with no sign capability (pool nonce %s)',
+  async (pending) => {
+    const { options, sent } = setup(BigInt(0), pending);
+    jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+      pins: { chainId: 57, enabled: true, genesisHash },
+      url: network.url,
+    });
+    const session = await openNevmWalletReview({
+      ...options,
+      payment: { recipient: address, amount: '1' },
+    });
+    expect(session.view.infoOnly).toBe(true);
+    expect(session.view.rows).toContainEqual({
+      label: 'Frame balance',
+      value: '0.0 SYS',
+    });
+    expect(session.view.rows).toContainEqual({
+      label: 'Frame account',
+      value: expect.stringMatching(/^0x[0-9a-fA-F]{40}$/),
+    });
+    expect(
+      session.view.rows.some(({ label }) => label === 'Additional SYS needed')
+    ).toBe(pending === '0x0');
+    await expect(session.confirm()).rejects.toThrow('No payment to sign');
+    expect(options.onBroadcast).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+  }
+);
+
+it('keeps public registration empty and neither method falls back to an EVM signer', async () => {
+  const { options } = setup();
+  expect(networkPolicy.hasNevmFrameNetwork).toBe(false);
+  expect(networkPolicy.nevmWalletNetwork(network)).toBeUndefined();
+  await expect(
+    openNevmWalletReview({
+      ...options,
+      payment: { recipient: address, amount: '1' },
+    })
+  ).rejects.toThrow(/unavailable/);
+  for (const method of [
+    'pali_getFrameAccount',
+    'pali_sendFrameTransaction',
+    'eth_sendTransaction',
+  ]) {
+    if (method.startsWith('pali_'))
+      expect(getMethodConfig(method)).toBeUndefined();
+    await expect(openNevmFrameReview({ ...options, method })).rejects.toThrow(
+      /unavailable/
+    );
+  }
+  expect(options.fetch).not.toHaveBeenCalled();
+});
+
+it('signs the reviewed SYS amount from the Bridge Frame without any site or vault dependency', async () => {
+  const { options, sent, retire } = setup();
+  jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+    pins: { chainId: 57, enabled: true, genesisHash },
+    url: network.url,
+  });
+  const payment = { recipient: address, amount: '0.500000000000000001' };
+  const review = await openNevmWalletReview({ ...options, payment });
+  expect(review.view.rows).toEqual(
+    expect.arrayContaining([
+      { label: 'Amount', value: '0.500000000000000001 SYS' },
+      { label: 'Recipient', value: address },
+      { label: 'Network', value: 'Syscoin NEVM · 57' },
+      { label: 'Maximum network fee', value: expect.stringContaining(' SYS') },
+    ])
+  );
+  expect(review.view.rows.map(({ label }) => label)).not.toContain(
+    'Requesting site'
+  );
+  expect(sent).toHaveLength(0);
+  payment.recipient = relay;
+  payment.amount = '20';
+  const hash = await review.confirm();
+  expect(sent).toHaveLength(1);
+  const tx = decodeFrameTransaction(sent[0]);
+  expect(tx.frames.at(-1)).toMatchObject({
+    target: address.toLowerCase(),
+    data: '0x',
+    value: BigInt('500000000000000001'),
+  });
+  expect(tx.tip).toEqual(BigInt(1000000000));
+  expect(frameTransactionId(tx)).toBe(hash);
+  expect(options.onBroadcast).toHaveBeenCalledWith(hash);
+  expect(JSON.stringify(options.fetch.mock.calls)).not.toMatch(
+    /eth_getStorageAt|eth_call/
+  );
+  await expect(review.confirm()).rejects.toThrow(/handled/);
+
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const bridge = await openNevmFrameReview(options);
+  expect(await bridge.confirm()).toMatchObject({
+    sender: getAddress(tx.sender),
+  });
+  await expect(
+    openNevmFrameReview({
+      ...options,
+      method: 'pali_sendFrameTransaction',
+      params: [
+        { ...deposit(tx.sender), action: 'payment', data: '0x', to: address },
+      ],
+    })
+  ).rejects.toThrow(/bridge request/);
+  const stale = await openNevmWalletReview({ ...options, payment });
+  retire();
+  await expect(stale.confirm()).rejects.toThrow(/Site changed/);
+  expect(sent).toHaveLength(1);
+});
+
+it('rejects a malformed payment or a contract request before opening a wallet session', async () => {
+  const { options } = setup();
+  jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue({
+    pins: { chainId: 57, enabled: true, genesisHash },
+    url: network.url,
+  });
+  for (const payment of [
+    { recipient: ZeroAddress, amount: '1' },
+    ...[4, 0x11, 0x63, 0x67, 0x68, 0x102, 0x81a1, 0x81a3].map((n) => ({
+      recipient: toBeHex(n, 20),
+      amount: '1',
+    })),
+    { recipient: '0xabc', amount: '1' },
+    { recipient: address, amount: '1', data: '0x1234' },
+    ...['0', '-1', '1.0000000000000000001', '1e3', '9'.repeat(60)].map(
+      (amount) => ({ recipient: address, amount })
+    ),
+  ])
+    await expect(
+      openNevmWalletReview({ ...options, payment })
+    ).rejects.toThrow();
+  expect(options.fetch).not.toHaveBeenCalled();
+});
+
+it('requires the selected HD account, a separate share, and a live approval for one stateless NEVM Frame', async () => {
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const { options, sent, retire } = setup();
+  await expect(openNevmFrameReview({ ...options, index: 1 })).rejects.toThrow(
+    /account changed/
+  );
+  const share = await openNevmFrameReview(options);
+  expect(share.view.button).toEqual('Share Frame address');
+  const account = await share.confirm();
+  expect(account).toMatchObject({ chainId: '0x39', genesisHash, vault, relay });
+  const sender = (account as { sender: string }).sender;
+  expect(sender.toLowerCase()).not.toEqual(address.toLowerCase());
+  const params = [deposit(sender)];
+  const prepare = () =>
+    openNevmFrameReview({
+      ...options,
+      method: 'pali_sendFrameTransaction',
+      params,
+    });
+  const calls = () =>
+    options.fetch.mock.calls.flatMap(([, init]) =>
+      JSON.parse(init.body as string)
+    );
+  options.fetch.mockClear();
+  const review = await prepare();
+  // Deriving the owner must not repeat the complete proxy and vault check.
+  expect(options.fetch.mock.calls.length).toBeLessThanOrEqual(10);
+  expect(calls()).toHaveLength(28);
+  expect(calls().filter((r) => r.method === 'eth_getStorageAt')).toHaveLength(
+    2
+  );
+  options.fetch.mockClear();
+  expect(review.view.rows).toEqual(
+    expect.arrayContaining([
+      { label: 'Call value', value: '1.0 SYS' },
+      { label: 'Payment commitment', value: commitment.slice(2) },
+      {
+        label: 'P2MR recipient',
+        value:
+          'sys1zj3laaeuk6q0wh34kk7c5tkm06fhx528zf393m60a6lsk4yr5wajq58zr63',
+      },
+      { label: 'Maximum network fee', value: expect.stringContaining(' SYS') },
+    ])
+  );
+  expect(sent).toHaveLength(0);
+  const hash = await review.confirm();
+  // Signing and submitting each recheck both proxy slots.
+  expect(calls().filter((r) => r.method === 'eth_getStorageAt')).toHaveLength(
+    4
+  );
+  expect(options.onBroadcast).toHaveBeenCalledWith(hash);
+  expect(sent).toHaveLength(1);
+  const tx = decodeFrameTransaction(sent[0]);
+  expect(frameTransactionId(tx)).toBe(hash);
+  expect(tx.frames.filter((f) => f.target === vault)).toHaveLength(1);
+  expect(tx.frames[0].data.length).toBe(2 + (64 + 48 + 5777) * 2);
+  await expect(review.confirm()).rejects.toThrow(/handled/);
+  const stale = await prepare();
+  retire();
+  await expect(stale.confirm()).rejects.toThrow(/Site changed/);
+  expect(sent).toHaveLength(1);
+});
+
+const account = {
+  chainId: '0x39',
+  genesisHash,
+  vault,
+  relay,
+  sender: '0x' + 'ac'.repeat(20),
+};
+function authorize(sender: string, recipient: string) {
+  const message = [
+    'Syscoin Bridge Frame transfer creation v1',
+    'Origin: ' + origin,
+    'NEVM chain ID: 57',
+    'Genesis: ' + genesisHash,
+    'Vault: ' + vault,
+    'Relay: ' + relay,
+    'Transfer ID: 43ebe244-aa55-4807-8eb0-ec85baca1d3b',
+    'Direction: nevm-to-sys',
+    'Frame sender: ' + sender.toLowerCase(),
+    'P2MR address: ' + recipient,
+    'Payment commitment: ' + commitment.slice(2),
+    'Amount in base units: 100000000',
+    'Source asset: SYS',
+    'Initial step: freeze-burn-sys',
+    'Transfer credential commitment: ' + '01'.repeat(32),
+    'Nonce: ' + '02'.repeat(32),
+    'Expires: ' + String(Date.now() + 240000),
+  ].join('\n');
+  return {
+    action: 'authorize',
+    from: sender,
+    chainId: '0x39',
+    genesisHash,
+    to: '0x' + '00'.repeat(19) + '04',
+    value: '0x0',
+    data: id(message),
+    message,
+  };
+}
+
+it('derives the P2MR destination from the native deposit and rejects ambiguous calldata or metadata', () => {
+  const input = deposit(account.sender);
+  const parsed = parseBridgeRequest(input, account);
+  expect(parsed).toMatchObject({
+    kind: 'deposit',
+    address: 'sys1zj3laaeuk6q0wh34kk7c5tkm06fhx528zf393m60a6lsk4yr5wajq58zr63',
+  });
+  for (const delta of [
+    { data: input.data + '00' },
+    { value: '0x0' },
+    { to: relay },
+    { chainId: '0x1644' },
+    { genesisHash: ZeroHash },
+    { from: relay },
+    { owner: address },
+    { action: 'execute' },
+    { data: input.data.slice(0, -64) + ZeroHash.slice(2) },
+  ])
+    expect(() => parseBridgeRequest({ ...input, ...delta }, account)).toThrow();
+});
+
+it('binds the exact paid creation digest, account and site and rechecks authorization expiry', async () => {
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const { options, sent } = setup();
+  const share = await openNevmFrameReview(options);
+  const granted = (await share.confirm()) as typeof account;
+  const recipient = parseBridgeRequest(deposit(granted.sender), granted);
+  if (recipient.kind !== 'deposit') throw Error();
+  const input = authorize(granted.sender, recipient.address);
+  const prepare = (transaction: typeof input) =>
+    openNevmFrameReview({
+      ...options,
+      method: 'pali_sendFrameTransaction',
+      params: [transaction],
+    });
+  const edited = (message: string) => ({
+    ...input,
+    message,
+    data: id(message),
+  });
+  const original = input.message;
+  await expect(
+    prepare(edited(original.replace(origin, 'https://different.invalid')))
+  ).rejects.toThrow(/origin/);
+  for (const change of [
+    original + '\n',
+    original.replace('NEVM chain ID: 57', 'NEVM chain ID: 5700'),
+    original.replace('SYS\nInitial', 'SYSX\nInitial'),
+    original.replace(recipient.address, 'sys1z'),
+    // Same commitment under the legacy 0xc2 payment script.
+    original.replace(
+      recipient.address,
+      'sys1zsyqa5amvpz7cpnueytjsq73qyfh27yuqnjs86l904xzqkltexadq9qnfsu'
+    ),
+    original.replace(commitment.slice(2), word(112).slice(2)),
+    original.replace('100000000', '0100000000'),
+    original.replace(/Expires: .+$/, 'Expires: 1000000000000'),
+  ])
+    expect(() => parseBridgeRequest(edited(change), granted)).toThrow();
+  expect(() =>
+    parseBridgeRequest({ ...input, data: ZeroHash }, granted)
+  ).toThrow();
+  const outbound = edited(
+    original
+      .replace('nevm-to-sys', 'sys-to-nevm')
+      .replace(
+        'Payment commitment: ' + commitment.slice(2),
+        'Payment commitment: -'
+      )
+      .replace(
+        'SYS\nInitial step: freeze-burn-sys',
+        'SYSX\nInitial step: burn-sysx'
+      )
+  );
+  expect(parseBridgeRequest(outbound, granted)).toMatchObject({
+    asset: 'SYSX',
+    direction: 'sys-to-nevm',
+  });
+  const review = await prepare(input);
+  expect(review.view.rows).toContainEqual({
+    label: 'Authorization digest',
+    value: input.data,
+  });
+  expect(review.view.description).toMatch(/separate fee/);
+  expect(sent).toHaveLength(0);
+  await review.confirm();
+  expect(decodeFrameTransaction(sent[0]).frames.at(-1)).toMatchObject({
+    target: input.to,
+    data: input.data,
+  });
+  const expired = await prepare(input);
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 250000);
+  await expect(expired.confirm()).rejects.toThrow(/expired/);
+  expect(sent).toHaveLength(1);
+});
+
+function relayRequest(sender: string, recipient = sender, version = 141) {
+  const tx = new Transaction();
+  tx.version = version;
+  tx.addInput(new Uint8Array(32).fill(1), 1);
+  // One allocation of 10^8 units of 123456 at output zero, then the 20-byte recipient.
+  const burn = Buffer.from('0186c34001000914' + recipient.slice(2), 'hex');
+  tx.addOutput(script.compile([opcodes.OP_RETURN, burn]), BigInt(0));
+  const data = new Interface([
+    'function relayTx(uint64,bytes,uint256,uint256[],bytes,bytes,uint256[])',
+  ]).encodeFunctionData('relayTx', [
+    123,
+    '0x' + tx.toHex(),
+    1,
+    [0],
+    '0x' + '01'.repeat(80),
+    '0x0100000001' + '00'.repeat(32) + 'ffffffff00000000000000000000',
+    [1],
+  ]);
+  return {
+    action: 'relay',
+    chainId: '0x39',
+    genesisHash,
+    from: sender,
+    to: relay,
+    value: '0x0',
+    data,
+  };
+}
+
+it('reviews one stripped SYSX burn payable to this Frame only', async () => {
+  jest
+    .spyOn(networkPolicy, 'nevmFrameNetwork')
+    .mockReturnValue({ pins, url: network.url });
+  const { options, sent } = setup();
+  const share = await openNevmFrameReview(options);
+  const granted = (await share.confirm()) as typeof account;
+  const request = relayRequest(granted.sender);
+  expect(() =>
+    parseBridgeRequest(relayRequest(granted.sender, address), granted)
+  ).toThrow();
+  expect(() =>
+    parseBridgeRequest(
+      relayRequest(granted.sender, granted.sender, 138),
+      granted
+    )
+  ).toThrow();
+  for (const delta of [
+    { value: '0x1' },
+    { to: vault },
+    { data: request.data + '00' },
+  ])
+    expect(() =>
+      parseBridgeRequest({ ...request, ...delta }, granted)
+    ).toThrow();
+  const review = await openNevmFrameReview({
+    ...options,
+    method: 'pali_sendFrameTransaction',
+    params: [request],
+  });
+  expect(review.view.rows).toContainEqual({
+    label: 'Burn amount',
+    value: '1.0 SYSX',
+  });
+  expect(sent).toHaveLength(0);
+  await review.confirm();
+  expect(decodeFrameTransaction(sent[0]).frames.at(-1)).toMatchObject({
+    target: relay,
+    data: request.data,
+  });
+});

@@ -11,7 +11,9 @@ import {
 import { formatEther, parseEther } from 'ethers';
 import React from 'react';
 
+import { EVM_NETWORK_DEFINITIONS } from '../../shared/evmNetworks';
 import { SendConfirm } from 'pages/Send/Confirm';
+import { navigateBack } from 'utils/navigationState';
 
 import { reviewedDappFeeFixture } from './fixtures/reviewedDappFee';
 
@@ -742,3 +744,35 @@ it('a late hardware refusal cannot reopen a retired account/network review', asy
   }
   expect(submissionCalls()).toHaveLength(1);
 });
+
+it.each(['Ledger', 'Trezor'] as const)(
+  'explains unavailable %s signing on zkSYS before fee review',
+  (type) => {
+    const previous = mockState.vault.activeNetwork;
+    mockState.vault.activeAccount.type = type;
+    const chainId = type === 'Ledger' ? 5757 : 57057;
+    mockState.vault.activeNetwork = {
+      ...EVM_NETWORK_DEFINITIONS.find(
+        ({ network }) => network.chainId === chainId
+      )!.network,
+    };
+    try {
+      prepare();
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'send.hardwareZksysFrameUnavailable'
+      );
+      expect(
+        screen.queryByRole('button', { name: 'receive.retry' })
+      ).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: 'buttons.confirm' })
+      ).toBeNull();
+      expect(screen.queryByRole('button', { name: 'send.editFee' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'send.backToEdit' }));
+      expect(navigateBack).toHaveBeenCalledTimes(1);
+      expect(mockEmitter).not.toHaveBeenCalled();
+    } finally {
+      mockState.vault.activeNetwork = previous;
+    }
+  }
+);

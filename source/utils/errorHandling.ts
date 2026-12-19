@@ -235,6 +235,21 @@ export const handleTransactionError = (
     return true;
   }
   if (
+    error?.code === 'UTXO_FEE_RATE_EXCEEDED' ||
+    message ===
+      'Transaction fee exceeds the wallet safety limit. Lower the fee and try again.'
+  ) {
+    alert.error(t('send.utxoEffectiveFeeTooHigh'));
+    return true;
+  }
+  if (
+    error?.code === 'PAYMENT_HISTORY_PENDING' ||
+    error?.message === 'Checking SYS change history. Refresh to continue.'
+  ) {
+    alert.error(t('send.paymentHistoryPending'));
+    return true;
+  }
+  if (
     error?.code === 'UTXO_NETWORK_CATCHING_UP' ||
     error?.message === WALLET_NETWORK_CATCHING_UP_MESSAGE
   ) {

@@ -46,14 +46,14 @@ const makeRoot = (digit: string) => {
 };
 const seed =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const marker = 'fc'.repeat(64);
+const marker = 'fc'.repeat(48);
 const slot = (network: SentryNetwork) => SENTRY_SLOT_KEYS[network];
 const current = () => undefined;
 const scopeChanged = { code: 'STORAGE_CHANGED' };
 const key = (index: number) => ({
   role: 'operator' as const,
-  scheme: 'slh-dsa-shake-128s' as const,
-  publicKey: index.toString(16).padStart(64, '0'),
+  scheme: 'shrincs-sha256' as const,
+  publicKey: index.toString(16).padStart(96, '0'),
   secretKey: marker,
 });
 
@@ -175,6 +175,7 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   return {
     bind,
     root,
+    file,
     get storage() {
       return storage;
     },
@@ -203,8 +204,7 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
         owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_key_records').get()?.total,
         0
       );
-      // This is the current wallet schema, before the new typed domain exists.
-      owned.database.exec('DROP TABLE sentry_key_records');
+      owned.database.exec('DROP TABLE sentry_key_records; DROP TABLE sentry_node_records;');
       storage = await SqliteWalletStorage.open(
         owned.connection,
         digest,
@@ -213,6 +213,10 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
       );
       assert.equal(schema(), originalSchema);
       assert.deepEqual(records(), originalRecords);
+      assert.equal(
+        owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_node_records').get()?.total,
+        0
+      );
       assert.equal(
         owned.database.prepare('SELECT COUNT(*) AS total FROM sentry_key_records').get()?.total,
         0
@@ -235,7 +239,84 @@ async function fixture(hooks?: { before?: SqlHook; after?: SqlHook }) {
   };
 }
 
-test('opens the current wallet schema and preserves 100 maximum-size encrypted Sentry keys across reopen', async () => {
+test('an interrupted first open rolls back both Sentry tables and retries on the same wallet', async () => {
+  let interrupt = true;
+  const { database, connection } = nodeConnection(':memory:', {
+    after(kind, sql) {
+      if (interrupt && kind === 'exec' && sql.startsWith('CREATE TABLE IF NOT EXISTS sentry_node_records')) {
+        interrupt = false;
+        throw new Error('interrupted after node table creation');
+      }
+    },
+  });
+  const tables = () =>
+    database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sentry_key_records', 'sentry_node_records')").all();
+  try {
+    await assert.rejects(SqliteWalletStorage.open(connection, digest, INSTALLATION, true), {
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    assert.equal(interrupt, false);
+    assert.equal(tables().length, 0);
+    await SqliteWalletStorage.open(connection, digest, INSTALLATION, false);
+    assert.equal(tables().length, 2);
+  } finally {
+    await connection.closeAsync();
+  }
+});
+
+for (const name of ['sentry_key_records', 'sentry_node_records']) {
+  test(`refuses an unexpected ${name} schema without rewriting it`, async () => {
+    const f = await fixture();
+    try {
+      const schema = () =>
+        String(f.db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(name)?.sql);
+      const unsupported = schema().replace(/, '[^']+regtest'/, '');
+      assert.notEqual(unsupported, schema());
+      f.db.exec(`DROP TABLE ${name}; ${unsupported}`);
+      const { connection } = nodeConnection(f.file);
+      try {
+        await assert.rejects(
+          SqliteWalletStorage.open(connection, digest, INSTALLATION, false),
+          { code: 'STORAGE_CORRUPT' }
+        );
+        assert.equal(schema(), unsupported);
+      } finally {
+        await connection.closeAsync();
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('a SHRINCS owner path upgrades one encrypted record and survives a SQLite reopen', async () => {
+  const f = await fixture();
+  try {
+    const { args, vault } = await f.bind('testnet');
+    const master = {
+      role: 'owner' as const, scheme: 'shrincs-sha256' as const, ownerMaster: true as const,
+      publicKey: 'ab'.repeat(48), secretKey: 'fc'.repeat(64),
+    };
+    const [before] = await vault.saveSentryKeys({ ...args, entries: [{ label: 'Master', key: master }] });
+    const ownerBackupPath = 'ba'.repeat(100);
+    const [after] = await vault.saveSentryKeys({ ...args,
+      entries: [{ label: 'Retired', key: { ...master, initialOwnerOpened: true, ownerBackupPath } }],
+    });
+    assert.deepEqual(after, before);
+    assert(!f.raw('testnet')!.includes(ownerBackupPath));
+    await f.reopen();
+    const reopened = await f.bind('testnet');
+    assert.deepEqual(await reopened.vault.listSentryKeys(args.vaultId, 'testnet'), [before]);
+    assert.deepEqual(await reopened.vault.loadSentryKey({ ...reopened.args, id: before!.id }), { ...master, ownerBackupPath });
+  } finally {
+    await f.close();
+  }
+});
+
+for (const master of [false, true]) test(`reopens 100 maximum-size encrypted ${master ? 'owner masters' : 'operator keys'}`, async () => {
+  const material = (index: number) => master
+    ? { ...key(index), role: 'owner' as const, ownerMaster: true as const, secretKey: 'fc'.repeat(64), ownerBackupPath: 'fa'.repeat(100) }
+    : key(index);
   const f = await fixture();
   try {
     await f.reopenExistingWalletSchema();
@@ -244,7 +325,7 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
     const label = '\0'.repeat(80);
     const entries = Array.from({ length: 100 }, (_, i) => ({
       label,
-      key: key(i + 1),
+      key: material(i + 1),
     }));
     for (let start = 0; start < entries.length; start += 20) {
       const saved = await vault.saveSentryKeys({
@@ -257,8 +338,8 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
     const raw = f.raw('mainnet')!;
     const stored = JSON.parse(raw) as ISentryKeyStore;
     assert.equal(stored.keys.length, 100);
-    assert(stored.keys.every((entry) => entry.ciphertext.length === 574));
-    assert.equal(Buffer.byteLength(raw), 131919);
+    assert(stored.keys.every((entry) => entry.ciphertext.length === (master ? 360 : 566)));
+    assert.equal(Buffer.byteLength(raw), master ? 114919 : 133919);
     assert(!raw.includes(marker) && !raw.includes(seed));
     await assert.rejects(
       vault.saveSentryKeys({ ...args, entries: [{ label, key: key(101) }] }),
@@ -276,7 +357,7 @@ test('opens the current wallet schema and preserves 100 maximum-size encrypted S
         ...restored.args,
         id: summaries[99]!.id,
       }),
-      key(100)
+      material(100)
     );
     assert.equal(f.raw('mainnet'), raw);
   } finally {
@@ -365,6 +446,7 @@ test('held SQL rolls back on owner retirement and exact CAS rejects a conflictin
     const observed = (await first.bound.read(first.key)) as ISentryKeyStore;
     const unsupported = structuredClone(observed);
     unsupported.keys[0]!.summary.role = 'collateral';
+    unsupported.keys[0]!.summary.ownerMaster = true;
     await assert.rejects(
       first.bound.write(first.key, observed, unsupported, current),
       { code: 'STORAGE_CORRUPT' }

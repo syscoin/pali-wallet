@@ -159,6 +159,27 @@ for (const failure of ['acquire', 'get', 'inspect', 'release'] as const)
     assert.equal(f.deletes + f.writes + f.opens, 0);
     assert.equal(f.releases, failure === 'acquire' ? 0 : 1);
   });
+test('orphan reset clears Frame history only after authorization and rechecks before key deletion', async t => {
+  const { f, ports, options } = await fixture(t);
+  let clears = 0;
+  ports.clearRemovedWalletHistory = async () => {
+    assert(f.held);
+    assert.equal(f.deletes, 0);
+    if (++clears === 1) f.current = false;
+  };
+  assert.equal(await canResetOrphanedWalletStorage(ports), true);
+  f.onAuthorize = async () => { throw Error('Denied'); };
+  await assert.rejects(resetOrphanedWalletStorage(ports, options));
+  assert.equal(clears, 0);
+  f.onAuthorize = async () => {};
+  await assert.rejects(resetOrphanedWalletStorage(ports, options), { code: 'STORAGE_REOPEN_REQUIRED' });
+  assert.equal(f.deletes, 0);
+  f.current = true;
+  await resetOrphanedWalletStorage(ports, options);
+  assert.equal(clears, 2);
+  assert.equal(f.deletes, 1);
+});
+
 test('explicit authorized deletion permits fresh bootstrap; ordinary open still refuses an orphan', async (t) => {
   const { f, ports, options } = await fixture(t);
   await assert.rejects(openWalletStorage(ports), {

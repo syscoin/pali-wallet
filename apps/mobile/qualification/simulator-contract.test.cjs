@@ -99,9 +99,9 @@ test('isolated Sentry signing is a required ordered check before Simulator refus
     ...current.checks.filter(({ name }) => name !== SENTRY_ISOLATED_CHECK),
     { name: SENTRY_ISOLATED_CHECK, durationMs: 1 },
   ];
-  assert.equal(current.checks.length, 9);
+  assert.equal(current.checks.length, 8);
   assert.doesNotThrow(() => assertSimulatorRefusal(current, '26.5', expectedQuickCryptoIdentity));
-  assert.equal(CHECKS.length, 9);
+  assert.equal(CHECKS.length, 8);
   assert.equal(CHECKS.at(-1), SENTRY_ISOLATED_CHECK);
   const invalid = [];
   // Every completed check is required for the limited simulator result.
@@ -109,12 +109,12 @@ test('isolated Sentry signing is a required ordered check before Simulator refus
     const missing = structuredClone(current); missing.checks.splice(index, 1); invalid.push(missing);
   }
   const reordered = structuredClone(current);
-  [reordered.checks[8], reordered.checks[7]] = [reordered.checks[7], reordered.checks[8]];
+  [reordered.checks[7], reordered.checks[6]] = [reordered.checks[6], reordered.checks[7]];
   invalid.push(reordered);
-  const duplicate = structuredClone(current); duplicate.checks.push(duplicate.checks[7]); invalid.push(duplicate);
-  const renamed = structuredClone(current); renamed.checks[7].name = 'import-only Sentry evidence'; invalid.push(renamed);
-  const mutated = structuredClone(current); mutated.checks[7].durationMs = Infinity; invalid.push(mutated);
-  const extra = structuredClone(current); extra.checks[7].private = 'unexpected'; invalid.push(extra);
+  const duplicate = structuredClone(current); duplicate.checks.push(duplicate.checks[6]); invalid.push(duplicate);
+  const renamed = structuredClone(current); renamed.checks[6].name = 'import-only Sentry evidence'; invalid.push(renamed);
+  const mutated = structuredClone(current); mutated.checks[6].durationMs = Infinity; invalid.push(mutated);
+  const extra = structuredClone(current); extra.checks[6].private = 'unexpected'; invalid.push(extra);
   for (const report of invalid)
     assert.throws(() => assertSimulatorRefusal(report, '26.5', expectedQuickCryptoIdentity), /Unexpected iOS Simulator refusal/);
 });

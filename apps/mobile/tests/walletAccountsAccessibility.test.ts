@@ -6,21 +6,25 @@ import { getNetwork } from '../src/core/networks.ts';
 import { createEvmWatchAccount } from '../src/core/watchOnlyAuthority.ts';
 import { screenElements, screenFixture } from './screenFixture.ts';
 
-for (const shared of [false, true]) test(`same-name watch account actions include complete identities and selected state (${shared ? 'seven EVM networks' : 'one network'})`, async () => {
-  const first = '0x1111111111111111111111111111111111111111';
-  const second = '0x1111111111111111111111111111111111112222';
-  const selections: unknown[] = [];
-  const f = screenFixture(new URL('../src/screens/WalletAccounts.tsx', import.meta.url), 'WalletAccounts', {
+function iosChooser() {
+  return screenFixture(new URL('../src/screens/WalletAccounts.tsx', import.meta.url), 'WalletAccounts', {
     '../platform/localization': nativeTranslationFixture,
     react: {},
     'react-native': { View: 'View', ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
-      Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value }, BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'IconButton', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {}, styles: {} },
     './IdleActivityBoundary': { IdlePressable: 'Pressable', IdleTextInput: 'Input' },
     '../core/accountDirectory': { accountIdentity, projectAccounts }, '../core/networks': { getNetwork },
     './Onboarding': { AddWatchAccount: 'AddWatchAccount' },
   });
+}
+
+for (const shared of [false, true]) test(`same-name watch account actions include complete identities and selected state (${shared ? 'seven EVM networks' : 'one network'})`, async () => {
+  const first = '0x1111111111111111111111111111111111111111';
+  const second = '0x1111111111111111111111111111111111112222';
+  const selections: unknown[] = [];
+  const f = iosChooser();
   try {
     const tree = screenElements(f.render({ catalogue: null, active: { kind: 'watch', id: 'first' },
       watch: { status: 'ready', busy: false, accounts: shared ? [
@@ -112,5 +116,37 @@ test('Android keyboard avoidance stays scoped to rename rather than add or remov
     const adding = render();
     assert(adding.some(node => node.type === 'AddWatchAccount'));
     assert.equal(adding.find(node => node.type === 'KeyboardAvoidingView')!.props.behavior, undefined);
+  } finally { f.close(); }
+});
+
+test('saved payment address and accessibility labels follow the current watch preparation check', async () => {
+  const f = iosChooser();
+  const address = 'sys1z' + 'q'.repeat(52);
+  let active = true, generation = 1;
+  const reads: string[] = [];
+  const render = () => {
+    const tree = screenElements(f.render({
+      catalogue: null, active: null, watchGeneration: generation,
+      watch: { status: 'ready', busy: false, accounts: [{ id: 'watched', name: 'Savings', addresses: { syscoin: address } }] },
+      watchConnection: { status: 'ready', accountIds: ['watched'] },
+      getWatchP2MRPaymentActive: async (network: string, inspected: string) => { reads.push(network + '/' + inspected); return active; },
+    }));
+    const row = tree.find(item => typeof item.type === 'function' && item.type.name === 'AccountAddressPublication');
+    assert(row);
+    return screenElements(f.renderChild(row));
+  };
+  const visible = (rows: ReturnType<typeof render>) => ({
+    label: rows.some(item => String(item.props.accessibilityLabel ?? '').includes(address)),
+    text: rows.some(item => item.type === 'Text' && item.children.includes(address)),
+  });
+  try {
+    assert.deepEqual(visible(render()), { label: false, text: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(visible(render()), { label: true, text: true });
+    active = false; generation++;
+    assert.deepEqual(visible(render()), { label: false, text: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(visible(render()), { label: false, text: false });
+    assert.deepEqual(reads, ['syscoin/' + address, 'syscoin/' + address]);
   } finally { f.close(); }
 });

@@ -4,7 +4,7 @@ import { watchNotificationChoices } from '../src/notifications/choices.ts';
 import * as pairingLinks from '../src/connections/pairingLinks.ts';
 import * as activityFiltering from '../src/activity/activityFiltering.ts';
 import * as syscoinAssetIds from '../../../source/shared/syscoinAssetIds.ts';
-import { EVM_TRANSACTION_HISTORY_SOURCE } from '../../../source/shared/evmHistory.ts';
+import * as evmHistory from '../../../source/shared/evmHistory.ts';
 import * as sptInventory from '../../../source/shared/sptInventory.ts';
 import { nativeTranslationFixture } from './localizationFixture.ts';
 import assert from 'node:assert/strict';
@@ -46,7 +46,7 @@ function evaluate(source: string, dependencies: Record<string, unknown>, flow = 
   }).code : ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true,
   } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
+  runInNewContext(code, { process: { env: { EXPO_PUBLIC_PALI_SHRINCS_REGTEST: undefined } }, module, exports: module.exports, console, setTimeout, clearTimeout, AbortController,
     require(name: string) { const walletUi = walletUiFixture(name, dependencies); if (walletUi) return walletUi; assert.ok(Object.hasOwn(dependencies, name), `Unexpected import: ${name}`); return dependencies[name]; },
   });
   return module.exports;
@@ -154,7 +154,7 @@ for (const kind of ['native', 'smart', 'smart-signable', 'watch', 'activity'] as
         '../activity/assetIcon': { activityAssetIcon },
         '../../../../source/shared/erc20': {},
         '../../../../source/shared/syscoinAssetIds': syscoinAssetIds,
-        '../../../../source/shared/evmHistory': { EVM_TRANSACTION_HISTORY_SOURCE },
+        '../../../../source/shared/evmHistory': evmHistory,
         '../../../../source/shared/sptInventory': sptInventory,
         './NativeSptAssets': { NativeSptAssets: 'NativeSptAssets' },
       };
@@ -183,7 +183,7 @@ for (const kind of ['native', 'smart', 'smart-signable', 'watch', 'activity'] as
         model, snapshot: { account: { address: account.addresses.ethereum, network: 'ethereum', revision: accountRevision }, status: 'available', units: '0', updatedAt: 1 },
         backupRequired, requiresBackup: () => backupRequired, onBackup() { backupRequests++; },
         accountLabel: 'Public account', onExit() { exits++; }, onLock() {}, onViewRecovery() {}, navigation: shell.navigation,
-        ...((kind === 'smart' || kind === 'smart-signable') ? { smartAccount: { chainId: 1, isDeployed: true, localEcdsa: false, managementAddress: '0x2222222222222222222222222222222222222222' }, onSend() { if (kind !== 'smart-signable') assert.fail('Smart account must not enter EOA send'); sent++; },
+        ...((kind === 'smart' || kind === 'smart-signable') ? { smartAccount: { chainId: 1, isDeployed: true, localEcdsa: false, managementAddress: '0x2222222222222222222222222222222222222222' }, onSend: kind === 'smart-signable' ? () => { sent++; } : undefined,
           ...(kind === 'smart-signable' ? { tokenView: {}, onSendToken() { tokenSent++; }, onSendCollectible() { collectibleSent++; } } : {}) } : {}),
       } : kind === 'activity' ? { controller: { async setView() {} },
         snapshot: { status: 'ready', rows: [], accountAddress: account.addresses.ethereum!, view: { filter: 'all', showZero: false, anchor: null, offset: 0 },
@@ -403,7 +403,7 @@ async function fixture(path: 'app' | 'accounts', order: 'parent-first' | 'child-
     react: render.api, 'react-native': native, 'react-native-safe-area-context': safeArea,
     'expo-status-bar': { StatusBar: 'StatusBar' }, 'expo-clipboard': {}, 'react-native-qrcode-svg': 'QRCode', './src/ui': ui,
     './src/screens/Onboarding': onboarding, './src/screens/NativeWallet': {}, './src/screens/WalletAccounts': accounts,
-    './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
+    './src/platform/http': {}, './src/screens/WatchSession': {}, './src/core/watchAccounts': { WatchAccounts }, './src/core/accountDirectory': {},
     './src/screens/NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' },
     './src/notifications/choices': { watchNotificationChoices },
     './src/notifications/permissionReturn': { NotificationPermissionReturn },

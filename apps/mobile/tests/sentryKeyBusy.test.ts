@@ -16,14 +16,14 @@ test('a busy import remains retryable without discarding or rewriting an existin
   const saved: ISentryKeyStore = { version: 1, vaultId: 'ab'.repeat(32), network: 'mainnet', keys: [{
     iv: 'fixture', ciphertext: 'untouched fixture', summary: {
       id: '00000000-0000-0000-0000-000000000001', label: 'Saved key', network: 'mainnet',
-      role: 'operator', scheme: 'slh-dsa-shake-128s', publicKey: '11'.repeat(32),
+      role: 'operator', scheme: 'bls-basic', publicKey: '11'.repeat(48),
     },
   }] };
   const original = JSON.stringify(saved);
   let writes = 0, attempts = 0;
   const derivePublicKey = createSentryPublicKeyDeriver(async () => async () => {
     if (++attempts === 1) throw sentryKeyValidationBusy();
-    return '22'.repeat(32);
+    return '22'.repeat(48);
   });
   const manager = createNativeSentryKeyManagement({
     assertCurrent() {},
@@ -39,11 +39,11 @@ test('a busy import remains retryable without discarding or rewriting an existin
     async readSettings() { return undefined; }, async writeSettings() { assert.fail('unexpected settings mutation'); },
   });
   try {
-    await assert.rejects(manager.prepareImport('Imported key|' + '23'.repeat(64), 'operator', 'slh-dsa-shake-128s'),
+    await assert.rejects(manager.prepareImport('Imported key|' + '23'.repeat(32), 'operator', 'bls-basic'),
       error => error instanceof Error && 'code' in error && error.code === 'BUSY' && 'issues' in error && Array.isArray(error.issues) && error.issues.length === 0);
     assert.equal(writes, 0); assert.equal(JSON.stringify(saved), original);
-    const review = await manager.prepareImport('Imported key|' + '23'.repeat(64), 'operator', 'slh-dsa-shake-128s');
-    assert.equal(review.keys[0]?.publicKey, '22'.repeat(32));
+    const review = await manager.prepareImport('Imported key|' + '23'.repeat(32), 'operator', 'bls-basic');
+    assert.equal(review.keys[0]?.publicKey, '22'.repeat(48));
     assert.equal(writes, 0); assert.equal(JSON.stringify(saved), original);
     assert.equal((await manager.list())[0]?.label, 'Saved key');
   } finally { manager.dispose(); }

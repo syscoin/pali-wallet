@@ -39,7 +39,7 @@ test('native amounts use exact decimal units while retaining the entered draft',
     page.on('pageerror', (error) => pageErrors.push(error.message));
     await wallet.step('import a disposable fixture wallet', async () => {
       await wallet!.importSeedAndCreatePassword();
-      await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet!.restoreLegacyTestnet(fixture.userAddress);
       await wallet!.ensureOnHome();
       await expect(page.locator('#home-balance')).toHaveText('10');
     });

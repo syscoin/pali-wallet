@@ -114,6 +114,7 @@ async function keyboardItem(menu: Locator, name: string) {
 test('long home account labels retain full identity and exposed controls in small windows', async ({}, info) => {
   test.setTimeout(120000);
   await withWallet('qa119-header-regression', async (wallet) => {
+    await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
     const page = wallet.page;
     const label = 'A'.repeat(80);
     await page

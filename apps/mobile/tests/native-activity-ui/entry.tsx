@@ -1,3 +1,4 @@
+import '../../src/platform/browserBuffer';
 // Public synthetic data only. This entrypoint is never imported by the app.
 import React, { useState, useSyncExternalStore } from 'react';
 import { registerRootComponent } from 'expo';

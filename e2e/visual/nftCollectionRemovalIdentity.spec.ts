@@ -13,10 +13,15 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -266,7 +271,7 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
   test(
     'ERC721 ' + scenario + ' removal retains selected collection identity',
     async ({}, info) => {
-      expect(process.version).toBe('v26.12.1');
+      expect(process.version).toBe('v26.15.1');
       expect(info.config.workers).toBe(1);
       expect(info.retry).toBe(0);
       expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -341,18 +346,10 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
         'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
         { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
       );
-      for (const action of [
-        'tokenlist',
-        'txlist',
-        'pendingtxlist',
-        'tokentx',
-      ]) {
-        const url = new URL('https://explorer.tanenbaum.io/api');
-        url.searchParams.set('module', 'account');
-        url.searchParams.set('action', action);
-        url.searchParams.set('address', owner);
-        if (action === 'txlist' || action === 'tokentx')
-          url.searchParams.set('sort', 'desc');
+      for (const { action, url } of initialAccountReads(
+        'https://explorer.tanenbaum.io/api',
+        owner
+      )) {
         addAuxiliary(url.href, {
           status: action === 'tokenlist' ? '1' : '0',
           message: action === 'tokenlist' ? 'OK' : 'No transactions found',
@@ -450,6 +447,7 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
           }
         });
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           if (isOfflineWalletReleaseAbort(request, page)) return;
           if (/^https?:/.test(request.url()))
             httpFailures.push({
@@ -615,6 +613,7 @@ for (const scenario of ['different-symbol', 'same-symbol'] as const) {
                 observations.worker = value;
               }
             );
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
             await wallet!.ensureOnHome();

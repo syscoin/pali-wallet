@@ -76,22 +76,6 @@ describe('transaction approval submission lifetime', () => {
   const requests = [
     { request: 'wallet_sendCalls', submission: 'sendAndSaveEthTransaction' },
     { request: 'wallet_sendCalls', submission: 'submitSmartAccountExecution' },
-    {
-      request: 'wallet_requestSmartAccountModuleInstall',
-      submission: 'submitSmartAccountExecution',
-    },
-    {
-      request: 'wallet_requestSmartAccountModuleUninstall',
-      submission: 'submitSmartAccountExecution',
-    },
-    {
-      request: 'wallet_prepareSmartAccount',
-      submission: 'registerSmartAccountOnChain',
-    },
-    {
-      request: 'wallet_prepareSmartAccount',
-      submission: 'submitSmartAccountExecution',
-    },
   ];
   beforeEach(() => {
     jest.clearAllMocks();
@@ -806,8 +790,6 @@ describe('transaction approval submission lifetime', () => {
   it.each([
     ['eth_sendTransaction', 'submitSmartAccountExecution'],
     ['wallet_sendCalls', 'submitSmartAccountExecution'],
-    ['wallet_prepareSmartAccount', 'registerSmartAccountOnChain'],
-    ['wallet_requestSmartAccountModuleInstall', 'submitSmartAccountExecution'],
   ] as const)(
     'revokes the %s document during %s without changing the wallet',
     async (request, method) => {
@@ -851,6 +833,19 @@ describe('transaction approval submission lifetime', () => {
         closeWindow(9);
         await rejected;
       }
+    }
+  );
+
+  it.each([
+    'wallet_prepareSmartAccount',
+    'wallet_requestSmartAccountModuleInstall',
+    'wallet_requestSmartAccountModuleUninstall',
+  ])(
+    'does not admit retired provider method %s to the approval pipeline',
+    (method) => {
+      expect(getMethodConfig(method)).toBeUndefined();
+      expect(mockCreatePopup).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
     }
   );
 

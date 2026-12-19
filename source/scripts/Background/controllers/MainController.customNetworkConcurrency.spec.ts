@@ -18,6 +18,7 @@ jest.mock('utils/storageAPI', () => ({
   },
 }));
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import store from 'state/store';
 import vaultGlobalReducer from 'state/vaultGlobal';
 import { INetworkType } from 'types/network';
@@ -27,12 +28,12 @@ import { chromeStorage } from 'utils/storageAPI';
 import MainController from './MainController';
 
 const network = {
-  chainId: 31337,
+  chainId: 5700,
   currency: 'TEST',
   kind: INetworkType.Ethereum,
   label: 'Synthetic local chain',
   slip44: 60,
-  url: 'http://127.0.0.1:18545',
+  url: createExtensionEvmNetworks()[5700].url,
 };
 const deferred = () => {
   let resolve!: (value: unknown) => void;
@@ -81,7 +82,8 @@ describe('custom-network registration concurrency', () => {
       wallet.walletStateGeneration += 1;
       const replacement = {
         ...network,
-        chainId: 31338,
+        chainId: 57,
+        url: createExtensionEvmNetworks()[57].url,
         label: 'Replacement wallet network',
       };
       state.vaultGlobal.networks = {
@@ -102,9 +104,9 @@ describe('custom-network registration concurrency', () => {
   it('saves a healthy add and rejects a later duplicate before discovery', async () => {
     await expect(wallet.addCustomRpc(network)).resolves.toMatchObject(network);
     await expect(
-      wallet.addCustomRpc({ ...network, url: 'http://127.0.0.1:28545' })
+      wallet.addCustomRpc({ ...network, url: network.url + '/' })
     ).rejects.toThrow('network already exists, remove or edit it');
-    expect(state.vaultGlobal.networks.ethereum[31337].url).toBe(network.url);
+    expect(state.vaultGlobal.networks.ethereum[5700].url).toBe(network.url);
     expect(wallet.evmAssetsController.detectCoinGeckoIds).toHaveBeenCalledTimes(
       1
     );
@@ -125,18 +127,16 @@ describe('custom-network registration concurrency', () => {
       const other = {
         ...network,
         label: 'Other approved config',
-        url: 'http://127.0.0.1:28545',
+        url: network.url + '/',
       };
       await wallet.addCustomRpc(other);
       const saved =
-        scenario === 'edited'
-          ? { ...other, url: 'http://127.0.0.1:38545' }
-          : other;
+        scenario === 'edited' ? { ...other, url: network.url } : other;
       if (scenario === 'edited')
         await wallet.editCustomRpc(
           saved,
           networkRegistrationFingerprint(
-            state.vaultGlobal.networks.ethereum[31337]
+            state.vaultGlobal.networks.ethereum[5700]
           )
         );
       const dispatches = jest.mocked(store.dispatch).mock.calls.length;
@@ -147,8 +147,8 @@ describe('custom-network registration concurrency', () => {
       else pending.resolve({ coingeckoId: 'obsolete-metadata' });
       await rejected;
 
-      expect(state.vaultGlobal.networks.ethereum[31337]).toMatchObject(saved);
-      expect(state.vaultGlobal.networks.ethereum[31337].coingeckoId).toBe(
+      expect(state.vaultGlobal.networks.ethereum[5700]).toMatchObject(saved);
+      expect(state.vaultGlobal.networks.ethereum[5700].coingeckoId).toBe(
         undefined
       );
       expect(store.dispatch).toHaveBeenCalledTimes(dispatches);
@@ -162,15 +162,19 @@ describe('custom-network registration concurrency', () => {
       () => pending.promise
     );
     const earlier = wallet.addCustomRpc(network);
-    const other = { ...network, chainId: 31338 };
+    const other = {
+      ...network,
+      chainId: 57,
+      url: createExtensionEvmNetworks()[57].url,
+    };
     await wallet.addCustomRpc(other);
     pending.resolve({ coingeckoId: 'synthetic-asset' });
     await expect(earlier).resolves.toMatchObject({
       ...network,
-      coingeckoId: 'synthetic-asset',
+      coingeckoId: 'syscoin',
     });
-    expect(state.vaultGlobal.networks.ethereum[31337]).toMatchObject(network);
-    expect(state.vaultGlobal.networks.ethereum[31338]).toMatchObject(other);
+    expect(state.vaultGlobal.networks.ethereum[5700]).toMatchObject(network);
+    expect(state.vaultGlobal.networks.ethereum[57]).toMatchObject(other);
     expect(chromeStorage.setItem).toHaveBeenCalledTimes(2);
   });
 
@@ -179,7 +183,7 @@ describe('custom-network registration concurrency', () => {
       new Error('Metadata unavailable')
     );
     await expect(wallet.addCustomRpc(network)).resolves.toMatchObject(network);
-    expect(state.vaultGlobal.networks.ethereum[31337]).toMatchObject(network);
+    expect(state.vaultGlobal.networks.ethereum[5700]).toMatchObject(network);
     expect(chromeStorage.setItem).toHaveBeenCalledTimes(1);
   });
 

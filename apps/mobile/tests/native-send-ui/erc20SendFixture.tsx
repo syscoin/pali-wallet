@@ -48,6 +48,14 @@ const publish = () => {
 };
 const source = {
   getSnapshot: () => state,
+  getCatalogue: () => state.account && ({
+    revision: state.revision,
+    accounts: [{ id: 'hd:60:0', type: 'HDAccount' as const, index: 0, slip44: 60,
+      address: wallet.address, label: 'Account 1', legacyEvmWalletKey: true as const }],
+    networks: [getNativeNetwork(state.account.network)],
+    utxoNetworks: [],
+    active: { accountId: 'hd:60:0', networkId: state.account.network },
+  }),
   subscribe(listener: (snapshot: CustodySnapshot) => void) {
     listeners.add(listener);
     return () => {

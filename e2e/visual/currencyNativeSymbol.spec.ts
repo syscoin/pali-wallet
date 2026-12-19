@@ -11,7 +11,6 @@ import {
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
-import { sptFixtureRead } from '../harness/sptFixture';
 import { extensionEvidence } from '../harness/testDappConformance';
 import {
   startUtxoFixtureServer,
@@ -135,28 +134,12 @@ for (const { symbol, viewport } of scenarios) {
       .digest('hex');
     const previous = { ...E2E_CONFIG };
     const fixture = createIsolatedVaultFixture();
-    let origin = '';
     const reads: Array<{ family: string; method: string; url: string }> = [];
     const deniedLocal: Array<{ method: string; url: string }> = [];
     const attemptedWrites: string[] = [];
-    const server = await startUtxoFixtureServer({
-      readJson: (url) => {
-        if (url.origin !== origin) return undefined;
-        const result =
-          url.pathname === '/api/v2/tickers/currency' && !url.search
-            ? { ts: 1, rates: { usd: 1 } }
-            : sptFixtureRead(
-                fixture.utxo,
-                'https://blockbook-dev.syscoin.org' + url.pathname + url.search,
-                'GET'
-              );
-        if (result !== undefined)
-          reads.push({ family: 'syscoin', method: 'GET', url: url.href });
-        return result;
-      },
-    });
-    origin = server.url;
-    const localRpc = origin + '/';
+    const server = await startUtxoFixtureServer();
+    const origin = server.url;
+    const localRpc = 'https://rpc.tanenbaum.io/';
     Object.assign(E2E_CONFIG, {
       seedPhrase: UTXO_FIXTURE_SEED,
       password: 'CurrencyNativeSymbolSynthetic!2026',
@@ -199,21 +182,9 @@ for (const { symbol, viewport } of scenarios) {
         )
           attemptedWrites.push(request.url());
       });
-      await wallet.context.route(origin + '/**', async (route) => {
+      await wallet.context.route(localRpc, async (route) => {
         const request = route.request();
-        const url = new URL(request.url());
-        if (request.method() === 'GET') {
-          if (
-            url.pathname === '/' ||
-            (url.pathname === '/api/v2/tickers/currency' && !url.search) ||
-            sptFixtureRead(
-              fixture.utxo,
-              'https://blockbook-dev.syscoin.org' + url.pathname + url.search,
-              'GET'
-            ) !== undefined
-          )
-            return route.continue();
-        } else if (request.url() === localRpc) {
+        if (request.url() === localRpc) {
           if (request.method() === 'OPTIONS')
             return route.fulfill({
               status: 204,

@@ -1,6 +1,13 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
@@ -131,6 +138,21 @@ it('keeps a matching strong German confirmation usable and submits exact inputs 
     repassword: PASSWORD,
   });
   expect(screen.queryByText(messages[1][1])).toBeNull();
+});
+
+it('keeps Next in sync when a pasted confirmation is corrected immediately', async () => {
+  const submit = jest.fn();
+  render(<PasswordForm onSubmit={submit} />);
+  const value = PASSWORD + '1234';
+  await act(async () => {
+    fireEvent.input(input(), { target: { value } });
+    fireEvent.input(confirmation(), { target: { value: value.slice(0, -1) } });
+    fireEvent.input(confirmation(), { target: { value } });
+  });
+  expect(next()).toBeEnabled();
+  expect(submit).not.toHaveBeenCalled();
+  await userEvent.setup().click(next());
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
 });
 
 it('retains the strong-password restriction even when weak inputs match', async () => {

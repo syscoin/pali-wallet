@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test';
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdIdentifiers,
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -31,17 +33,19 @@ test('Send keeps long account identities readable and copyable in narrow windows
       viewport: { width: 400, height: 620 },
     });
     const fixture = createIsolatedVaultFixture();
+    const bitcoin = bitcoinHdIdentifiers();
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.ensureOnHome();
     const page = wallet.page;
     const label = 'LongUnbrokenAccountLabelForWalletQualityAssurance';
     for (const network of [
-      { label: 'Syscoin Testnet', kind: 'UTXO' as const, route: 'sys' },
+      { label: 'Bitcoin', kind: 'UTXO' as const, route: 'sys' },
       { label: 'Syscoin NEVM Testnet', kind: 'EVM' as const, route: 'eth' },
     ]) {
       await wallet.ensureOnHome();
@@ -69,9 +73,7 @@ test('Send keeps long account identities readable and copyable in narrow windows
       // its provisional account. Wait for the actual selected identity, not a
       // label in a form that is about to unmount when its account key settles.
       const expectedAddress =
-        network.route === 'sys'
-          ? fixture.utxo.userAddress
-          : fixture.evmAddresses[0];
+        network.route === 'sys' ? bitcoin.address : fixture.evmAddresses[0];
       await expect
         .poll(() =>
           page.evaluate(
@@ -201,19 +203,12 @@ test('Send keeps long account identities readable and copyable in narrow windows
       for (const url of explorerUrls)
         expect(new URL(url).pathname).toBe(
           network.route === 'sys'
-            ? `/xpub/${fixture.utxo.userXpub}`
+            ? `/xpub/${bitcoin.xpub}`
             : `/address/${fixture.evmAddresses[0]}`
         );
       expect(
         await page.evaluate(() => (window as any).__identityCopies)
-      ).toEqual([
-        network.route === 'sys'
-          ? fixture.utxo.userAddress
-          : fixture.evmAddresses[0],
-        network.route === 'sys'
-          ? fixture.utxo.userAddress
-          : fixture.evmAddresses[0],
-      ]);
+      ).toEqual([expectedAddress, expectedAddress]);
       await page.getByRole('button', { name: 'Back', exact: true }).click();
     }
     expect(routes.deniedWrites).toEqual([]);

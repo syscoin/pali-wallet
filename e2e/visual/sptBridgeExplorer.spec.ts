@@ -96,7 +96,7 @@ test('a bridged SPT on built-in Syscoin testnet links only to the Tanenbaum cont
       'testnet bridge: import the real HTTP-produced synthetic SPT through its ordinary token row',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         const before = await publicAssetState(page);
         expect(before.network).toMatchObject({

@@ -4,7 +4,7 @@ import { IdleTextInput, IdlePressable } from './IdleActivityBoundary';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { accountIdentity, projectAccounts, type AccountSelection } from '../core/accountDirectory';
+import { accountIdentity, projectAccounts, type AccountEntry, type AccountSelection } from '../core/accountDirectory';
 import type { WatchUtxoNetworksView } from '../core/publicAccountStorage';
 import type { WatchAccountState } from '../core/watchAccounts';
 import type { NativeWalletCatalogueSnapshot } from '../custody/walletCatalogue';
@@ -13,7 +13,15 @@ import { AddWatchAccount } from './Onboarding';
 import type { WatchAccountNetwork } from '../core/watchOnlyAuthority';
 import { getNetwork } from '../core/networks';
 
+import { useNativeP2MRPublication } from './useNativeP2MRPublication';
+import type { NativeAccountView } from '../custody/accounts';
+import type { NetworkId } from '../core/types';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication';
+
 export type WalletAccountsProps = {
+  getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
+  getWatchP2MRPaymentActive?(network: NetworkId, address: string, signal: AbortSignal): Promise<boolean>;
+  watchGeneration?: number;
   catalogue: NativeWalletCatalogueSnapshot | null;
   watch: WatchAccountState;
   watchConnection?: Readonly<{ status: 'opening' | 'ready' | 'unavailable'; accountIds: readonly string[] }>;
@@ -30,16 +38,36 @@ export type WalletAccountsProps = {
   onManageHd?(): void;
   onOpenWallet?(): void;
 };
-export type WatchWalletBridge = Pick<WalletAccountsProps, 'watch' | 'watchConnection' | 'onAdd' | 'onRename' | 'onRemove' | 'onRetry' | 'availableWatchNetworks' | 'networkSettings' | 'onNetworksChanged'> & {
+export type WatchWalletBridge = Pick<WalletAccountsProps, 'watch' | 'watchConnection' | 'watchGeneration' | 'getWatchP2MRPaymentActive' | 'onAdd' | 'onRename' | 'onRemove' | 'onRetry' | 'availableWatchNetworks' | 'networkSettings' | 'onNetworksChanged'> & {
   onSelectWatch(selection: AccountSelection): void;
   onNativeCatalogue(catalogue: NativeWalletCatalogueSnapshot | null): void;
 };
+
+function AccountAddressPublication({ entry, wallet, render }: {
+  entry: AccountEntry;
+  wallet: WalletAccountsProps;
+  render: (mayShow: (address: string) => boolean) => React.ReactNode;
+}) {
+  const watched = entry.kind === 'watch' ? wallet.watch.accounts.find(row => row.id === entry.selection.id) : undefined;
+  const network = watched && Object.entries(watched.addresses).find(([, value]) => value === entry.address)?.[0] as NetworkId | undefined;
+  const scope = JSON.stringify([entry.identity, wallet.catalogue?.revision, wallet.watchGeneration, wallet.watch.status,
+    wallet.watchConnection?.status, network, watched && wallet.watch.utxoNetworks]);
+  const read = watched ? (signal: AbortSignal) => network && wallet.watch.status === 'ready' && wallet.watchConnection?.status === 'ready'
+    ? wallet.getWatchP2MRPaymentActive?.(network, entry.address, signal) ?? Promise.resolve(false) : Promise.resolve(false)
+    : wallet.getP2MRPaymentActive;
+  let chainId: number | undefined;
+  if (network) {
+    try { chainId = getNetwork(network, wallet.watch.utxoNetworks).chainId; } catch { /* An unavailable registration stays gated. */ }
+  }
+  const { canShow } = useNativeP2MRPublication(entry.address, scope, read, chainId);
+  return render(address => !p2mrAddressChain(address, chainId) || address === entry.address && canShow(address));
+}
 
 /** Shared public chooser. It receives no signing, backup or authentication authority. */
 export function WalletAccounts(props: WalletAccountsProps) {
   const { t } = useNativeTranslation();
   const onBack = props.onBack;
-  const [form, setForm] = useState<{ kind: 'rename' | 'remove'; id: string; name: string; address: string } | 'add' | null>(null);
+  const [form, setForm] = useState<{ kind: 'rename' | 'remove'; id: string; name: string } | 'add' | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,12 +94,15 @@ export function WalletAccounts(props: WalletAccountsProps) {
     (entry.selection.kind !== 'watch' || props.watch.status === 'ready' && connectionReady &&
       (!props.watchConnection || props.watchConnection.accountIds.includes(entry.selection.id)));
   const renaming = form !== null && form !== 'add' && form.kind === 'rename';
-  const accessibleIdentity = (entry: (typeof entries)[number]) => {
+  const publishEntry = (entry: AccountEntry, render: (mayShow: (address: string) => boolean) => React.ReactNode) =>
+    p2mrAddressChain(entry.address) ? <AccountAddressPublication key={entry.identity} entry={entry} wallet={props} render={render} /> :
+      <React.Fragment key={entry.identity}>{render(address => !p2mrAddressChain(address))}</React.Fragment>;
+  const accessibleIdentity = (entry: AccountEntry, mayShow: (address: string) => boolean) => {
     if (entry.kind === 'watch') {
       const account = props.watch.accounts.find(value => value.id === entry.selection.id)!;
       const grouped = new Map<string, ReturnType<typeof getNetwork>[]>();
       for (const [id, address] of Object.entries(account.addresses)) {
-        if (address === undefined) continue;
+        if (address === undefined || !mayShow(address)) continue;
         const networks = grouped.get(address) ?? [];
         networks.push(getNetwork(id as Parameters<typeof getNetwork>[0], props.watch.utxoNetworks));
         grouped.set(address, networks);
@@ -83,7 +114,7 @@ export function WalletAccounts(props: WalletAccountsProps) {
     }
     const kind = entry.kind === 'hd' ? t('mobile.accounts.phrase') : entry.kind === 'imported' ? t('mobile.shellViews.walletAccounts.importedKey')
       : entry.kind === 'smart' ? t('smartAccountHub.menuEntry') : entry.kind === 'ledger' ? t('mobile.accounts.ledger') : t('mobile.shellViews.walletAccounts.trezorHardwareWallet');
-    return t('mobile.shellViews.accounts.walletIdentity', { name: entry.name, kind, address: entry.address });
+    return t('mobile.shellViews.accounts.walletIdentity', { name: entry.name, kind, address: mayShow(entry.address) ? entry.address : '' });
   };
   return <SafeAreaView edges={['top', 'bottom']} style={s.safe}><KeyboardAvoidingView style={s.safe} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' && renaming ? 'height' : undefined}>
     {form === 'add' ? <AddWatchAccount utxoNetworks={props.watch.utxoNetworks} networkSettings={props.networkSettings} onNetworksChanged={props.onNetworksChanged} availableNetworks={props.availableWatchNetworks} onAdd={props.onAdd} onCancel={() => setForm(null)} /> : <Screen footer={form ? <Button title={form.kind === 'rename' ? t('mobile.accounts.saveName') : t('mobile.shellViews.walletAccounts.removeWatchAccount')} disabled={!canManageWatch || form.kind === 'rename' && !name.trim()} onPress={() => void run(() => form.kind === 'rename' ? props.onRename(form.id, name) : props.onRemove(form.id))} /> : undefined}>
@@ -92,12 +123,13 @@ export function WalletAccounts(props: WalletAccountsProps) {
       {unavailable && <><Notice title={t('mobile.shellViews.walletAccounts.watchAccountsUnavailable')} body={t('mobile.shellViews.walletAccounts.yourSavedWatchDataHasBeenPreservedReopen')} tone="amber" /><Button title={t('mobile.shellViews.walletAccounts.reopenWatchAccounts')} disabled={busy || props.watch.busy || opening} variant="secondary" onPress={() => void run(props.onRetry)} /></>}
       {form && typeof form !== 'string' ? <>
         <Notice title={form.name} body={form.kind === 'remove' ? t('mobile.shellViews.walletAccounts.thisRemovesTheWatchAccountFromThisDevice') : t('mobile.shellViews.walletAccounts.namesAreSavedOnThisDeviceAndDo')} />
-        <Text selectable style={s.address}>{form.address}</Text>
+        {entries.filter(entry => entry.kind === 'watch' && entry.selection.id === form.id).map(entry => publishEntry(entry, mayShow =>
+          mayShow(entry.address) && <Text selectable style={s.address}>{entry.address}</Text>))}
         {form.kind === 'rename' && <><Text style={styles.muted}>{t('mobile.accounts.accountName')}</Text><IdleTextInput accessibilityLabel={t('mobile.shellViews.walletAccounts.watchAccountName')} value={name} onChangeText={setName} editable={!busy} maxLength={40} autoCorrect={false} style={s.input} /></>}
       </> : <>
         <Text style={styles.muted}>{t('mobile.shellViews.walletAccounts.walletAccountsUnlockThroughYourWalletImportedKeys')}</Text>
-        {entries.map((entry) => <Card key={entry.identity} style={s.account}>
-          <IdlePressable accessibilityRole="button" accessibilityLabel={t('mobile.shellViews.accounts.selectIdentity', { identity: accessibleIdentity(entry), selected: entry.identity === selected ? t('mobile.shellViews.accounts.selectedSuffix') : '' })}
+        {entries.map((entry) => publishEntry(entry, mayShow => <Card style={s.account}>
+          <IdlePressable accessibilityRole="button" accessibilityLabel={t('mobile.shellViews.accounts.selectIdentity', { identity: accessibleIdentity(entry, mayShow), selected: entry.identity === selected ? t('mobile.shellViews.accounts.selectedSuffix') : '' })}
             accessibilityState={{ selected: entry.identity === selected, disabled: !canSelect(entry) }}
             disabled={!canSelect(entry)} onPress={() => void run(() => props.onSelect(entry.selection))}>
             <View style={s.row}><Text style={s.name}>{entry.name}</Text>{entry.identity === selected && <Text style={s.selected}>{t('mobile.language.selected')}</Text>}</View>
@@ -106,13 +138,13 @@ export function WalletAccounts(props: WalletAccountsProps) {
               const network = getNetwork(Object.keys(watched.addresses)[0] as Parameters<typeof getNetwork>[0], props.watch.utxoNetworks);
               return network.kind === 'utxo' ? t('mobile.shellViews.accounts.watchNetwork', { network: network.name }) : t('mobile.shellViews.walletAccounts.watchOnlyPublicEvmAddress');
             })()}</Text>
-            <Text selectable style={s.address}>{entry.address}</Text>
+            {mayShow(entry.address) && <Text selectable style={s.address}>{entry.address}</Text>}
           </IdlePressable>
           {entry.selection.kind === 'watch' && <View style={s.actions}>
-            <IconButton label={t('mobile.shellViews.accounts.renameIdentity', { identity: accessibleIdentity(entry) })} icon="edit" disabled={!canManageWatch} onPress={() => { setName(entry.name); setForm({ kind: 'rename', id: entry.selection.id, name: entry.name, address: entry.address }); setError(''); }} />
-            <IconButton label={t('mobile.shellViews.accounts.removeIdentity', { identity: accessibleIdentity(entry) })} icon="trash" disabled={!canManageWatch} onPress={() => { setForm({ kind: 'remove', id: entry.selection.id, name: entry.name, address: entry.address }); setError(''); }} />
+            <IconButton label={t('mobile.shellViews.accounts.renameIdentity', { identity: accessibleIdentity(entry, mayShow) })} icon="edit" disabled={!canManageWatch} onPress={() => { setName(entry.name); setForm({ kind: 'rename', id: entry.selection.id, name: entry.name }); setError(''); }} />
+            <IconButton label={t('mobile.shellViews.accounts.removeIdentity', { identity: accessibleIdentity(entry, mayShow) })} icon="trash" disabled={!canManageWatch} onPress={() => { setForm({ kind: 'remove', id: entry.selection.id, name: entry.name }); setError(''); }} />
           </View>}
-        </Card>)}
+        </Card>))}
         {props.onManageHd && <Button title={t('mobile.shellViews.walletAccounts.manageWalletAccounts')} variant="secondary" disabled={busy} onPress={props.onManageHd} />}
         {props.onOpenWallet && <Button title={t('mobile.shellViews.app.openWallet')} variant="secondary" disabled={busy} onPress={props.onOpenWallet} />}
         <Button title={t('mobile.welcome.watch')} disabled={!canManageWatch} onPress={() => { setForm('add'); setError(''); }} />

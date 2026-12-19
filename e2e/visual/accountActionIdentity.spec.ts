@@ -144,7 +144,7 @@ async function installPublicClipboardAudit(page: Page, addresses: string[]) {
 }
 
 test('account actions and removal dialogs distinguish duplicate editable labels', async ({}, info) => {
-  expect(process.version).toBe('v26.12.1');
+  expect(process.version).toBe('v26.15.1');
   expect(info.config.workers).toBe(1);
   expect(info.retry).toBe(0);
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -279,7 +279,7 @@ test('account actions and removal dialogs distinguish duplicate editable labels'
         for (const label of LABELS) {
           await openGeneral(en.accountMenu.createNewAccount);
           await page.locator('#account-name-input').fill(label);
-          await page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           await page
             .getByRole('button', { name: en.buttons.ok, exact: true })
             .click();

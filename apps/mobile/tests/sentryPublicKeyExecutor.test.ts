@@ -93,8 +93,8 @@ test('retirement drains the selected executor and erases its owned key before se
   let settled = false;
   const result = derive(
     'operator',
-    'slh-dsa-shake-128s',
-    new Uint8Array(64).fill(7),
+    'bls-basic',
+    new Uint8Array(32).fill(7),
     owner.signal
   );
   const rejection = assert.rejects(
@@ -122,7 +122,7 @@ test('invalid roles, schemes and key buffers cannot load an executor', async () 
   const owner = new AbortController();
   const cases = [
     ['owner', 'bls-basic', new Uint8Array(32)],
-    ['collateral', 'slh-dsa-shake-128s', new Uint8Array(64)],
+    ['collateral', 'bls-basic', new Uint8Array(32)],
     ['operator', 'SLH-DSA-SHA2-128-24', new Uint8Array(64)],
     ['operator', 'bls-basic', new Uint8Array(31)],
     ['operator', 'slh-dsa-shake-128s', new Uint8Array(65).subarray(1)],
@@ -166,7 +166,7 @@ test('only an owned busy error survives lazy derivation and cancellation still t
       if (kind === 'cancelled') owner.abort();
       throw kind === 'forged' ? forged : busy;
     });
-    const work = derive('operator', 'slh-dsa-shake-128s', new Uint8Array(64).fill(9), owner.signal);
+    const work = derive('operator', 'bls-basic', new Uint8Array(32).fill(9), owner.signal);
     if (kind === 'owned') await assert.rejects(work, error => error === busy);
     else await assert.rejects(work, { message: kind === 'cancelled' ? 'CANCELLED' : 'SENTRY_PUBLIC_KEY_VALIDATION_FAILED' });
     assert(captured?.every(value => value === 0));
@@ -188,18 +188,18 @@ test('normal native factory and qualification use the same production deriver', 
   assert.match(native, /createSentryPublicKeyDeriver/);
   assert.match(native, /ensureNativeCryptoReady\(\)\.then/);
   assert.match(native, /@sidhujag\/sysweb3-sentry\/classical-public-key/);
-  assert.match(native, /createSentryShakeExecutor/);
+  assert.doesNotMatch(native, /createSentryShakeExecutor/);
   assert.doesNotMatch(native, /qualification\//);
   assert.match(qualification, /derive: DeriveSentryPublicKey/);
   assert.doesNotMatch(qualification, /createSentryClassicalExecutor/);
   const entry = await source('../qualification/index.tsx');
   assert.match(entry, /createNativeSentryPublicKeyDeriver\(\)/);
   assert.match(entry, /qualifyNativeSentryClassical\([\s\S]*sentryDerive/);
-  assert.match(entry, /qualifyNativeSentryShake\(qualificationLifetime.signal, sentryDerive\)/);
+  assert.match(entry, /qualifyNativeSentryIsolated\(/);
   const bootstrap = entry.indexOf('const provider = await ensureNativeCryptoReady();');
   const classical = entry.indexOf('await check(SENTRY_CLASSICAL_CHECK');
-  const shake = entry.indexOf('await check(SENTRY_SHAKE_CHECK');
+  const isolated = entry.indexOf('await check(SENTRY_ISOLATED_CHECK');
   const storage = entry.indexOf("'open SQLCipher and device key'");
-  assert(bootstrap >= 0 && classical > bootstrap && shake > classical && storage > shake,
+  assert(bootstrap >= 0 && classical > bootstrap && isolated > classical && storage > isolated,
     'both Sentry checks must complete on the ordinary crypto path before custody/storage acceptance');
 });

@@ -2,6 +2,10 @@
 title: Matriz de métodos
 ---
 
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. En zkSYS (5757 y 57057), Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones y para retransmitir transacciones firmadas.
+
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)
+
 Esta referencia resume los métodos públicos orientados a dapps documentados desde el registro de métodos y proveedores actuales de Pali.
 
 ## Métodos de billetera
@@ -28,8 +32,6 @@ Esta referencia resume los métodos públicos orientados a dapps documentados de
 | `wallet_watchAsset` | EVM | Solicitar observación de activo. | Sí |
 | `wallet_addEthereumChain` | EVM | Agregar una cadena EVM. | Sí |
 | `wallet_switchEthereumChain` | EVM | Cambiar cadena EVM. | Sí |
-| `wallet_prepareSmartAccount` | EVM | Crear una cuenta inteligente | Sí |
-| `wallet_sendCalls` | EVM | Enviar una solicitud por lotes EIP-5792. | Sí |
 | `wallet_getCapabilities` | EVM | Leer capacidades de cuenta. | No |
 | `wallet_getCallsStatus` | EVM | Resuelve un batch enviado en estado EIP-5792 + receipts. | No |
 | `wallet_showCallsStatus` | EVM | Muestra el estado del batch en un popup de la wallet. | Sí |
@@ -39,8 +41,8 @@ Esta referencia resume los métodos públicos orientados a dapps documentados de
 | Grupo de métodos | Métodos |
 | --- | --- |
 | Cuentas | `eth_requestAccounts`, `eth_accounts` |
-| Transacciones | `eth_sendTransaction`, `eth_sendRawTransaction`, `eth_call`, `eth_estimateGas` |
-| Firma | `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
+| RPC | `eth_call`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| Aprobación del usuario | `eth_sendTransaction`, `personal_sign`, `eth_signTypedData`, `eth_signTypedData_v3`, `eth_signTypedData_v4` |
 | Red | `eth_chainId`, `net_version`, `eth_changeUTXOEVM` |
 | Datos de cadena | `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_getLogs`, `eth_getProof`, `eth_getStorageAt`, métodos de búsqueda de bloques y transacciones |
 | Datos de nodo | `eth_blockNumber`, `eth_feeHistory`, `eth_gasPrice`, `web3_clientVersion`, `web3_sha3`, `net_listening`, `net_peerCount` |

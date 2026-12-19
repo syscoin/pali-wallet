@@ -292,9 +292,8 @@ it('keeps the final network registration and vault while it has imported account
 });
 
 const sentryRecordForInactiveVault = async () => {
-  const vaultId = await getSentryVaultId(
-    inactiveVault.accounts.HDAccount[0].xpub
-  );
+  const root = inactiveVault.accounts.HDAccount[0];
+  const vaultId = await getSentryVaultId(root.paymentIdentity ?? root.xpub);
   const network = 'testnet' as const;
   const key = `sentry-operator-v1:${vaultId}:${network}`;
   const assertCurrent = () => undefined;
@@ -313,6 +312,16 @@ const sentryRecordForInactiveVault = async () => {
   });
   return { vaultId, network, key, summary, assertCurrent };
 };
+
+it('retains Sentry records for a rotating payment root by stable identity', async () => {
+  inactiveVault.accounts.HDAccount[0].paymentIdentity = 'ab'.repeat(32);
+  await vaultCache.setSlip44Vault(111, inactiveVault);
+  const { key } = await sentryRecordForInactiveVault();
+  await expect(remove()).rejects.toMatchObject({
+    code: 'UTXO_NETWORK_HAS_SENTRY_KEYS',
+  });
+  expect(records[key]).toBeDefined();
+});
 
 it('keeps the last UTXO vault while it owns Sentry keys even if the retiring co-owner is a different chain', async () => {
   const { key } = await sentryRecordForInactiveVault();

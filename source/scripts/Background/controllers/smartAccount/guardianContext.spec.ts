@@ -284,16 +284,10 @@ describe('guardian recovery originating wallet context', () => {
 
   it('does not allow a recovery signing token to authorize an ordinary UserOperation', async () => {
     const prepared = await prepare();
-    await expect(
-      controller.submitSmartAccountExecution(
-        {
-          executionContextId: prepared.executionContextId,
-          signature: '0x1234',
-          userOperation: {},
-        },
-        captureSubmissionGuard(controller)
-      )
-    ).rejects.toMatchObject({ transactionNotBroadcast: true });
+    expect(prepared.executionContextId).toBeTruthy();
+    expect(controller).not.toHaveProperty('submitSmartAccountExecution');
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(sign.mock.calls[0][0]).toBe(prepared.executionContextId);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -328,9 +322,3 @@ describe('guardian recovery originating wallet context', () => {
     }
   );
 });
-
-/** A fixture owner captured at admission, not a permissive omitted guard. */
-function captureSubmissionGuard(controller: any): () => void {
-  const context = controller.infrastructureContext();
-  return () => controller.assertInfrastructureContext(context);
-}

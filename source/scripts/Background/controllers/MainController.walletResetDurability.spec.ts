@@ -43,6 +43,7 @@ import { PaliEvents } from './message-handler/types';
 import { reconcileWalletRecoveryJournal } from './walletRecovery';
 
 const JOURNAL = 'pali-wallet-recovery-journal:v1';
+const FRAME_HISTORY = 'pali.nevm.v1.0x' + 'ab'.repeat(32);
 
 describe('wallet reset durable cleanup', () => {
   let wallet: any;
@@ -89,6 +90,7 @@ describe('wallet reset durable cleanup', () => {
       },
     };
     records = {
+      [FRAME_HISTORY]: 'encrypted Frame payment history',
       'sysweb3-vault': 'synthetic root ciphertext',
       'sysweb3-vault-keys': { salt: 'synthetic salt' },
       'state-vault-57': initialVault,
@@ -240,6 +242,30 @@ describe('wallet reset durable cleanup', () => {
     store.dispatch(setActiveSlip44(57));
     jest.restoreAllMocks();
   });
+
+  it.each(['forget', 'locked reset'])(
+    'removes only owned Frame history on %s',
+    async (reason) => {
+      const keep = {
+        'pali.nevm.v10.preference': 'other version',
+        'pali.nevm.preferences': 'unrelated',
+      };
+      Object.assign(records, keep, {
+        ['pali.nevm.v1.0x' + 'cd'.repeat(32)]: 'another encrypted history',
+      });
+      if (reason === 'forget') {
+        await wallet.forgetWallet('synthetic password');
+      } else {
+        unlocked = false;
+        wallet.keyrings.set('synthetic', wallet.getActiveKeyring());
+        await wallet.resetLockedWallet(
+          await wallet.beginLockedWalletReset(),
+          'ERASE'
+        );
+      }
+      expect(records).toEqual(keep);
+    }
+  );
 
   it('reports a successful forget only after every wallet-owned storage record is removed', async () => {
     await expect(
@@ -657,7 +683,12 @@ describe('wallet reset durable cleanup', () => {
     });
   });
 
-  it.each(['sysweb3-vault', 'sysweb3-vault-keys', 'state-vault-60'])(
+  it.each([
+    'sysweb3-vault',
+    'sysweb3-vault-keys',
+    'state-vault-60',
+    FRAME_HISTORY,
+  ])(
     'restores the complete snapshot when %s deletion applies but loses its acknowledgement',
     async (key) => {
       failRemoval = key;
@@ -676,7 +707,7 @@ describe('wallet reset durable cleanup', () => {
     }
   );
 
-  it.each(['sysweb3-vault', 'state-vault-60', JOURNAL])(
+  it.each(['sysweb3-vault', 'state-vault-60', JOURNAL, FRAME_HISTORY])(
     'rejects a silent no-op removal of %s instead of acknowledging stale data',
     async (key) => {
       noOpRemoval = key;

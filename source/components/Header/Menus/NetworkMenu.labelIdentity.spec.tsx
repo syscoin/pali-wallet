@@ -29,7 +29,7 @@ let mockState: any;
 let mockLanguage: 'en' | 'fr' = 'en';
 const originalFetch = global.fetch;
 const SHARED_LABEL = 'Shared test network';
-const IDS = [5, 11155111] as const;
+const IDS = [57, 5700] as const;
 
 jest.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/home', search: '', hash: '', state: {} }),
@@ -92,14 +92,15 @@ const active: INetwork = {
   slip44: 60,
   label: 'Active control',
   currency: 'eth',
-  url: 'https://active.synthetic.invalid',
+  url: 'https://ethereum-rpc.publicnode.com',
 };
 const choice = (chainId: number, label = SHARED_LABEL): INetwork => ({
   ...active,
   chainId,
   label,
+  url: chainId === 57 ? 'https://rpc.syscoin.org' : 'https://rpc.tanenbaum.io',
   // Deliberately synthetic credential/query values must not become UI identity.
-  url: `https://rpc-user:rpc-password@rpc-${chainId}.synthetic.invalid/private?apiKey=rpc-secret-${chainId}`,
+  explorer: `https://rpc-user:rpc-password@rpc-${chainId}.synthetic.invalid/private?apiKey=rpc-secret-${chainId}`,
   apiUrl: `https://explorer.synthetic.invalid/api?apikey=explorer-secret-${chainId}`,
   key: `registry-secret-${chainId}`,
 });
@@ -138,12 +139,13 @@ beforeEach(() => {
             label: 'UTXO control',
             currency: 'sys',
             url: 'https://utxo.synthetic.invalid',
+            utxoBackendChain: 'main',
           },
         },
         ethereum: {
           1: active,
-          5: choice(5),
-          11155111: choice(11155111),
+          57: choice(57),
+          5700: choice(5700),
         },
       },
     },
@@ -201,12 +203,12 @@ const reachWithKeys = async (
 };
 
 it('keeps distinct-label choices unchanged and dispatches the exact chosen configuration', async () => {
-  const first = choice(5, 'Goerli control');
-  const second = choice(11155111, 'Sepolia control');
+  const first = choice(57, 'NEVM control');
+  const second = choice(5700, 'NEVM test control');
   mockState.vaultGlobal.networks.ethereum = {
     1: active,
-    5: first,
-    11155111: second,
+    57: first,
+    5700: second,
   };
   const { user, group } = await openMenu();
   expect(group).not.toHaveTextContent('EVM · Chain');
@@ -255,10 +257,10 @@ it('gives same-label same-glyph choices distinct visible and accessible chain id
 });
 
 it.each([
-  ['pointer', 5],
-  ['pointer', 11155111],
-  ['keyboard', 5],
-  ['keyboard', 11155111],
+  ['pointer', 57],
+  ['pointer', 5700],
+  ['keyboard', 57],
+  ['keyboard', 5700],
 ] as const)(
   'selects exact same-label chain %s/%s through the actual native menu',
   async (method, chainId) => {
@@ -289,7 +291,7 @@ it('cancels by native Escape and returns focus without switching or granting', a
     user,
     menu,
     within(group).getByRole('menuitem', {
-      name: identity(11155111),
+      name: identity(5700),
     })
   );
   await user.keyboard('{Escape}');
@@ -300,15 +302,15 @@ it('cancels by native Escape and returns focus without switching or granting', a
 });
 
 it('retains the exact current no-op and another same-label choice remains switchable', async () => {
-  const current = mockState.vaultGlobal.networks.ethereum[5];
-  const other = mockState.vaultGlobal.networks.ethereum[11155111];
+  const current = mockState.vaultGlobal.networks.ethereum[57];
+  const other = mockState.vaultGlobal.networks.ethereum[5700];
   mockState.vault.activeNetwork = current;
   const { user, group, trigger } = await openMenu();
   const currentRow = within(group).getByRole('menuitem', {
-    name: identity(5),
+    name: identity(57),
   });
   const otherRow = within(group).getByRole('menuitem', {
-    name: identity(11155111),
+    name: identity(5700),
   });
   expect(currentRow).toHaveAttribute('aria-current', 'true');
   expect(otherRow).not.toHaveAttribute('aria-current');
@@ -321,7 +323,7 @@ it('retains the exact current no-op and another same-label choice remains switch
   await user.click(
     within(screen.getByRole('group', { name: familyName() })).getByRole(
       'menuitem',
-      { name: identity(11155111) }
+      { name: identity(5700) }
     )
   );
   expect(mockEmitter).toHaveBeenCalledTimes(1);
@@ -356,9 +358,9 @@ it('keeps switching choices disabled and excluded from native keyboard traversal
 it('removes only unnecessary identity lines after a real registry reducer edit', async () => {
   const { view, group } = await openMenu();
   const selected = mockState.vault.activeNetwork;
-  const replacement = choice(11155111, 'Distinct after edit');
+  const replacement = choice(5700, 'Distinct after edit');
   expect(
-    within(group).getByRole('menuitem', { name: identity(5) })
+    within(group).getByRole('menuitem', { name: identity(57) })
   ).toBeTruthy();
   mockState.vaultGlobal = vaultGlobalReducer(
     mockState.vaultGlobal,
@@ -378,9 +380,7 @@ it('removes only unnecessary identity lines after a real registry reducer edit',
   ).toBeTruthy();
   expect(updatedGroup).not.toHaveTextContent('EVM · Chain');
   expect(mockState.vault.activeNetwork).toBe(selected);
-  expect(mockState.vaultGlobal.networks.ethereum[11155111]).toEqual(
-    replacement
-  );
+  expect(mockState.vaultGlobal.networks.ethereum[5700]).toEqual(replacement);
   expect(mockEmitter).not.toHaveBeenCalled();
 });
 
@@ -398,10 +398,7 @@ it('uses the existing French chain-number catalog in visible and accessible iden
 });
 
 it('leaves labels repeated only across separate family groups unchanged', async () => {
-  mockState.vaultGlobal.networks.ethereum[11155111] = choice(
-    11155111,
-    'Other EVM'
-  );
+  mockState.vaultGlobal.networks.ethereum[5700] = choice(5700, 'Other EVM');
   mockState.vaultGlobal.networks.syscoin[57].label = SHARED_LABEL;
   const { user, menu, group } = await openMenu();
   expect(

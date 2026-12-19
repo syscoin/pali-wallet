@@ -14,6 +14,7 @@ import {
 import React from 'react';
 import { Provider } from 'react-redux';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import MainController from 'scripts/Background/controllers/MainController';
 import { loadState, walletPersistenceGate } from 'state/paliStorage';
 import store, { persistCommittedWalletState } from 'state/store';
@@ -117,16 +118,18 @@ const source: INetwork = {
 };
 const target: INetwork = {
   ...source,
-  chainId: 31337,
+  chainId: 5757,
   label: 'Original inactive chain',
   url: 'https://original.synthetic.invalid',
   default: false,
 };
-const proposal = { ...target, url: 'https://old-editor.synthetic.invalid' };
+const officialRpc = createExtensionEvmNetworks()[5757].url;
+const proposal = { ...target, url: new URL(officialRpc).href };
 const replacement = {
   ...target,
   label: 'Newly approved replacement',
-  url: 'https://replacement.synthetic.invalid',
+  url: officialRpc,
+  coingeckoId: 'syscoin',
 };
 const mockLocation = {
   pathname: '/settings/networks/custom-rpc',
@@ -143,7 +146,7 @@ const mockLocation = {
 };
 let wallet: any;
 let records: Record<string, any>;
-const liveTarget = () => store.getState().vaultGlobal.networks.ethereum[31337];
+const liveTarget = () => store.getState().vaultGlobal.networks.ethereum[5757];
 const deferred = () => {
   let resolve!: (value: INetwork) => void;
   const promise = new Promise<INetwork>((done) => (resolve = done));
@@ -202,7 +205,7 @@ beforeEach(async () => {
   );
   store.dispatch(setActiveSlip44(60));
   store.dispatch(
-    setNetworks({ ethereum: { 1: source, 31337: target }, syscoin: {} })
+    setNetworks({ ethereum: { 1: source, 5757: target }, syscoin: {} })
   );
   wallet = Object.create(MainController.prototype);
   wallet.walletStateGeneration = 0;
@@ -268,7 +271,7 @@ it('saves a healthy current EVM edit through the real durable registry path', as
   await submitEdit();
   await waitFor(() => expect(mockAlert.success).toHaveBeenCalledTimes(1));
   expect(liveTarget()).toMatchObject(proposal);
-  expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+  expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
     liveTarget()
   );
 });
@@ -300,7 +303,7 @@ it.each(['edit', 'remove and re-add'])(
       }
     });
     expect(liveTarget()).toMatchObject(replacement);
-    expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+    expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
       liveTarget()
     );
     await act(async () => validation.resolve(proposal));
@@ -309,7 +312,7 @@ it.each(['edit', 'remove and re-add'])(
     );
     expect({
       live: liveTarget(),
-      saved: (await loadState()).vaultGlobal.networks.ethereum[31337],
+      saved: (await loadState()).vaultGlobal.networks.ethereum[5757],
     }).toEqual({
       live: replacement,
       saved: replacement,
@@ -343,15 +346,15 @@ it('refreshes a replaced registration before submitting and permits a fresh save
   expect(liveTarget()).toEqual(replacement);
 
   fireEvent.change(input, {
-    target: { value: 'https://fresh-editor.synthetic.invalid' },
+    target: { value: proposal.url },
   });
   fireEvent.submit(view.container.querySelector('form')!);
   await waitFor(() => expect(mockAlert.success).toHaveBeenCalledTimes(1));
   expect(liveTarget()).toMatchObject({
     label: replacement.label,
-    url: 'https://fresh-editor.synthetic.invalid',
+    url: proposal.url,
   });
-  expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+  expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
     liveTarget()
   );
 });
@@ -415,7 +418,7 @@ it('keeps drafts bound to the refreshed predecessor after a conflict', async () 
   );
   reopened.unmount();
   await wallet.editCustomRpc(
-    target,
+    proposal,
     networkRegistrationFingerprint(liveTarget())
   );
   await act(async () => {
@@ -426,7 +429,7 @@ it('keeps drafts bound to the refreshed predecessor after a conflict', async () 
     );
   });
   expect(screen.getByPlaceholderText('settings.rpcUrlPlaceholder')).toHaveValue(
-    target.url
+    proposal.url
   );
 });
 
@@ -481,7 +484,7 @@ it('does not reapply a restored old-registration draft after an account round tr
   expect({
     restoredUrl,
     live: liveTarget(),
-    saved: (await loadState()).vaultGlobal.networks.ethereum[31337],
+    saved: (await loadState()).vaultGlobal.networks.ethereum[5757],
   }).toMatchObject({
     restoredUrl: replacement.url,
     live: replacement,
@@ -531,7 +534,7 @@ it('rejects an edit delivered to the background after the UI check and refreshes
     'settings.networkChangedRetry'
   );
   expect(liveTarget()).toEqual(replacement);
-  expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
+  expect((await loadState()).vaultGlobal.networks.ethereum[5757]).toEqual(
     replacement
   );
   expect(screen.getByPlaceholderText('settings.rpcUrlPlaceholder')).toHaveValue(
@@ -544,7 +547,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
   '%s background edit intent',
   (family) => {
     const isUtxo = family === INetworkType.Syscoin;
-    const chainId = isUtxo ? 5700 : 31337;
+    const chainId = isUtxo ? 5700 : 5757;
     const prepare = async () => {
       const registration = {
         ...target,
@@ -634,11 +637,11 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
             ethereum: {
               1: source,
               ...(family === INetworkType.Ethereum
-                ? { 31337: registration }
+                ? { 5757: registration }
                 : {}),
             },
             syscoin:
-              family === INetworkType.Syscoin ? { 31337: registration } : {},
+              family === INetworkType.Syscoin ? { 5757: registration } : {},
           })
         );
         await persistCommittedWalletState(true);

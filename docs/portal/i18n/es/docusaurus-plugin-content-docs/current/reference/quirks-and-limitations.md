@@ -21,27 +21,16 @@ Esta página documenta comportamiento que las dapps deben tener en cuenta.
 
 ## Estado EIP-5792
 
-- `wallet_sendCalls` está implementado.
 - `wallet_getCapabilities` está implementado.
 - `wallet_getCallsStatus` está implementado; los ids de bundle desconocidos fallan con el error `5730`.
 - `wallet_showCallsStatus` está implementado y muestra el estado del batch en un popup de la wallet.
-
-## Atomicidad
-
-- El usuario aprueba o rechaza el lote completo; no puede deseleccionar llamadas individuales. Una cuenta inteligente Pali puede ejecutar el lote en una sola ejecución.
-- Las llamadas por lotes de EOA regulares son envíos secuenciales de billetera y no deben tratarse como verdadera ejecución atómica.
 
 ## Suscripciones
 
 `eth_subscribe` y `eth_unsubscribe` no están admitidos. Usa un proveedor RPC WebSocket dedicado para suscripciones de cadena en tiempo real.
 
-## Cuentas inteligentes
-
-- La red debe admitir la fábrica y los módulos que necesita la cuenta.
-- `wallet_sendCalls` no admite el despliegue de contratos.
-- `policyText` es metadato de billetera y texto mostrado, no aplicación on-chain.
-- El modo sponsor requerido depende de disponibilidad del servicio sponsor y validación de prueba.
-
 ## Iframes
 
 Pali inyecta proveedores en páginas de nivel superior, no en iframes.
+
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

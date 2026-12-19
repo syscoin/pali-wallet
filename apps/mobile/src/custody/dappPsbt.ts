@@ -1,3 +1,8 @@
+import { equalBytes } from '../../../../source/utils/syscoinPsbtValues.ts';
+import { isP2MRScript } from '../../../../source/utils/p2mrPaymentPsbt.ts';
+import { p2mrPaymentNetwork } from '../../../../source/utils/syscoinPsbtReview.ts';
+import { isP2MRPaymentAddress } from '../core/utxoAddresses.ts';
+import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { preparePsbtApproval, psbtAssetMetadataUrl, type PreparedPsbtApproval, type PsbtApprovalHost } from '../../../../source/wallet/psbtApprovals.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import { isSentryTransactionVersion } from '../../../../source/wallet/sentryFeeAuthorizations.ts';
@@ -15,12 +20,13 @@ import type { NativeSentryApprovals } from './sentryApprovals.ts';
 type Ports = Readonly<{
   network: UtxoNetwork;
   scope: UtxoSignedScope;
+  paymentFundingAddress?: string;
   session: UtxoRecordSession;
   sdk: PsbtApprovalHost['sdk'];
   records: UtxoSignedRecords;
   fetch: typeof globalThis.fetch;
   collateral: ReturnType<typeof createNativeSentryCollateral> | null;
-  sentry: NativeSentryApprovals['operations'] | null;
+  sentry: Pick<NativeSentryApprovals['operations'], 'prepareFeePsbt' | 'getFeeParents' | 'reviewFeePsbt' | 'beginFeeSigning'> | null;
 }>;
 
 /** Captured custody ports feed the same external-PSBT engine as the extension. */
@@ -46,8 +52,8 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
     prepared?.dispose();
   };
   lifetime.addEventListener('abort', dispose, { once: true });
-  const verifyEndpoint = (signal: AbortSignal, current: () => void) =>
-    verifySavedUtxoEndpoint(network, { fetch: ports.fetch, timeoutMs: 10_000 }, signal, current);
+  const verifyEndpoint = (signal: AbortSignal, current: () => void, retryNetworkFailure = false) =>
+    verifySavedUtxoEndpoint(network, { fetch: ports.fetch, timeoutMs: 10_000, retryNetworkFailure }, signal, current);
   const sender: PsbtApprovalHost['sdk'] = {
     decodeRawTransaction: (...args) => sdk.decodeRawTransaction(...args),
     signPSBT: (...args) => sdk.signPSBT(...args),
@@ -55,30 +61,51 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       ...authority,
       async prepare(candidate) {
         await authority.prepare(candidate);
-        await verifyEndpoint(authority.signal, authority.assertCurrent);
+        // Retry a transient identity read within this admission, never the signed POST.
+        await verifyEndpoint(authority.signal, authority.assertCurrent, true);
         authority.assertCurrent();
       },
     }),
   };
-  const assertUnprotected: PsbtApprovalHost['assertUnprotected'] = async (resolve, current) => {
+  const assertUnprotected: PsbtApprovalHost['assertUnprotected'] = async (resolve, current, authorizedCollateralInput) => {
     check(); current();
     if (!collateral) return;
     const reservations = await collateral.registry.getSentryCollateralReservations(collateral.scope);
     check(); current();
     const protectedSet = new Set(reservations.map(item => `${item.txid}:${item.vout}`));
-    if (utxoInputOutpoints(resolve().txInputs).some(point => protectedSet.has(point)))
+    const authorized = authorizedCollateralInput && `${authorizedCollateralInput.txid}:${authorizedCollateralInput.vout}`;
+    if (utxoInputOutpoints(resolve().txInputs).some(point => point !== authorized && protectedSet.has(point)))
       throw new Error('PSBT_PROTECTED_COLLATERAL');
   };
   let feeAuthorization: string | undefined;
   const transactionHex = (psbt: Parameters<PsbtApprovalHost['fee']['verify']>[0]) => Buffer.from(psbt.data.globalMap.unsignedTx.toBuffer()).toString('hex');
+  const feeGrant = (hex: string) => {
+    check();
+    if (request.method !== 'sys_sign' || !ports.sentry) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+    const id = ports.sentry.prepareFeePsbt(hex, request.origin);
+    if (feeAuthorization !== undefined && feeAuthorization !== id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+    feeAuthorization = id;
+    return { id, sentry: ports.sentry };
+  };
   const host: PsbtApprovalHost = {
+    ledger: scope.account.type === 'Ledger',
     network: scope.network,
+    paymentAddress: scope.account.address,
     sdk: sender,
     assertCurrent: check,
     assertSoftwareSpend(inputs, outputs) {
       check();
-      if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor')
-        assertUtxoSoftwareSpend(scope.network, [...inputs, ...outputs.map(output => output.script)]);
+      if (scope.account.type !== 'Ledger' && scope.account.type !== 'Trezor') {
+        const selectedPayment = ((scope.account.type === 'Imported' && scope.account.xpub === scope.account.address) ||
+          (scope.account.type === 'HDAccount' && ports.paymentFundingAddress === scope.account.address) ||
+          (scope.account.xpub.startsWith('p2mrw1:') && p2mrPaymentNetwork(network) === 'regtest')) &&
+          isP2MRPaymentAddress(scope.account.address, network)
+          ? syscoinUtils.bitcoinjs.address.toOutputScript(scope.account.address, network.addressNetwork) : undefined;
+        const ordinaryInputs = inputs.filter(script => !selectedPayment || !equalBytes(script, selectedPayment));
+        const ordinaryOutputs = outputs.map(output => output.script).filter(script => !p2mrPaymentNetwork(network) || !isP2MRScript(script));
+        assertUtxoSoftwareSpend(scope.network, [...ordinaryInputs, ...ordinaryOutputs]);
+        if (ports.paymentFundingAddress && ordinaryInputs.length) throw new Error('PSBT_UNEXPECTED_FUNDING_ADDRESS');
+      }
     },
     async withRead(current, signal, operation) {
       const controller = new AbortController();
@@ -88,7 +115,9 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       const owned = () => { check(); current(); if (signal.aborted || controller.signal.aborted) throw new Error('CONTEXT_CHANGED'); };
       try {
         owned(); await verifyEndpoint(controller.signal, owned);
-        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: scope.network.url, xpub: scope.account.xpub, address: scope.account.address }, controller.signal, owned, ports.fetch);
+        const read = createOwnedUtxoBlockbookRead({ kind: 'wallet', url: scope.network.url,
+          xpub: scope.account.xpub, address: scope.account.address,
+          ...(ports.paymentFundingAddress && { paymentNetwork: p2mrPaymentNetwork(network) }) }, controller.signal, owned, ports.fetch);
         const result = await operation(read); owned(); return result;
       } finally { signal.removeEventListener('abort', abort); lifetime.removeEventListener('abort', abort); controller.abort(); }
     },
@@ -112,20 +141,21 @@ export async function prepareNativeDappPsbt(request: NativePsbtRequest, lifetime
       return collateral ? collateral.registry.withSentryCollateralSignatureRelease(collateral.scope, operation) : operation(() => undefined);
     },
     fee: {
+      getParents(hex) {
+        const { id, sentry } = feeGrant(hex);
+        return sentry.getFeeParents(id, hex);
+      },
       async verify(psbt, capability, current, signal) {
         check(); current();
         if (capability !== null && capability !== undefined) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
         if (!isSentryTransactionVersion(psbt.version)) return null;
-        if (request.method !== 'sys_sign' || !ports.sentry) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
         const hex = transactionHex(psbt);
-        const id = ports.sentry.prepareFeePsbt(hex, request.origin);
-        if (feeAuthorization !== undefined && feeAuthorization !== id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
-        feeAuthorization = id;
+        const { id, sentry } = feeGrant(hex);
         const controller = new AbortController(), abort = () => controller.abort();
         signal.addEventListener('abort', abort, { once: true });
         lifetime.addEventListener('abort', abort, { once: true });
         const owned = () => { check(); current(); if (signal.aborted || controller.signal.aborted) throw new Error('CONTEXT_CHANGED'); };
-        try { owned(); return await ports.sentry.reviewFeePsbt(id, hex, { assertCurrent: owned, signal: controller.signal }); }
+        try { owned(); return await sentry.reviewFeePsbt(id, hex, { assertCurrent: owned, signal: controller.signal }); }
         finally { signal.removeEventListener('abort', abort); lifetime.removeEventListener('abort', abort); controller.abort(); }
       },
       acquire(psbt, capability, current) {

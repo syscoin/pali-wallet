@@ -30,8 +30,6 @@ jest.mock('state/store', () => ({
   }),
 }));
 
-import { smartAccountAddressFixture } from 'tests/fixtures/smartAccountAddress';
-
 import { attachImportedRecoveryCryptoFixture } from '../../../../tests/fixtures/importedRecoveryCrypto';
 import store, { persistAccountCreation } from 'state/store';
 import { KeyringAccountType } from 'types/network';
@@ -40,24 +38,6 @@ import MainController from './MainController';
 
 const flows: [string, any[], string, KeyringAccountType][] = [
   ['createAccount', ['account'], 'addNewAccount', KeyringAccountType.HDAccount],
-  [
-    'createAccount',
-    ['smart', KeyringAccountType.SmartAccount],
-    'createSmartAccount',
-    KeyringAccountType.SmartAccount,
-  ],
-  [
-    'createSmartAccount',
-    [{ label: 'smart' }],
-    'createSmartAccount',
-    KeyringAccountType.SmartAccount,
-  ],
-  [
-    'createSmartAccountRecord',
-    [{ label: 'smart' }],
-    'createSmartAccount',
-    KeyringAccountType.SmartAccount,
-  ],
   [
     'importAccountFromPrivateKey',
     ['synthetic-test-key'],
@@ -122,15 +102,25 @@ describe('account mutation wallet setup reservation', () => {
     wallet.getActiveKeyring = jest.fn(() => keyring);
     wallet.saveWalletState = jest.fn(async () => undefined);
     wallet.getLatestUpdateForCurrentAccount = jest.fn(async () => undefined);
-    wallet.smartAccount = {
-      captureSmartAccountBootstrap: (assertCurrent: () => void) => ({
-        assertCurrent,
-        deriveAccount: jest.fn(),
-      }),
-    };
   });
 
   afterEach(() => jest.useRealTimers());
+
+  it('rejects both retired smart account creation paths without deriving a key', async () => {
+    await expect(
+      wallet.createAccount('smart', KeyringAccountType.SmartAccount)
+    ).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
+    await expect(
+      wallet.createSmartAccount({ label: 'smart' })
+    ).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
+    expect(wallet.createSmartAccountRecord).toBeUndefined();
+    expect(keyring.createSmartAccount).not.toHaveBeenCalled();
+    expect(persistAccountCreation).not.toHaveBeenCalled();
+  });
 
   it.each(flows)(
     'blocks %s during setup and permits normal mutation afterward',
@@ -147,8 +137,6 @@ describe('account mutation wallet setup reservation', () => {
       const expected =
         sdkMethod === 'importAccount'
           ? { ...account, isImported: true, xprv: 'encrypted-fixture' }
-          : sdkMethod === 'createSmartAccount'
-          ? { ...account, ...smartAccountAddressFixture().account }
           : account;
       keyring[sdkMethod].mockResolvedValueOnce(expected);
       await expect(wallet[method](...args)).resolves.toEqual(expected);

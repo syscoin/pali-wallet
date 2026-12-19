@@ -48,6 +48,11 @@ const throttledOrigins = new Map<
 >();
 const IDLE_EXPIRY_MS = 60_000;
 
+export function isUtxoOriginPaced(origin: string) {
+  const state = throttledOrigins.get(origin);
+  return state !== undefined && Date.now() < state.expires;
+}
+
 function observeFundingRateLimit(url: string, retryAt: number) {
   const now = Date.now();
   for (const [origin, state] of throttledOrigins) {

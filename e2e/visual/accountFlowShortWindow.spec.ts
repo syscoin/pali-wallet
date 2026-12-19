@@ -79,22 +79,23 @@ test('account label validation remains visible at short heights', async ({}, inf
       viewport: { width: 400, height: 620 },
     });
     const page = wallet.page;
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
-    await wallet.ensureOnHome();
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     for (const height of [360, 480, 620]) {
       await page.setViewportSize({ width: 400, height });
       await wallet.gotoRoute('#/home');
       await wallet.gotoRoute('#/settings/manage-accounts');
       await page
-        .locator('[data-navigation-scroll="settings-manage-accounts"] li')
-        .first()
-        .getByRole('button')
-        .first()
+        .getByRole('button', {
+          name: `${en.buttons.edit}: SYS-T 1 (${utxo.userAddress})`,
+          exact: true,
+        })
         .click();
       const label = page.getByPlaceholder(en.settings.accountLabel);
       await wheelTo(page, label);
@@ -151,13 +152,14 @@ test('backup and private-key errors remain readable without exporting secrets', 
       viewport: { width: 400, height: 620 },
     });
     const page = wallet.page;
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
-    await wallet.ensureOnHome();
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     await page.evaluate(() => {
       const send = chrome.runtime.sendMessage.bind(chrome.runtime);
       chrome.runtime.sendMessage = ((...args: any[]) => {
@@ -259,6 +261,7 @@ test('account management retains access to the last row in short windows', async
     for (let n = 0; n < 5; n++) {
       await wallet.gotoRoute('#/settings/account/new');
       await page.locator('#account-name-input').fill('Layout Account ' + n);
+      await wallet.selectLegacyPayment(n);
       await page.locator('#create-btn').click();
       await page.getByRole('button', { name: 'Ok', exact: true }).click();
       await wallet.ensureOnHome();
@@ -354,7 +357,7 @@ test('account creation errors keep the action and error exposed in short windows
         if (
           request?.type === 'CONTROLLER_ACTION' &&
           request.data?.methods?.[0] === 'wallet' &&
-          request.data.methods[1] === 'createAccount'
+          request.data.methods[1] === 'restoreLegacySyscoinAccount'
         ) {
           const result = { error: message };
           if (typeof callback === 'function') {
@@ -371,6 +374,7 @@ test('account creation errors keep the action and error exposed in short windows
       await wallet.gotoRoute('#/home');
       await wallet.gotoRoute('#/settings/account/new');
       await page.locator('#account-name-input').fill('Layout test account');
+      await wallet.selectLegacyPayment(0);
       const action = page.locator('#create-btn');
       await wheelTo(page, action);
       await action.click();

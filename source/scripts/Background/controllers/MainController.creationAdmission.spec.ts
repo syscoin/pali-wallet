@@ -39,6 +39,29 @@ describe('durable new-wallet admission', () => {
     });
   });
 
+  it.each([
+    ['local confirmation', true, true, true],
+    ['normal import', false, true, false],
+    ['different phrase', true, false, false],
+  ])(
+    'admits only a generated seed for compact signing: %s',
+    async (_, created, matches, eligible) => {
+      const seed = Array(12).fill('synthetic').join(' ');
+      wallet.getActiveKeyring = () => ({ createNewSeed: () => seed });
+      const generated = wallet.createNewSeed(12);
+      await wallet.createWallet(
+        'password',
+        matches ? generated : 'other',
+        created
+      );
+      const origin = wallet.createWalletExclusive.mock.calls[0][2];
+      expect(typeof origin === 'function').toBe(eligible);
+      records = {};
+      await wallet.createWallet('password', generated, true);
+      expect(wallet.createWalletExclusive.mock.calls[1][2]).toBeUndefined();
+    }
+  );
+
   it('refuses a stale onboarding document after another creation completed', async () => {
     await wallet.createWallet('first password', 'first seed');
     const committed = JSON.stringify(records);

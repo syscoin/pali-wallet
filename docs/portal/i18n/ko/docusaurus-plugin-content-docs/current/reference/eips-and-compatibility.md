@@ -2,8 +2,6 @@
 title: EIP 및 호환성
 ---
 
-Pali는 실제 dapp이 사용하는 wallet standard를 지원하면서 UTXO 및 스마트 계정 기능를 추가하는 것을 목표로 합니다.
-
 ## EVM wallet standard
 
 | Standard | Pali support |
@@ -15,8 +13,7 @@ Pali는 실제 dapp이 사용하는 wallet standard를 지원하면서 UTXO 및 
 | EIP-2255 | Wallet permission method. |
 | EIP-3085 | `wallet_addEthereumChain`. |
 | EIP-3326 | `wallet_switchEthereumChain`. |
-| EIP-5792 | `wallet_sendCalls`, `wallet_getCapabilities`, status compatibility method. |
-| EIP-712 | `eth_signTypedData_v4` 및 관련 method를 통한 typed data signing. |
+| EIP-5792 | `wallet_getCapabilities`, `wallet_getCallsStatus`, `wallet_showCallsStatus` |
 | EIP-747 | `wallet_watchAsset`. |
 
 ## MetaMask compatibility
@@ -31,5 +28,6 @@ Pali는 UTXO/Syscoin flow용 `window.pali`를 추가합니다. 이러한 method�
 
 - EVM subscription은 extension provider에서 지원되지 않습니다.
 - `wallet_getCallsStatus`와 `wallet_showCallsStatus`는 EIP-5792에 따라 구현되어 있습니다.
-- EOA `wallet_sendCalls` execution은 순차적이며, 진정한 on-chain atomicity가 아닙니다.
 - UTXO 및 EVM network family는 provider surface와 wallet state로 분리됩니다.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

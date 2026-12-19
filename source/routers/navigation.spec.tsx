@@ -51,9 +51,12 @@ jest.mock('pages/Transactions/SignEth', () => ({
   __esModule: true,
   default: () => <span>Sign fixture</span>,
 }));
-jest.mock('pages/Settings/SmartAccountPolicy', () => ({
+jest.mock('pages/Send/CallsStatus', () => ({
+  CallsStatus: () => <span>Batch status fixture</span>,
+}));
+jest.mock('pages/Settings/Languages', () => ({
   __esModule: true,
-  default: () => <span>Policy fixture</span>,
+  default: () => <span>Languages fixture</span>,
 }));
 
 const Probe = () => {
@@ -83,7 +86,7 @@ it('opens a protected popup deep link without changing the extension document pa
   window.history.replaceState(
     null,
     '',
-    '/app.html#/settings/account/smart-account-policy?tab=limits'
+    '/app.html#/settings/languages?tab=limits'
   );
   render(
     <HashRouter useTransitions={false}>
@@ -91,8 +94,8 @@ it('opens a protected popup deep link without changing the extension document pa
       <Router />
     </HashRouter>
   );
-  await screen.findByText('Policy fixture');
-  expect(location().pathname).toBe('/settings/account/smart-account-policy');
+  await screen.findByText('Languages fixture');
+  expect(location().pathname).toBe('/settings/languages');
   expect(location().search).toBe('?tab=limits');
   expect(window.location.pathname).toBe('/app.html');
 });
@@ -100,6 +103,7 @@ it('opens a protected popup deep link without changing the extension document pa
 it.each([
   ['connect-wallet', 'Connect fixture'],
   ['tx/ethSign', 'Sign fixture'],
+  ['tx/calls-status', 'Batch status fixture'],
 ])(
   'opens external %s and preserves encoded approval data',
   async (route, label) => {
@@ -126,6 +130,28 @@ it('keeps the requested external route and data while routing a locked wallet to
   expect(saved.get('externalRoute')).toBe('tx/ethSign');
   expect(saved.get('data')).toBe(data);
 });
+
+it.each([true, false])(
+  'dismisses a retired batch link without signing or prompting for login (unlocked=%s)',
+  async (unlocked) => {
+    mockUnlocked = unlocked;
+    const close = jest
+      .spyOn(window, 'close')
+      .mockImplementation(() => undefined);
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        '/external.html?route=tx/send/calls'
+      );
+      await renderExternal();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(location().pathname).toBe('/external.html');
+    } finally {
+      close.mockRestore();
+    }
+  }
+);
 
 it('closes an already-unlocked external login window exactly once', async () => {
   const close = jest.spyOn(window, 'close').mockImplementation(() => undefined);

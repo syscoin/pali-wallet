@@ -1,5 +1,6 @@
 import { getDefaultUTXONetworks } from '../utils/defaultNetworks';
 
+import { isSupportedSyscoinNetwork } from './syscoinNetworkPolicy';
 import { createUtxoRegistrationPin } from './utxoRegistration';
 
 it('keeps each preset tuple and its declared backend token', () => {
@@ -43,5 +44,26 @@ it('requires an explicit backend token and safe numeric identity', () => {
     expect(() => createUtxoRegistrationPin({ ...valid, ...malformed })).toThrow(
       'Invalid UTXO registration verification'
     );
+  }
+});
+
+it('keeps Tanenbaum available and excludes private SYS networks even with the old build flag', () => {
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1',
+  });
+  try {
+    expect(getDefaultUTXONetworks()[5700].utxoBackendChain).toBe('test');
+    expect(getDefaultUTXONetworks()[31337]).toBeUndefined();
+    expect(
+      isSupportedSyscoinNetwork({
+        kind: 'syscoin',
+        chainId: 31337,
+        slip44: 1,
+        utxoBackendChain: 'regtest',
+      })
+    ).toBe(false);
+  } finally {
+    env.restore();
   }
 });

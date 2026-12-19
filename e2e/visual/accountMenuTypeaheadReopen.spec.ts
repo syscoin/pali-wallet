@@ -183,7 +183,7 @@ for (const dismissal of ['Escape', 'Tab'] as const) {
           exact: true,
         });
       const betaItem = () =>
-        accountItem({ label: BETA_LABEL, address: fixture.secondUtxo.address });
+        accountItem({ label: BETA_LABEL, address: fixture.evmAddresses[1] });
       const expectSelection = async (
         id: number,
         label: string,
@@ -206,13 +206,13 @@ for (const dismissal of ['Escape', 'Tab'] as const) {
         `${dismissal}: create the second account through the normal account menu`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();
           original = (await publicAccounts(page)).active;
           expect(original).toMatchObject({
             id: 0,
             type: 'HDAccount',
-            address: fixture.utxo.userAddress,
+            address: fixture.evmAddresses[0],
           });
           await trigger.click();
           await menu
@@ -223,7 +223,7 @@ for (const dismissal of ['Escape', 'Tab'] as const) {
             .click();
           await expect(page).toHaveURL(/#\/settings\/account\/new$/);
           await page.locator('#account-name-input').fill(BETA_LABEL);
-          await page.locator('#create-btn').click();
+          await wallet!.createLegacyEvmAccount();
           await page.getByRole('button', { name: /^ok$/i }).click();
           await wallet!.ensureOnHome();
           await expect
@@ -233,19 +233,19 @@ for (const dismissal of ['Escape', 'Tab'] as const) {
                 id: 1,
                 type: 'HDAccount',
                 label: BETA_LABEL,
-                address: fixture.secondUtxo.address,
+                address: fixture.evmAddresses[1],
               },
               switching: false,
             });
           baseline = await publicAccounts(page);
-          expect(baseline.storageKey).toBe('state-vault-1');
+          expect(baseline.storageKey).toBe('state-vault-60');
           expect(baseline.liveAccounts).toEqual([
             {
               id: original.id,
               address: original.address,
               label: original.label,
             },
-            { id: 1, address: fixture.secondUtxo.address, label: BETA_LABEL },
+            { id: 1, address: fixture.evmAddresses[1], label: BETA_LABEL },
           ]);
           await expect
             .poll(async () => (await publicAccounts(page)).savedAccounts)
@@ -330,7 +330,7 @@ for (const dismissal of ['Escape', 'Tab'] as const) {
             state: await expectSelection(
               1,
               BETA_LABEL,
-              fixture.secondUtxo.address
+              fixture.evmAddresses[1]
             ),
           };
           await expect(menu).toBeHidden();

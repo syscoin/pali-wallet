@@ -17,6 +17,9 @@ jest.mock('state/store', () => ({
   __esModule: true,
   default: { getState: jest.fn() },
 }));
+jest.mock('utils/evmCallBlacklist', () => ({
+  getBlacklistTargetsForEvmCallWithContractType: async () => [],
+}));
 jest.mock('utils/navigationState', () => ({
   getWalletNavigationScope: () => ({ account: 'owner', network: 'network' }),
 }));
@@ -32,7 +35,9 @@ const { createNativeNetwork } = jest.requireActual(
   '../../apps/mobile/src/custody/networkContext'
 );
 import { webcrypto } from 'crypto';
+import { computeAddress } from 'ethers/transaction';
 
+import { getController } from '../scripts/Background';
 import MainController from '../scripts/Background/controllers/MainController';
 import store from 'state/store';
 import { KeyringAccountType, type INetwork } from 'types/network';
@@ -55,9 +60,24 @@ afterAll(() => {
   else delete (globalThis.crypto as Partial<Crypto>).randomUUID;
 });
 
-const FROM = `0x${'11'.repeat(20)}`;
+const xpub =
+  '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+const FROM = computeAddress(xpub);
 const TO = `0x${'22'.repeat(20)}`;
 const cases = [
+  {
+    name: 'reviewed bridge call',
+    estimate: 50000,
+    fields: {
+      data:
+        '0x095ea7b3' +
+        'cc'.repeat(20).padStart(64, '0') +
+        'a'.padStart(64, '0'),
+    },
+    gas: '60000',
+    maxFee: '7',
+    submit: true,
+  },
   {
     name: 'unfunded native sender',
     estimate: 21000,
@@ -189,18 +209,25 @@ it.each(cases)('shares initial quote policy for $name', async (fixture) => {
     kind: 'evm',
     chainId: String(chainId),
     slip44: 60,
-    rpcUrl: 'https://rpc.invalid',
+    rpcUrl: 'https://ethereum-rpc.publicnode.com',
     symbol: 'ETH',
     decimals: 18,
     testnet: false,
   });
-  const network = { chainId, url: registration.rpcUrl } as INetwork;
+  const network = {
+    chainId,
+    url: registration.rpcUrl,
+    kind: 'ethereum',
+    slip44: 60,
+  } as INetwork;
   (store.getState as jest.Mock).mockReturnValue({
     vault: {
       isBitcoinBased: false,
       activeNetwork: network,
       activeAccount: { type: KeyringAccountType.HDAccount, id: 0 },
-      accounts: { HDAccount: { 0: { address: FROM } } },
+      accounts: {
+        HDAccount: { 0: { address: FROM, xpub, xprv: 'encrypted fixture' } },
+      },
     },
     vaultGlobal: { activeSlip44: 60 },
   });
@@ -236,10 +263,19 @@ it.each(cases)('shares initial quote policy for $name', async (fixture) => {
   const wallet: any = Object.create(MainController.prototype);
   wallet.smartAccount = { assertExpectedExecutionContext: jest.fn() };
   wallet.assertWalletReadyForSigning = jest.fn();
-  wallet.getActiveKeyring = () => ({
-    ethereumTransaction: { web3Provider: provider },
-  });
+  const hash = '0x' + '77'.repeat(32);
+  const send = jest.fn(async () => ({ hash }));
+  const keyring = {
+    ethereumTransaction: {
+      web3Provider: provider,
+      sendFormattedTransaction: send,
+    },
+  };
+  wallet.getActiveKeyring = () => keyring;
+  wallet.sendAndSaveTransaction = jest.fn();
+  jest.mocked(getController).mockReturnValue({ wallet } as any);
   wallet.captureFreshEvmRead = () => ({
+    keyring,
     assertCurrent: jest.fn(),
     overrides: {},
     run: (operation: (rpc: typeof provider) => unknown) => operation(provider),
@@ -303,18 +339,22 @@ it.each(cases)('shares initial quote policy for $name', async (fixture) => {
     value: '0x0',
     ...fixture.fields,
   };
+  const expectedContext = {
+    account: { id: 0, type: KeyringAccountType.HDAccount, address: FROM },
+    chainId,
+    rpcUrl: network.url,
+    slip44: 60,
+    sessionGeneration: 1,
+  };
+  const dappNonceApproval = { nonce: 9, source: 'automatic' };
+  const authorizeDapp = jest.fn(),
+    dappApprovalOwner = {};
   const extension = wallet.reviewDappEvmFee(
     input,
-    {
-      account: { id: 0, type: KeyringAccountType.HDAccount, address: FROM },
-      chainId,
-      rpcUrl: network.url,
-      slip44: 60,
-      sessionGeneration: 1,
-    },
-    { nonce: 9, source: 'automatic' },
-    jest.fn(),
-    {}
+    expectedContext,
+    undefined,
+    authorizeDapp,
+    dappApprovalOwner
   );
   const native = prepareNativeConnectionTransaction(input, {
     gasPolicy: { kind: 'estimate' },
@@ -386,5 +426,44 @@ it.each(cases)('shares initial quote policy for $name', async (fixture) => {
       `0x${BigInt(mobile.transaction.maxPriorityFeePerGas).toString(16)}`
     );
     expect(nativeEstimates[0]).not.toHaveProperty('gasPrice');
+  }
+  if ('submit' in fixture) {
+    const submit = (owner: object) =>
+      wallet.sendAndSaveEthTransaction(
+        ext.transaction,
+        false,
+        undefined,
+        undefined,
+        {
+          genericReviewId: ext.id,
+          dappApprovalOwner: owner,
+          expectedContext,
+          authorizeDapp,
+          dappNonceApproval,
+          submission: { kind: 'transaction' },
+        }
+      );
+    await expect(submit({})).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
+    expect(send).not.toHaveBeenCalled();
+    await expect(submit(dappApprovalOwner)).resolves.toEqual({ hash });
+    expect(send).toHaveBeenCalledWith(
+      ext.transaction,
+      false,
+      expect.objectContaining({
+        mode: 'reviewed-generic',
+        reviewId: ext.id,
+        walletNonce: dappNonceApproval,
+      })
+    );
+    await expect(submit(dappApprovalOwner)).rejects.toMatchObject({
+      transactionNotBroadcast: true,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(extensionEstimates).toEqual([
+      nativeEstimates[0],
+      nativeEstimates[0],
+    ]);
   }
 });

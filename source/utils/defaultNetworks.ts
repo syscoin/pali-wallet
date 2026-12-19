@@ -6,7 +6,7 @@ const utxoKind = 'syscoin' as INetworkType.Syscoin;
 
 type DefaultUtxoNetwork = INetwork & {
   kind: INetworkType.Syscoin;
-  utxoBackendChain: 'main' | 'test';
+  utxoBackendChain: 'main' | 'test' | 'regtest';
 };
 
 export const getSyscoinUTXOMainnetNetwork = (): DefaultUtxoNetwork => ({

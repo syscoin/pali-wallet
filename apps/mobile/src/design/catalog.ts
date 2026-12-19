@@ -118,7 +118,7 @@ const src = {
   accounts:
     'source/pages/Settings/ManageAccounts.tsx; ImportAccount.tsx; CreateAccount.tsx; ConnectHardwareWallet.tsx; EditAccount.tsx',
   transfer:
-    'source/pages/Send/SendEth.tsx; SendSys.tsx; Confirm.tsx; SendCalls.tsx; useSendDraftWriter.ts',
+    'source/pages/Send/SendEth.tsx; SendSys.tsx; Confirm.tsx; useSendDraftWriter.ts',
   activity:
     'source/pages/Transactions; source/pages/Home/TxsPanel.tsx; source/pages/Home/Panel/components/Details',
   connections:

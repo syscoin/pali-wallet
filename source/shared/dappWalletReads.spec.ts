@@ -206,3 +206,13 @@ it('shares explicit unavailable-fee errors instead of guessed rates, preserving 
     )
   ).rejects.toThrow('CONTEXT_CHANGED');
 });
+
+it('a receive-address grant does not expose a full HD watch page or account-wide balance', () => {
+  const result = projectWalletAccount({
+    address: 'granted',
+    xpub: 'p2mrw1:private',
+    paymentWatchPages: ['private sibling'],
+    balances: { syscoin: '82' },
+  });
+  expect(result).toEqual({ address: 'granted' });
+});

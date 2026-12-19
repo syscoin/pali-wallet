@@ -10,6 +10,9 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   KeyringManager: jest.fn(),
   CustomJsonRpcProvider: jest.fn(),
   PsbtUtils: {},
+  wrapTransactionResponse: jest.requireActual(
+    '@sidhujag/sysweb3-keyring/cjs/providers'
+  ).wrapTransactionResponse,
 }));
 jest.mock('state/store', () => ({
   __esModule: true,
@@ -20,7 +23,10 @@ import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring/cjs/providers';
 import MainController from '../MainController';
 import { getEvmSettlementStatus } from 'utils/evmReplacement';
 
-import { findUserTxsInProviderByBlocksRange } from './utils';
+import {
+  findUserTxsInProviderByBlocksRange,
+  getHistoryTransaction,
+} from './utils';
 
 const HASH = `0x${'aa'.repeat(32)}`;
 const BLOCK = `0x${'bb'.repeat(32)}`;
@@ -30,9 +36,13 @@ let mockState: any;
 function fixture(
   chainId: string | null | undefined,
   v: string,
-  typeFour?: 'owner' | 'unrelated'
+  typeFour?: 'owner' | 'unrelated',
+  network = 1,
+  url = 'https://legacy.invalid'
 ) {
   const methods: string[] = [];
+  const transport: string[][] = [];
+  const hashes: string[] = [];
   const raw: any = {
     hash: HASH,
     from: FROM,
@@ -69,7 +79,7 @@ function fixture(
       ],
       ...(typeFour === 'unrelated' ? { from: '0x' + '44'.repeat(20) } : {}),
     });
-  let remoteChain = '0x1';
+  let remoteChain = '0x' + network.toString(16);
   let receiptFields: Record<string, unknown> = {};
   const header = {
     number: '0x2a',
@@ -86,18 +96,22 @@ function fixture(
   };
   const provider = new CustomJsonRpcProvider(
     new AbortController().signal,
-    'https://legacy.invalid',
-    1,
+    url,
+    network,
     {
       fetch: async (_url, init) => {
         const payload = JSON.parse(String(init.body));
+        transport.push([payload].flat().map((r) => r.method));
         const reply = (row: any) => {
           methods.push(row.method);
           let result: unknown;
           if (row.method === 'eth_chainId') result = remoteChain;
           else if (row.method === 'eth_blockNumber') result = '0x2a';
           else if (row.method === 'eth_getBlockByNumber')
-            result = { ...header, transactions: row.params[1] ? [raw] : [] };
+            result = {
+              ...header,
+              transactions: row.params[1] ? [raw] : hashes,
+            };
           else if (row.method === 'eth_getTransactionByHash') result = raw;
           else if (row.method === 'eth_getTransactionReceipt')
             result = {
@@ -128,7 +142,7 @@ function fixture(
   mockState = {
     vault: {
       isBitcoinBased: false,
-      activeNetwork: { chainId: 1, url: 'https://legacy.invalid' },
+      activeNetwork: { chainId: network, url },
       activeAccount: { type: 'HDAccount', id: 0 },
       accounts: { HDAccount: { 0: { address: FROM } } },
     },
@@ -141,8 +155,11 @@ function fixture(
   wallet.walletStateGeneration = 1;
   return {
     provider,
+    raw,
     wallet,
     methods,
+    hashes,
+    transport,
     setReceipt: (fields: Record<string, unknown>) => {
       receiptFields = fields;
     },
@@ -194,11 +211,11 @@ test('RPC details retain historical placement and fee while tracking still requi
       transactionIndex: 0,
       status: 'unknown',
       success: null,
-      txreceipt_status: null,
       isError: null,
       gasUsed: '21000',
       effectiveGasPrice: '1',
     });
+    expect(detail).toHaveProperty('txreceipt_status', null);
     expect(await f.wallet.getEvmTransactionFromProvider(HASH)).toBeNull();
   } finally {
     f.provider.destroy();
@@ -256,3 +273,269 @@ test.each(['owner', 'unrelated'] as const)(
     }
   }
 );
+
+function frameFixture(
+  chain = 5757,
+  url?: string,
+  receipt: Record<string, unknown> = {}
+) {
+  const f = fixture(undefined, '0x1b', undefined, chain, url);
+  for (const field of ['r', 's', 'v']) delete f.raw[field];
+  Object.assign(f.raw, {
+    type: '0x6',
+    frameProfile: 'eip8141',
+    raw: '0x06c0',
+    frames: [{ mode: '0x3', data: '0x' }],
+    chainId: '0x' + chain.toString(16),
+    to: null,
+    input: '0x',
+    maxFeePerGas: '0x2',
+    maxPriorityFeePerGas: '0x0',
+    maxTotalFee: '0xa410',
+  });
+  f.setReceipt({
+    to: null,
+    logs: [
+      {
+        address: '0xfffffffffffffffffffffffffffffffffffffffe',
+        topics: [],
+        data: '0x',
+        logIndex: '0xd',
+        transactionIndex: '0x0',
+        transactionHash: HASH,
+        blockHash: BLOCK,
+        blockNumber: '0x2a',
+        removed: false,
+      },
+    ],
+    ...receipt,
+  });
+  return f;
+}
+
+test.each([true, false])(
+  'a partial Frame requires a matching canonical slot (%s)',
+  async (included) => {
+    const log = {
+      address: FROM,
+      topics: [],
+      data: '0x',
+      logIndex: '0x0',
+      transactionIndex: '0x0',
+      transactionHash: HASH,
+      blockHash: BLOCK,
+      blockNumber: '0x2a',
+      removed: false,
+    };
+    const f = frameFixture(5757, 'https://rpc-zk.syscoin.org', {
+      status: '0x0',
+      logs: [log],
+      frameReceipts: [
+        { status: '0x1', logs: [log] },
+        { status: '0x0', logs: [] },
+      ],
+    });
+    try {
+      f.raw.frames.push({ mode: '0x3', data: '0x' });
+      f.hashes.push(included ? HASH : BLOCK);
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(result.status).toBe('failed');
+      expect(!!result.partialFrame).toBe(included);
+      expect(
+        f.methods.filter((m) => m === 'eth_getTransactionReceipt')
+      ).toHaveLength(1);
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+
+test.each([
+  ['https://rpc-zk.syscoin.org', HASH, true],
+  ['https://rpc-zk.syscoin.org', BLOCK, false],
+  ['https://legacy.invalid', HASH, false],
+] as const)(
+  'reports a Frame fee only for the registered endpoint and canonical index (%s, %s)',
+  async (url, canonicalHash, expected) => {
+    const f = frameFixture(5757, url, {
+      gasUsed: '0x4',
+      effectiveGasPrice: '0x2',
+      payer: FROM,
+      frameFeePaid: '0x9',
+      frameFeeAsset: {
+        kind: 'prepaidZkSys',
+        tank: '0xb49943ea232624dd4aa63e18186076c6c99a68ef',
+      },
+    });
+    try {
+      f.hashes.push(canonicalHash);
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(result.reportedFrameFee).toEqual(
+        expected ? { units: '9', asset: 'zkSYS', payer: FROM } : undefined
+      );
+      expect(result.logs[0].index).toBe(13);
+      expect(f.methods).toEqual([
+        'eth_chainId',
+        'eth_getTransactionByHash',
+        'eth_getTransactionReceipt',
+        'eth_blockNumber',
+        'eth_getBlockByNumber',
+      ]);
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+
+test.each([5757, 57057])(
+  'Frame detail and block history on %i do not require ECDSA fields',
+  async (chain) => {
+    const f = frameFixture(chain);
+    try {
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(f.transport).toEqual([
+        ['eth_chainId'],
+        ['eth_getTransactionByHash'],
+        ['eth_getTransactionReceipt'],
+        ['eth_blockNumber', 'eth_getBlockByNumber'],
+      ]);
+      expect(result).toMatchObject({
+        hash: HASH,
+        from: FROM,
+        to: null,
+        chainId: chain,
+        type: 6,
+        blockHash: BLOCK,
+        blockNumber: 42,
+        status: 'success',
+        logs: [{ index: 13, transactionHash: HASH }],
+        gas: '21000',
+        gasPrice: '1',
+        maxFeePerGas: '2',
+        maxPriorityFeePerGas: '0',
+      });
+      expect(result).toHaveProperty('txreceipt_status', '1');
+      expect(f.methods).toEqual([
+        'eth_chainId',
+        'eth_getTransactionByHash',
+        'eth_getTransactionReceipt',
+        'eth_blockNumber',
+        'eth_getBlockByNumber',
+      ]);
+      const scan = await findUserTxsInProviderByBlocksRange(f.provider, 0);
+      expect(scan).toHaveLength(1);
+      expect(scan[0]).toMatchObject({
+        type: 6,
+        nonce: 0,
+        to: null,
+        hash: HASH,
+        chainId: chain,
+      });
+      expect(scan[0]).not.toHaveProperty('signature');
+      expect(f.methods.slice(5)).toEqual([
+        'eth_chainId',
+        'eth_getBlockByNumber',
+        'eth_getBlockByNumber',
+        'eth_getBlockByNumber',
+        'eth_chainId',
+      ]);
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+test('pending Frame keeps its null placement without a forged signature', async () => {
+  const f = frameFixture();
+  try {
+    Object.assign(f.raw, {
+      blockNumber: null,
+      blockHash: null,
+      transactionIndex: null,
+      gasPrice: undefined,
+    });
+    const result = await getHistoryTransaction(
+      f.provider,
+      HASH,
+      BigInt(5757),
+      jest.fn()
+    );
+    expect(result).toMatchObject({
+      type: 6,
+      blockNumber: null,
+      blockHash: null,
+      to: null,
+    });
+    expect(result.signature).toBeUndefined();
+    expect(result.maxTotalFee).toBe('42000');
+    expect(f.methods).toEqual(['eth_getTransactionByHash']);
+  } finally {
+    f.provider.destroy();
+  }
+});
+test('non-zkSYS lookups leave unsigned transactions to ethers', async () => {
+  const f = frameFixture(1);
+  try {
+    await expect(
+      getHistoryTransaction(f.provider, HASH, BigInt(1), jest.fn())
+    ).rejects.toThrow('missing r');
+  } finally {
+    f.provider.destroy();
+  }
+});
+test('Frame display rejects a wrong domain, stale identity or malformed placement before requesting a receipt', async () => {
+  const f = frameFixture();
+  const base = { ...f.raw };
+  try {
+    for (const fields of [
+      { chainId: '0x1' },
+      { hash: BLOCK },
+      { type: '0x2' },
+      { frameProfile: 'other' },
+      { frames: [] },
+      { raw: '0x02c0' },
+      { to: TO },
+      { input: '0x11' },
+      { blockHash: null },
+      { blockNumber: '0x01' },
+      { nonce: '0x20000000000000' },
+      { gas: '0xg' },
+      { r: '0x1', s: '0x2', v: '0x1' },
+    ]) {
+      Object.assign(f.raw, base, fields);
+      await expect(
+        f.wallet.getEvmTransactionFromProvider(HASH, true)
+      ).rejects.toThrow('EVM_TRANSACTION_LOOKUP_UNAVAILABLE');
+    }
+    expect(f.methods).not.toContain('eth_getTransactionReceipt');
+  } finally {
+    f.provider.destroy();
+  }
+});
+test('a Frame cannot move to a different block during a raw scan', async () => {
+  const f = frameFixture();
+  try {
+    f.raw.blockHash = HASH;
+    await expect(
+      findUserTxsInProviderByBlocksRange(f.provider, 0)
+    ).rejects.toThrow('Frame transaction placement changed');
+  } finally {
+    f.provider.destroy();
+  }
+});
+test('zkSYS ordinary transactions keep ethers signatures and the optional type-four fallback in one read each', async () => {
+  const f = fixture('0x167d', '0x1b', 'owner', 5757);
+  const read = () =>
+    getHistoryTransaction(f.provider, HASH, BigInt(5757), jest.fn());
+  try {
+    expect((await read()).signature.r).toBe(f.raw.r);
+    Object.assign(f.raw, { type: '0x2', authorizationList: undefined });
+    const standard = await read();
+    expect(standard.signature.r).toBe(f.raw.r);
+    expect(standard.gasLimit.toString()).toBe('21000');
+    delete f.raw.r;
+    await expect(read()).rejects.toThrow('missing r');
+    expect(f.methods).toEqual(Array(3).fill('eth_getTransactionByHash'));
+  } finally {
+    f.provider.destroy();
+  }
+});

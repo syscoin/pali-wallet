@@ -1,63 +1,23 @@
 ---
-title: Transactions et signature
+title: Requêtes EVM
 ---
 
-Utilisez le provider EVM pour les transactions, les messages personnels et les données typées.
-
-## Envoyer une transaction
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/evm-send-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/evm-send-review.png" alt="Écran de vérification de transaction EVM de Pali" />
-</a>
-  <figcaption>Les demandes de transaction sont vérifiées dans Pali avant la signature et la diffusion.</figcaption>
-</figure>
+Connectez un site, changez de réseau et consultez vos soldes ou reçus avec `window.ethereum`.
 
 ```js
-const [from] = await window.ethereum.request({
-  method: 'eth_requestAccounts',
-});
-
-const hash = await window.ethereum.request({
-  method: 'eth_sendTransaction',
-  params: [
-    {
-      from,
-      to: '0x0000000000000000000000000000000000000000',
-      value: '0x0',
-      data: '0x',
-    },
-  ],
+const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+const receipt = await window.ethereum.request({
+  method: 'eth_getTransactionReceipt',
+  params: [transactionHash],
 });
 ```
 
-## Personal sign
+Sur Ethereum (1) et NEVM (57 ou 5700), un site connecté peut demander à un compte ordinaire d’envoyer une transaction ou de signer un message. Vérifiez chaque demande séparément. Sur zkSYS (5757 et 57057), Pali refuse les demandes des dapps visant à signer des messages ou des transactions, ou à relayer des transactions déjà signées.
 
-```js
-const signature = await window.ethereum.request({
-  method: 'personal_sign',
-  params: ['0x48656c6c6f2050616c69', from],
-});
-```
+Utilisez `eth_sendTransaction` pour une transaction, `personal_sign` pour un message et `eth_signTypedData_v4` pour des données structurées. L’autorisation du jeton et le transfert via le pont nécessitent deux confirmations distinctes.
 
-## Signature de données typées
+Sur Ethereum et NEVM, une dapp connectée peut utiliser `eth_sendRawTransaction` dans l’extension Pali pour relayer une transaction déjà signée. Pali n’ajoute aucune signature. Le nœud peut refuser la transaction.
 
-<figure>
-  <a className="pali-media-link" href="/img/screens/typed-data-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/typed-data-review.png" alt="Écran de vérification de signature de données typées de Pali" />
-</a>
-  <figcaption>Pali valide et affiche les données typées avant l'approbation de l'utilisateur.</figcaption>
-</figure>
+Pali ne prend pas en charge `eth_sign`, `eth_signTransaction` ni les nouveaux lots `wallet_sendCalls`. En cas d’erreur `4200`, arrêtez le processus et affichez l’erreur à l’utilisateur.
 
-```js
-const signature = await window.ethereum.request({
-  method: 'eth_signTypedData_v4',
-  params: [from, JSON.stringify(typedData)],
-});
-```
-
-Pali valide la structure des données typées avant d'afficher la popup de signature. Les dapps doivent utiliser du JSON EIP-712 canonique et éviter de dépendre de particularités d'analyse propres à un portefeuille.
-
-## Comptes intelligents et signature
-
-Les comptes intelligents Pali approuvent les transactions et les flux de signature via le module validateur actif. L'utilisateur approuve toujours dans Pali.
+[Frames et alertes des gardiens](../users/frames-and-guardians.md)

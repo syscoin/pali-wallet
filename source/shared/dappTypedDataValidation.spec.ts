@@ -199,3 +199,37 @@ it('rejects coercion in V1 bool fields while preserving real booleans', () => {
     ).not.toThrow();
   }
 });
+
+describe.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
+  '%s fixed-byte signing input',
+  (method) => {
+    const payload = (tag: string) => ({
+      types: {
+        EIP712Domain: [],
+        Child: [{ name: 'tag', type: 'bytes4' }],
+        Message: [{ name: 'child', type: 'Child' }],
+      },
+      primaryType: 'Message',
+      domain: {},
+      message: { child: { tag } },
+    });
+    it('admits exact hex bytes without changing the signed value', () => {
+      const data = payload('0xA1b2C3d4');
+      const original = JSON.stringify(data);
+      expect(() =>
+        assertDappTypedDataValid(method, [address, data], 1)
+      ).not.toThrow();
+      expect(JSON.stringify(data)).toBe(original);
+    });
+    it.each(['0x1', '0x123456', '0x1234567890', '0X12345678'])(
+      'rejects a mismatched bytes4 value %p before approval',
+      (tag) => {
+        for (const data of [payload(tag), JSON.stringify(payload(tag))]) {
+          expect(() =>
+            assertDappTypedDataValid(method, [address, data], 1)
+          ).toThrow('fixed-byte');
+        }
+      }
+    );
+  }
+);

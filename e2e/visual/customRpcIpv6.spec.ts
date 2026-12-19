@@ -17,7 +17,7 @@ import {
 } from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const scenarios = [
   { name: 'IPv6', url: 'https://[2001:db8::1]:8545/rpc' },
   { name: 'IPv4', url: 'https://192.0.2.1:8545/rpc' },
@@ -54,7 +54,7 @@ const publicState = (page: Page) =>
   }, CHAIN_ID);
 
 for (const scenario of scenarios) {
-  test(`manual ${scenario.name} RPC saves its exact endpoint and reopens from storage`, async ({}, info) => {
+  test(`manual ${scenario.name} RPC validates the exact endpoint but cannot register an unofficial URL`, async ({}, info) => {
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -68,17 +68,6 @@ for (const scenario of scenarios) {
       .update(fs.readFileSync(info.file))
       .digest('hex');
     const label = `${scenario.name} fixture`;
-    const expected = {
-      chainId: CHAIN_ID,
-      kind: 'ethereum',
-      label,
-      url: scenario.url,
-      explorer: `${scenario.url}/`,
-      explorerExplicitlyAbsent: true,
-      apiUrl: '',
-      currency: 'test',
-      slip44: 60,
-    };
     const target = new URL(scenario.url);
     const previous = { ...E2E_CONFIG };
     let server: Awaited<ReturnType<typeof startUtxoFixtureServer>> | undefined;
@@ -229,7 +218,8 @@ for (const scenario of scenarios) {
         `${scenario.name}: open the ordinary custom network form`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
           await wallet!.ensureOnHome();
           before = await publicState(page);
           expect(before.live).toBeNull();
@@ -274,49 +264,25 @@ for (const scenario of scenarios) {
         }
       );
       await wallet.step(
-        `${scenario.name}: save the registration without changing the active account or network`,
+        `${scenario.name}: refuse the unregistered endpoint without changing the active account or network`,
         async () => {
           phase = 'save';
           await page
             .getByRole('button', { name: en.buttons.save, exact: true })
             .click();
-          await expect(page).toHaveURL(/#\/home$/);
-          await expect
-            .poll(() => publicState(page))
-            .toEqual({ ...before, live: expected, stored: expected });
-          observations.saved = await publicState(page);
-        }
-      );
-      await wallet.step(
-        `${scenario.name}: reload and reopen the same durable endpoint`,
-        async () => {
-          phase = 'reopen';
+          await expect(
+            page.getByText('This network is unavailable for wallet activity.', {
+              exact: true,
+            })
+          ).toBeVisible();
+          await expect(page.locator('#rpc_url')).toHaveValue(scenario.url);
+          expect(await publicState(page)).toEqual(before);
           await page.reload();
           await wallet!.waitAppReady();
           if (await page.locator('#unlock-btn').isVisible())
             await wallet!.unlock();
-          await wallet!.ensureOnHome();
-          expect(await publicState(page)).toEqual(observations.saved);
-          await networkMenu.click();
-          await page
-            .getByRole('menuitem', {
-              name: en.networkMenu.manageNetworks,
-              exact: true,
-            })
-            .click();
-          await expect(page).toHaveURL(/#\/settings\/networks\/edit$/);
-          const row = page
-            .locator('li')
-            .filter({ has: page.getByText(label, { exact: true }) });
-          await expect(row).toHaveCount(1);
-          await row.locator('button').first().click();
-          await expect(page.locator('#rpc_url')).toHaveValue(scenario.url);
-          await expect(page.locator('#rpc_explorer')).toHaveValue('');
-          await expect(page.locator('#rpc_apiUrl')).toHaveValue('');
-          observations.reopened = {
-            url: await page.locator('#rpc_url').inputValue(),
-            state: await publicState(page),
-          };
+          expect(await publicState(page)).toEqual(before);
+          observations.afterReload = await publicState(page);
         }
       );
       expect(reads.length).toBeGreaterThan(0);

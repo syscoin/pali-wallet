@@ -196,7 +196,7 @@ for (const flow of ['create', 'import'] as const) {
           .elementHandle();
         if (!available) throw new Error('Confirmation word pane not present');
         const count = (await available.$$('button.min-w-xs')).length;
-        expect(count).toBe(12);
+        expect(count).toBe(24);
         for (let i = 0; i < count; i++) {
           const words = await available.$$('button.min-w-xs');
           await words[0].click();

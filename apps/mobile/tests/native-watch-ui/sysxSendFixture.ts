@@ -96,7 +96,7 @@ export const sysxSendFixture = {
       throw Error('The SYSX screen fixture does not sign or submit');
     };
     return {
-      feeRecommendations: async () => '7',
+      feeRecommendations: async () => 7e-8,
       availableReplacements: async () => [],
       prepareReplacement: unused,
       isReviewCurrent: () => false,

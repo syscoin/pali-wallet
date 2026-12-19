@@ -4,10 +4,12 @@ import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
+import {
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
-  createUtxoFixture,
-  installUtxoFixtureRoutes,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -175,19 +177,20 @@ test('long ERC20 and NFT metadata stays readable in lists, details and import pr
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 600 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createUtxoFixture(),
+      createIsolatedVaultFixture(),
       server.url
     );
     await wallet.importSeedAndCreatePassword();
+    await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
     await wallet.ensureOnHome();
     const page = await wallet.context.newPage();
     await page.addInitScript(() => {
       const token = {
         id: '0x' + '31'.repeat(20),
         contractAddress: '0x' + '31'.repeat(20),
-        chainId: 57057,
+        chainId: 5700,
         decimals: 18,
         tokenSymbol: 'QUALITYTOKEN',
         symbol: 'QUALITYTOKEN',
@@ -222,17 +225,6 @@ test('long ERC20 and NFT metadata stays readable in lists, details and import pr
       const fixture = (original: any) => {
         if (!original?.vault?.activeNetwork) return original;
         const state = structuredClone(original);
-        state.vault.activeNetwork = {
-          ...state.vault.activeNetwork,
-          kind: 'ethereum',
-          chainId: 57057,
-          currency: 'TSYS',
-          label: 'Synthetic EVM',
-          url: 'http://127.0.0.1:1',
-          apiUrl: 'http://127.0.0.1:1',
-          explorer: 'https://synthetic.example/',
-        };
-        state.vault.isBitcoinBased = false;
         const { type, id } = state.vault.activeAccount;
         state.vault.accountAssets[type] ||= {};
         state.vault.accountAssets[type][id] = {
@@ -275,9 +267,7 @@ test('long ERC20 and NFT metadata stays readable in lists, details and import pr
         }
         return (send as any)(...args);
       }) as typeof chrome.runtime.sendMessage;
-      // Keep the same synthetic EVM context on asynchronous controller reads.
-      // The real disposable vault remains UTXO; its polling must not silently
-      // replace these renderer-only metadata fixtures halfway through typing.
+      // Keep the renderer-only token list stable across real account refreshes.
       const add = chrome.runtime.onMessage.addListener.bind(
         chrome.runtime.onMessage
       );

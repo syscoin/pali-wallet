@@ -21,6 +21,45 @@ export class AccountRecoveryRequiredError extends Error {
   }
 }
 
+export function isMnemonicPaymentAccount(
+  account: Partial<IKeyringAccountState>
+): boolean {
+  return (
+    account.paymentKeyDerivation === 'slip27-shrincs-v1' &&
+    (account.paymentProfile === 'p2mr-hd-v1' ||
+      account.paymentProfile === 'shrincs-pending') &&
+    account.paymentDerivationIndex === account.id &&
+    account.xprv === '' &&
+    !account.isImported &&
+    !account.isLedgerWallet &&
+    !account.isTrezorWallet &&
+    !account.isSmartAccount
+  );
+}
+
+export function isPendingShrincsAccount(
+  account: Partial<IKeyringAccountState>
+): boolean {
+  return (
+    account.paymentProfile === 'shrincs-pending' &&
+    typeof account.paymentIdentity === 'string' &&
+    /^[0-9a-f]{64}$/.test(account.paymentIdentity) &&
+    account.paymentDerivationIndex === account.id &&
+    account.address === '' &&
+    !account.isImported &&
+    !account.isLedgerWallet &&
+    !account.isTrezorWallet &&
+    !account.isSmartAccount &&
+    ((account.xpub === '' &&
+      account.xprv === '' &&
+      account.paymentSuite === undefined) ||
+      (account.paymentSuite === 'regtest-shrincs' &&
+        account.xpub?.startsWith('p2mrw1:') === true &&
+        (isMnemonicPaymentAccount(account) ||
+          (typeof account.xprv === 'string' && account.xprv.length > 0))))
+  );
+}
+
 /** Never replace persisted account identities while opening a wallet. */
 export function assertCompleteHDAccountData(
   accounts: AccountRecords['HDAccount']
@@ -42,10 +81,11 @@ export function assertCompleteHDAccountData(
       String(accountId) !== id ||
       !account ||
       account.id !== accountId ||
-      typeof account.address !== 'string' ||
-      account.address.trim() === '' ||
-      typeof account.xpub !== 'string' ||
-      account.xpub.trim() === ''
+      (!isPendingShrincsAccount(account) &&
+        (typeof account.address !== 'string' ||
+          account.address.trim() === '' ||
+          typeof account.xpub !== 'string' ||
+          account.xpub.trim() === ''))
     ) {
       throw new AccountRecoveryRequiredError();
     }

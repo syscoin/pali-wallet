@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { boundedResponseText, cancelResponseBody } from '../shared/boundedHttp';
 
 export const FAUCET_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -47,14 +47,35 @@ export const claimFaucet = async (
     request.abort();
   }, FAUCET_REQUEST_TIMEOUT_MS);
   try {
-    const { data } = await Promise.race([
-      axios.get(
+    // The timeout and account switch must also cancel a stalled response body.
+    return await Promise.race([
+      fetch(
         `https://chains.tools/api/faucet/claim?networkKey=${chainName}&walletAddress=${walletAddress}`,
-        { timeout: FAUCET_REQUEST_TIMEOUT_MS, signal: request.signal }
-      ),
+        {
+          method: 'GET',
+          signal: request.signal,
+          headers: { Accept: 'application/json, text/plain, */*' },
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+        }
+      ).then(async (response) => {
+        if (!response.ok) {
+          cancelResponseBody(response);
+          throw Object.assign(
+            new Error(`Request failed with status code ${response.status}`),
+            { response: { status: response.status } }
+          );
+        }
+        const text = await boundedResponseText(response, request.signal);
+        try {
+          return JSON.parse(text);
+        } catch {
+          return undefined;
+        }
+      }),
       interrupted,
     ]);
-    return data;
   } catch (err) {
     return err;
   } finally {

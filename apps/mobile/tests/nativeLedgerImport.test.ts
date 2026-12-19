@@ -11,16 +11,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Wallet } from 'ethers/wallet';
-import { Transaction } from 'ethers/transaction';
 import { keccak256 } from 'ethers/crypto';
+import { Transaction } from 'ethers/transaction';
 import { getBytes } from 'ethers/utils';
 import { signTypedData, SignTypedDataVersion } from '@metamask/eth-sig-util';
 import { readDappMessageRequest } from '../../../source/shared/dappMessageRequest.ts';
 import { approveHardwareDappRequest, hardwareDappRpc } from './hardwareDappTestSupport.ts';
 import { createNativeEoaCalls, createNativeEoaCallsContinuation } from '../src/connections/eoaCalls.ts';
 import { normalizeDappCallsRequest } from '../../../source/shared/dappCalls.ts';
-import { NativeTransfers } from '../src/custody/transfers.ts';
-import { NativeTransferRpc } from '../src/custody/transferRpc.ts';
 import { getUtxoNetwork } from '../src/core/utxoNetworks.ts';
 import { metadata } from './publicWatchFixtures.ts';
 import { encodeErc20Transfer } from '../../../source/shared/erc20.ts';
@@ -476,18 +474,18 @@ test('UTXO Ledger import uses the shared SDK network and BIP84 account conversio
   const f = await fixture();
   try {
     await f.owner.selectNetwork(
-      'bitcoin',
+      'syscoin',
       f.owner.getSnapshot().revision,
       f.owner.getCatalogue()!.revision
     , () => {});
     await f.view.start();
     await f.view.select(f.view.getSnapshot().devices[0]!.id);
-    await f.view.importAccount('Bitcoin Ledger');
+    await f.view.importAccount('Syscoin Ledger');
     const account = f.owner
       .getCatalogue()!
       .accounts.find((entry) => entry.type === 'Ledger');
-    assert.equal(account?.id, 'ledger:0:0');
-    assert.match(account!.address, /^bc1/);
+    assert.equal(account?.id, 'ledger:57:0');
+    assert.match(account!.address, /^sys1/);
     f.owner.lock();
     await f.owner.unlock();
     assert.equal(f.owner.getCatalogue()!.active.accountId, account!.id);
@@ -544,15 +542,16 @@ async function importAndConnect(f: Awaited<ReturnType<typeof fixture>>) {
   assert.equal(f.owner.getCatalogue(), catalogue);
 }
 
-test('Ledger connection reuses the saved public identity and shared EVM signing', async () => {
+test('Ledger can read the journal without enabling unreviewed EVM signing', async () => {
   const f = await fixture();
   try {
     await importAndConnect(f);
+    assert.equal(await (await f.runtime.transfers!.journal(() => undefined)).load(), null);
     for (const type of [0, 2] as const) {
       const transaction = {
         from: deviceWallet.address,
         to: '0x' + '22'.repeat(20),
-        chainId: '1',
+        chainId: '57',
         nonce: '7',
         value: '123',
         gasLimit: '25200',
@@ -566,18 +565,12 @@ test('Ledger connection reuses the saved public identity and shared EVM signing'
               maxPriorityFeePerGas: '1',
             }),
       };
-      const signed = await signTestTransfer(f.runtime.transfers!, transaction, {
+      await assert.rejects(signTestTransfer(f.runtime.transfers!, transaction, {
         assertCurrent() {},
         signal: new AbortController().signal,
-      });
-      const actual = Transaction.from(signed.rawTransaction);
-      assert.equal(actual.from, deviceWallet.address);
-      assert.equal(actual.nonce, 7);
-      assert.equal(actual.value, 123n);
-      assert.equal(actual.type, type);
-      assert.equal(actual.hash, signed.hash);
+      }), {code:'NOT_READY'});
     }
-    assert.equal(f.signedCount, 2);
+    assert.equal(f.signedCount, 0);
     f.owner.lock();
     assert.equal(f.connection.isConnected(), false);
   } finally {
@@ -586,14 +579,14 @@ test('Ledger connection reuses the saved public identity and shared EVM signing'
 });
 
 test('Ledger dapp host signs messages and journals the reviewed transaction before a lost reply', async () => {
-  const f = await fixture(), rpc = hardwareDappRpc();
+  const f = await fixture(), rpc = hardwareDappRpc(57);
   f.setConnectionFetch(rpc.fetch);
   try {
     await importAndConnect(f);
     const host = await f.runtime.openConnectionHost();
     assert.equal(host.context().accounts.find(account => account.id === host.context().activeAccountId)?.type, 'Ledger');
     const typed = { types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], Message: [{ name: 'text', type: 'string' }] },
-      primaryType: 'Message', domain: { chainId: 1 }, message: { text: 'Public Ledger dapp fixture' } };
+      primaryType: 'Message', domain: { chainId: 57 }, message: { text: 'Public Ledger dapp fixture' } };
     for (const method of ['personal_sign', 'eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
       const request = readDappMessageRequest(method, method === 'personal_sign' ? ['0x6162', deviceWallet.address] : [deviceWallet.address, typed], deviceWallet.address)!;
       const input = approveHardwareDappRequest(f.owner, host, request);
@@ -620,7 +613,7 @@ test('Ledger dapp host signs messages and journals the reviewed transaction befo
       assert.equal(transaction.from, deviceWallet.address);
       assert.equal(transaction.to?.toLowerCase(), '0x' + '22'.repeat(20));
       assert.equal(transaction.data, '0x6000');
-      assert.equal(transaction.chainId, 1n);
+      assert.equal(transaction.chainId, 57n);
       const retained = await (await f.runtime.transfers!.journal(() => undefined)).load(keccak256(raw));
       assert.equal(retained?.rawTransaction, raw);
       await assert.rejects(review.submit(() => undefined, () => assert.fail('cannot resend retired review'), { kind: 'transaction' }), /REVIEW_REQUIRED/);
@@ -630,8 +623,8 @@ test('Ledger dapp host signs messages and journals the reviewed transaction befo
   } finally { await f.close(); }
 });
 
-test('Ledger EOA batch uses the shared nonce and durable submission paths with separate device consent', async () => {
-  const f = await fixture(), rpc = hardwareDappRpc();
+test('a retained Ledger batch cannot start a new EOA transaction', async () => {
+  const f = await fixture(), rpc = hardwareDappRpc(57);
   f.setConnectionFetch(rpc.fetch);
   let operation: ReturnType<typeof createNativeEoaCalls> | undefined;
   try {
@@ -640,10 +633,10 @@ test('Ledger EOA batch uses the shared nonce and durable submission paths with s
     const request = readDappMessageRequest('personal_sign', ['batch owner', deviceWallet.address], deviceWallet.address)!;
     const input = approveHardwareDappRequest(f.owner, host, request);
     try {
-      const calls = normalizeDappCallsRequest({ version: '2.0.0', chainId: '0x1', from: deviceWallet.address, atomicRequired: false,
+      const calls = normalizeDappCallsRequest({ version: '2.0.0', chainId: '0x39', from: deviceWallet.address, atomicRequired: false,
         calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }, { to: '0x' + '33'.repeat(20), value: '0x2' }] });
       const origin = 'https://hardware-dapp.example', bundleId = '0x1234', reservationId = '0x4567';
-      assert(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 1 }, reservationId, deviceWallet.address));
+      assert(await host.calls.reserveSendCallsBundle(origin, bundleId, { atomic: false, smartAccount: false, chainId: 57 }, reservationId, deviceWallet.address));
       operation = createNativeEoaCalls({ calls, origin, bundleId, reservationId, expiresAt: Date.now() + 60_000,
         continuation: createNativeEoaCallsContinuation({ calls, origin, bundleId, reservationId }), registry: host.calls,
         assertCurrent: input.approval.assertCurrent, onBroadcast: hash => rpc.reports.push(hash),
@@ -653,13 +646,14 @@ test('Ledger EOA batch uses the shared nonce and durable submission paths with s
         },
         persistStopped: (submissionId, attempt) => host.recordStoppedEoaCalls({ origin, bundleId, reservationId, submissionId, attempt }),
       });
-      await operation.start(); assert.equal(f.signedCount, 0);
-      await operation.approve(operation.getSnapshot().revision);
-      assert.equal(operation.getSnapshot().phase, 'review'); assert.equal(f.signedCount, 1);
-      await operation.approve(operation.getSnapshot().revision);
-      assert.equal(operation.getSnapshot().phase, 'complete'); assert.equal(f.signedCount, 2);
-      assert.deepEqual(rpc.rawTransactions.map(raw => Transaction.from(raw).nonce), [0, 1]);
-      assert.equal((await host.calls.getStoredSendCallsBundle(origin, bundleId))?.txHashes.length, 2);
+      await operation.start();
+      const { phase, revision } = operation.getSnapshot();
+      assert.equal(phase, 'review');
+      await operation.approve(revision);
+      assert.equal(operation.getSnapshot().phase, 'failed');
+      assert.equal(f.signedCount, 0);
+      assert.equal(rpc.rawTransactions.length, 0);
+      assert.equal((await host.calls.getStoredSendCallsBundle(origin, bundleId))?.txHashes.length, 0);
     } finally { input.approval.dispose(); }
   } finally { operation?.dispose(); await f.close(); }
 });
@@ -706,180 +700,21 @@ test('a different Ledger cannot reconnect to the saved account', async () => {
   }
 });
 
-for (const changedChain of [false, true])
-  test(
-    changedChain
-      ? 'Ledger final chain mismatch releases the unused transaction and nonce'
-      : 'the normal Ledger send retains the transaction before its broadcast',
-    async () => {
-      const f = await fixture();
-      let transfers: NativeTransfers | undefined;
-      try {
-        await importAndConnect(f);
-        let broadcasts = 0;
-        let chainId = '0x1';
-        const rpc = new NativeTransferRpc({
-          networkId: 'ethereum',
-          fetch: async function fixtureFetch(_url, init): Promise<Response> {
-      const payload = JSON.parse(String(init.body));
-      if (Array.isArray(payload)) return Response.json(await Promise.all(payload.map(async row =>
-        (await fixtureFetch(_url, {...init, body: JSON.stringify(row)})).json())));
-            const request = JSON.parse(String(init.body));
-            let result: unknown;
-            switch (request.method) {
-              case 'eth_chainId':
-                result = chainId;
-                break;
-              case 'eth_getTransactionCount':
-                result = '0x0';
-                break;
-              case 'eth_getBalance':
-                result = '0x10000000000000000';
-                break;
-              case 'eth_gasPrice':
-                result = '0x2';
-                break;
-              case 'eth_feeHistory':
-                result = { oldestBlock: '0x1', baseFeePerGas: ['0x1', '0x1'] };
-                break;
-              case 'eth_maxPriorityFeePerGas':
-                result = '0x1';
-                break;
-              case 'eth_estimateGas':
-                result = '0x5208';
-                break;
-              case 'eth_getTransactionByHash':
-              case 'eth_getTransactionReceipt':
-                result = null;
-                break;
-              case 'eth_getBlockByNumber':
-                result = {
-                  number: '0x20',
-                  hash: '0x' + 'ab'.repeat(32),
-                  baseFeePerGas: '0x1',
-                  gasLimit: '0x1c9c380',
-                };
-                break;
-              case 'eth_sendRawTransaction': {
-                broadcasts++;
-                const raw = request.params[0];
-                const stored = await (
-                  await f.runtime.transfers!.journal(() => undefined)
-                ).load(keccak256(raw));
-                assert(stored);
-                assert.equal(stored.inspectionOnly, true);
-                assert.equal(stored.rawTransaction, undefined);
-                assert.equal(Transaction.from(raw).from, deviceWallet.address);
-                result = keccak256(raw);
-                break;
-              }
-              default:
-                throw new Error('Unexpected test RPC ' + request.method);
-            }
-            return new Response(
-              JSON.stringify({ jsonrpc: '2.0', id: request.id, result }),
-              { headers: { 'content-type': 'application/json' } }
-            );
-          },
-        });
-        transfers = new NativeTransfers(f.owner, () => f.runtime.transfers, {
-          rpc,
-        });
-        await transfers.prepare('0x' + '22'.repeat(20), '0.001', '7');
-        const review = transfers.getSnapshot().review;
-        assert(review);
-        assert.equal(review.nonce, '7');
-        assert.equal(f.signedCount, 0);
-        if (changedChain)
-          f.holdSignature(async () => {
-            chainId = '0x2';
-          });
-        if (changedChain) {
-          await assert.rejects(transfers.confirm(review.id, { method: 'device' }), {
-            code: 'FAILED',
-          });
-          assert.equal(transfers.getSnapshot().phase, 'unavailable');
-        } else {
-          await transfers.confirm(review.id, { method: 'device' });
-          assert.equal(transfers.getSnapshot().phase, 'pending');
-        }
-        assert.equal(f.signedCount, 1);
-        assert.equal(broadcasts, changedChain ? 0 : 1);
-        const savedHash = transfers.getSnapshot().hash;
-        if (f.owner.getSnapshot().phase === 'locked')
-          await f.owner.unlock();
-        const journal = await f.runtime.transfers!.journal(() => undefined);
-        if (changedChain) {
-          assert.equal(savedHash, null);
-          assert.equal(await journal.load(), null);
-          await journal.assertSpendingNonce(0);
-        } else {
-          assert(savedHash);
-          const saved = await journal.load(savedHash);
-          assert(saved);
-          assert.equal(saved.inspectionOnly, true);
-          assert.equal(saved.rawTransaction, undefined);
-        }
-      } finally {
-        transfers?.dispose();
-        await f.close();
-      }
-    }
-  );
-
-test('cancellation during a Ledger prompt rejects its late signature', async () => {
-  const f = await fixture();
-  const entered = Promise.withResolvers<void>(),
-    release = Promise.withResolvers<void>();
-  try {
-    await importAndConnect(f);
-    f.holdSignature(async () => {
-      entered.resolve();
-      await release.promise;
-    });
-    const controller = new AbortController();
-    const signed = signTestTransfer(f.runtime.transfers!,
-      {
-        type: 2,
-        accessList: [],
-        from: deviceWallet.address,
-        to: '0x' + '22'.repeat(20),
-        chainId: '1',
-        nonce: '7',
-        value: '123',
-        gasLimit: '25200',
-        data: '0x',
-        maxFeePerGas: '3',
-        maxPriorityFeePerGas: '1',
-      },
-      { assertCurrent() {}, signal: controller.signal }
-    );
-    void signed.catch(() => undefined);
-    await entered.promise;
-    controller.abort();
-    release.resolve();
-    await assert.rejects(signed, /CANCELLED|no longer current/);
-  } finally {
-    release.resolve();
-    await f.close();
-  }
-});
-
 test('Ledger UTXO review uses its saved xpub before connection and the shared signing path after consent', async () => {
   const f = await fixture();
   try {
-    const network = getUtxoNetwork('bitcoin');
+    const network = getUtxoNetwork('syscoin');
     await f.owner.selectNetwork(
-      'bitcoin',
+      'syscoin',
       f.owner.getSnapshot().revision,
       f.owner.getCatalogue()!.revision
     , () => {});
     await f.view.start();
     await f.view.select(f.view.getSnapshot().devices[0]!.id);
-    await f.view.importAccount('Bitcoin Ledger');
+    await f.view.importAccount('Syscoin Ledger');
     const account = f.owner
       .getCatalogue()!
-      .accounts.find((value) => value.id === 'ledger:0:0')!;
+      .accounts.find((value) => value.id === 'ledger:57:0')!;
     const bitcoin = syscoinUtils.bitcoinjs;
     const previous = new bitcoin.Transaction();
     previous.addInput(Buffer.alloc(32, 7), 0);
@@ -900,7 +735,7 @@ test('Ledger UTXO review uses its saved xpub before connection and the shared si
       else if (route === '/api/v2/block-index/0')
         result = { blockHash: network.genesisHash };
       else if (route === '/api/v2/estimatefee/1')
-        result = { result: '0.00001024' };
+        result = { result: '0.00001000' };
       else if (route.startsWith('/api/v2/xpub/')) result = { tokens: [] };
       else if (route.startsWith('/api/v2/utxo/'))
         result = [
@@ -910,7 +745,7 @@ test('Ledger UTXO review uses its saved xpub before connection and the shared si
             value: '100000',
             address: account.address,
             confirmations: 10,
-            path: "m/84'/0'/0'/0/0",
+            path: "m/84'/57'/0'/0/0",
           },
         ];
       else if (route === '/api/v2/tx/' + previous.getId())
@@ -974,7 +809,7 @@ test('Ledger UTXO review uses its saved xpub before connection and the shared si
 });
 
 
-test('Ledger signs the same reviewed ERC20 and collectible envelopes through the shared helper', async () => {
+test('Ledger cannot start legacy ERC20 or collectible signing', async () => {
   const f = await fixture();
   try {
     await importAndConnect(f);
@@ -982,7 +817,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
       contract = '0x' + '33'.repeat(20);
     const token = snapshotErc20TransferIntent({
       kind: 'erc20-transfer',
-      chainId: '1',
+      chainId: '57',
       token: {
         contractAddress: contract,
         decimals: 6,
@@ -995,7 +830,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
     const nft = (standard: 'ERC-721' | 'ERC-1155') =>
       snapshotNftTransferIntent({
         kind: 'nft-transfer',
-        chainId: '1',
+        chainId: '57',
         from: deviceWallet.address,
         contractAddress: contract,
         recipient,
@@ -1016,7 +851,7 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
       const unsigned = {
         type: 2 as const,
         accessList: [],
-        chainId: '1',
+        chainId: '57',
         from: deviceWallet.address,
         to: contract,
         value: '0',
@@ -1026,17 +861,13 @@ test('Ledger signs the same reviewed ERC20 and collectible envelopes through the
         maxFeePerGas: '3',
         maxPriorityFeePerGas: '1',
       };
-      const signed = await signTestTransfer(f.runtime.transfers!,
+      await assert.rejects(signTestTransfer(f.runtime.transfers!,
         unsigned,
         { assertCurrent() {}, signal: new AbortController().signal },
         intent
-      );
-      const actual = Transaction.from(signed.rawTransaction);
-      assert.equal(actual.data, data);
-      assert.equal(actual.nonce, 8);
-      assert.equal(actual.from, deviceWallet.address);
+      ), {code:'NOT_READY'});
     }
-    assert.equal(f.signedCount, 3);
+    assert.equal(f.signedCount, 0);
   } finally {
     await f.close();
   }
@@ -1094,7 +925,7 @@ test('account-group transfer waits for a retired pending native Ledger creation'
     let published = false;
     switching = f.owner
       .selectNetwork(
-        'bitcoin',
+        'syscoin',
         f.owner.getSnapshot().revision,
         f.owner.getCatalogue()!.revision
       , () => {})
@@ -1111,7 +942,7 @@ test('account-group transfer waits for a retired pending native Ledger creation'
     await scanning.catch(() => undefined);
     assert.equal(f.disposedCount, 1);
     assert.equal(f.sessionTransfers, 1);
-    assert.equal(f.owner.getCatalogue()!.active.networkId, 'bitcoin');
+    assert.equal(f.owner.getCatalogue()!.active.networkId, 'syscoin');
     assert.equal(f.owner.getSnapshot().phase, 'ready');
   } finally {
     release.resolve();

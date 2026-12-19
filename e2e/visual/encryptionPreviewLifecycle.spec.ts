@@ -80,7 +80,7 @@ test('decryption preview is cleared when the displayed wallet account changes', 
         await wallet!.page
           .locator('#account-name-input')
           .fill('Second encryption account');
-        await wallet!.page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await wallet!.page.locator('#account-created-ok-btn').click();
         await wallet!.ensureOnHome();
         await expect.poll(selection).toMatchObject({

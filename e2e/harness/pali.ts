@@ -10,6 +10,12 @@ import { verifyExecutingWorker } from './runtimeIdentity';
 import { type Finding, JourneySummary } from './summary';
 import { installOfflineWalletRelease } from './walletReleaseFixture';
 
+export const REGISTERED_RPC = {
+  1: 'https://ethereum-rpc.publicnode.com',
+  57: 'https://rpc.syscoin.org',
+  5700: 'https://rpc.tanenbaum.io',
+} as const;
+
 // High-level driver for the Pali extension UI. Journeys compose these
 // primitives inside `step()` blocks so every action is screenshotted and
 // recorded in the machine-readable run summary for agent loops.
@@ -316,6 +322,92 @@ export class PaliWallet {
 
   async getActiveNetworkLabel(): Promise<string> {
     return (await this.networkMenuLabel().innerText()).trim();
+  }
+
+  async createLegacyEvmAccount() {
+    await this.page.getByRole('radio', { name: /ECDSA/ }).check();
+    await this.page.locator('#create-btn').click();
+  }
+
+  async selectLegacyPayment(index: number) {
+    const page = this.page;
+    await page
+      .getByRole('radio', { name: en.settings.recoverLegacySyscoinAccount })
+      .check();
+    await page
+      .getByRole('spinbutton', { name: en.settings.legacySyscoinAccountIndex })
+      .fill(String(index));
+  }
+
+  async restoreLegacyTestnet(legacyTestnetAddress: string) {
+    // These offline fixtures fund BIP84 index zero. New HD wallets wait for SHRINCS activation.
+    await this.switchNetwork('Syscoin Testnet', 'UTXO');
+    await expect(
+      this.page.getByText(en.settings.p2mrInactive, { exact: true })
+    ).toBeVisible();
+    await this.page.locator('#general-settings-button').click();
+    await this.page
+      .getByText(en.accountMenu.createNewAccount, { exact: true })
+      .click();
+    await this.selectLegacyPayment(0);
+    await this.page.locator('#create-btn').click();
+    await this.page.getByRole('button', { name: /^ok$/i }).first().click();
+    await this.ensureOnHome();
+    const selected = await this.page.evaluate(async () => {
+      const state = await chrome.runtime.sendMessage({
+        type: 'getCurrentState',
+      });
+      const { activeAccount: ref, accounts } = state.vault;
+      return { type: ref.type, address: accounts[ref.type][ref.id].address };
+    });
+    expect(selected).toEqual({
+      type: 'Imported',
+      address: legacyTestnetAddress,
+    });
+    await expect(this.page.locator('#home-balance')).toHaveText(/\d/, {
+      timeout: 120_000,
+    });
+  }
+
+  // Keep the wallet's exact registered origin while the test server validates
+  // the serialized RPC. An unmatched request still reaches the deny proxy.
+  async routeRegisteredRpc(
+    target: string,
+    chainId: keyof typeof REGISTERED_RPC = 5700
+  ) {
+    const url = new URL(target);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port)
+      throw new Error('Expected a loopback test RPC');
+    await this.context.route(REGISTERED_RPC[chainId] + '/', async (route) => {
+      const request = route.request();
+      if (!['POST', 'OPTIONS'].includes(request.method()))
+        return route.fallback();
+      const response = await fetch(url, {
+        method: request.method(),
+        headers: { 'content-type': 'application/json' },
+        body: request.postData(),
+        redirect: 'error',
+      });
+      await route.fulfill({
+        status: response.status,
+        contentType: 'application/json',
+        body: await response.text(),
+      });
+    });
+  }
+
+  async removeInactiveNetwork(label: 'Bitcoin' | 'Syscoin NEVM Testnet') {
+    // Re-register an approved chain through the real form instead of inventing a custom RPC.
+    await this.gotoRoute('#/settings/networks/edit');
+    const row = this.page.locator('li').filter({
+      has: this.page.getByText(label, { exact: true }),
+    });
+    await row.locator('button').last().click();
+    const dialog = this.page.getByRole('dialog').filter({ hasText: label });
+    await dialog.locator('#confirm-btn').click();
+    await expect(row).toHaveCount(0);
+    await this.gotoRoute('#/home');
+    await this.ensureOnHome();
   }
 
   async switchNetwork(label: string, group: 'EVM' | 'UTXO' = 'EVM') {

@@ -16,7 +16,14 @@ export const getTransactionDisplayCacheKey = ({
     accountAddress?.toLowerCase(),
     currency,
     transaction.hash,
+    transaction.blockHash,
+    transaction.blockNumber,
+    transaction.type,
+    transaction.from,
     transaction.value,
+    transaction.nativeTransfers?.length === 1
+      ? transaction.nativeTransfers[0]
+      : transaction.nativeTransfers?.length,
     transaction.to,
     transaction.input,
     transaction.data,

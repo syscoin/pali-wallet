@@ -126,7 +126,7 @@ test('SPT discovery failure offers Retry without claiming the wallet has no addi
       async (capture) => {
         try {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await expect(page.locator('#home-balance')).toHaveText('0.001');
           expect(discoveryResponses).toHaveLength(0);

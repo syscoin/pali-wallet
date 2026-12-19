@@ -75,6 +75,7 @@ export interface IDAppController {
    * Checks if DApp is listed
    */
   isConnected: (host: string) => boolean;
+  publishAccount: (origin: string) => Promise<void>;
   /**
    * If connected changes account granting permissions by EIP2255 reference
    * @emits requestPermissions

@@ -79,9 +79,9 @@ nvm() {
           PATH: `${bin}${delimiter}${process.env.PATH}`,
           NVM_DIR: nvm,
           PALI_HOOK_TEST_LOG: log,
-          PALI_HOOK_TEST_NODE_VERSION: 'v26.12.1',
+          PALI_HOOK_TEST_NODE_VERSION: 'v26.15.1',
           PALI_HOOK_TEST_NVM_AVAILABLE: 'no',
-          PALI_HOOK_TEST_NVM_RESULT: 'v26.12.1',
+          PALI_HOOK_TEST_NVM_RESULT: 'v26.15.1',
           PALI_HOOK_TEST_CHECK_EXIT: '0',
           ...overrides,
         },
@@ -101,7 +101,7 @@ it.each(hooks)(
   (hook, task) => {
     const result = fixture().run(hook);
     expect(result.status).toBe(0);
-    expect(result.commands).toEqual([`yarn:${task}:node:v26.12.1`]);
+    expect(result.commands).toEqual([`yarn:${task}:node:v26.15.1`]);
   }
 );
 
@@ -120,7 +120,7 @@ it.each(['/bin/sh', '/bin/dash'].filter(existsSync))(
     expect(result.commands).toEqual([
       'source:--no-use',
       'nvm:use',
-      'yarn:type-check:node:v26.12.1',
+      'yarn:type-check:node:v26.15.1',
     ]);
   }
 );
@@ -143,5 +143,5 @@ it.each(['missing-script', 'missing-version', 'wrong-result'])(
 it.each(hooks)('%s propagates a failing %s check', (hook, task) => {
   const result = fixture().run(hook, { PALI_HOOK_TEST_CHECK_EXIT: '42' });
   expect(result.status).toBe(42);
-  expect(result.commands).toEqual([`yarn:${task}:node:v26.12.1`]);
+  expect(result.commands).toEqual([`yarn:${task}:node:v26.15.1`]);
 });

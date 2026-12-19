@@ -1,16 +1,20 @@
 import { combineReducers, configureStore } from '@reduxjs/toolkit';
 import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring/cjs/providers.js';
-import { BrowserProvider } from 'ethers';
+import { BrowserProvider, computeAddress, id } from 'ethers';
 import { MessageChannel } from 'node:worker_threads';
 
 import DAppController from '../DAppController';
 import { waitForExternalWalletClosure } from '../externalWalletCreation';
 import dappReducer, { addDApp, removeDApp } from 'state/dapp';
 import spamFilterReducer from 'state/spamFilter';
-import vaultReducer from 'state/vault';
-import vaultGlobalReducer from 'state/vaultGlobal';
+import vaultReducer, { restoreVaultSnapshot } from 'state/vault';
+import vaultGlobalReducer, {
+  setActiveSlip44,
+  setNetworkStatus,
+} from 'state/vaultGlobal';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { EVM_TRANSACTION_CONTEXT_CHANGED } from 'utils/evmTransactionContext';
+import { blacklistService } from 'utils/security/blacklistService';
 
 import { onMessage } from './index';
 import { getMethodConfig } from './method-registry';
@@ -56,13 +60,20 @@ jest.mock('scripts/Background', () => ({
   getController: () => mockController,
 }));
 jest.mock('@sidhujag/sysweb3-keyring', () => ({ PsbtUtils: {} }));
+jest.mock('utils/security/blacklistService', () => ({
+  blacklistService: {
+    checkAddress: jest.fn().mockResolvedValue({ isBlacklisted: false }),
+  },
+}));
 jest.mock('./popup-promise', () => ({ popupPromise: jest.fn() }));
 // Popup rendering is mocked in this suite, so no browser view remains.
 jest.mock('../externalWalletCreation', () => ({
   waitForExternalWalletClosure: jest.fn().mockResolvedValue(undefined),
 }));
 
-const ACCOUNT = '0x1111111111111111111111111111111111111111';
+const xpub =
+  '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+const ACCOUNT = computeAddress(xpub).toLowerCase();
 const READ_HOST = 'https://public-read.invalid';
 const CONNECTED_HOST = 'https://connected.invalid';
 const OTHER_HOST = 'https://other-connected.invalid';
@@ -140,7 +151,9 @@ beforeEach(() => {
         activeAccount: { id: 0, type },
         accounts: {
           ...vault.accounts,
-          [type]: { 0: { id: 0, address: ACCOUNT, xpub: 'public-account' } },
+          [type]: {
+            0: { id: 0, address: ACCOUNT, xpub, xprv: 'encrypted fixture' },
+          },
         },
       },
       vaultGlobal: { ...vaultGlobal, networkStatus: 'idle', activeSlip44: 60 },
@@ -166,7 +179,7 @@ beforeEach(() => {
   });
   unlocked = true;
   sessionGeneration = 1;
-  // Only the RPC transport and approval UI are simulated; requests traverse
+  // External services and approval UI are simulated. Requests traverse
   // the real onMessage, registry, admission, middleware and provider handlers.
   transport = jest.fn(async (method) =>
     method === 'eth_chainId' ? '0x1' : '0x2a'
@@ -313,6 +326,276 @@ it('keeps per-origin admission limits on simultaneous public reads', async () =>
   await expect(request('eth_blockNumber')).resolves.toBe('0x2a');
 });
 
+function selectNetwork(chainId: number, url: string, paymentProfile?: string) {
+  const { vault, dapp } = mockStore.getState();
+  const accounts = vault.accounts.HDAccount;
+  mockStore.dispatch(
+    restoreVaultSnapshot({
+      ...vault,
+      activeNetwork: { ...vault.activeNetwork, chainId, url },
+      accounts: {
+        ...vault.accounts,
+        HDAccount: { 0: { ...accounts[0], paymentProfile } },
+      },
+    })
+  );
+  mockStore.dispatch(addDApp({ ...dapp.dapps[CONNECTED_HOST], chainId }));
+}
+
+it.each([
+  ['personal_sign', 1, 'https://ethereum-rpc.publicnode.com'],
+  ['eth_sendTransaction', 57, 'https://rpc.syscoin.org'],
+] as const)(
+  'allows network and signer selection from UTXO before reviewing %s',
+  async (method, chainId, url) => {
+    selectNetwork(chainId, url);
+    const { vault } = mockStore.getState();
+    mockStore.dispatch(setActiveSlip44(57));
+    mockStore.dispatch(
+      restoreVaultSnapshot({
+        ...vault,
+        isBitcoinBased: true,
+        activeNetwork: { kind: INetworkType.Syscoin, chainId: 57, slip44: 57 },
+        accounts: { HDAccount: { 0: { id: 0, address: 'sys1qfixture' } } },
+      })
+    );
+
+    jest
+      .mocked(popupPromise)
+      .mockImplementationOnce(async () => {
+        mockStore.dispatch(setActiveSlip44(60));
+        // The EVM vault opens on a different account without a signing key.
+        mockStore.dispatch(
+          restoreVaultSnapshot({
+            ...vault,
+            activeAccount: { ...vault.activeAccount, id: 1 },
+            accounts: {
+              ...vault.accounts,
+              HDAccount: {
+                ...vault.accounts.HDAccount,
+                1: { id: 1, address: '0x' + '11'.repeat(20) },
+              },
+            },
+          })
+        );
+        return null;
+      })
+      .mockImplementationOnce(async () => {
+        mockStore.dispatch(restoreVaultSnapshot(vault));
+        return null;
+      })
+      .mockResolvedValueOnce(null);
+
+    const params =
+      method === 'personal_sign'
+        ? ['0x74657374', ACCOUNT]
+        : [{ from: ACCOUNT, to: '0x' + '22'.repeat(20), value: '0x1' }];
+    const result = request(method, CONNECTED_HOST, 2, params);
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(result).resolves.toBeNull();
+    expect(
+      jest.mocked(popupPromise).mock.calls.map(([ui]) => ui.route)
+    ).toEqual([
+      MethodRoute.SwitchNetwork,
+      MethodRoute.ChangeActiveConnectedAccount,
+      getMethodConfig(method)!.popupRoute,
+    ]);
+  }
+);
+
+it.each([
+  [1, 'https://ethereum-rpc.publicnode.com'],
+  [57, 'https://rpc.syscoin.org'],
+  [5700, 'https://rpc.tanenbaum.io'],
+] as const)(
+  'opens a separate review for a message and a transaction on %s',
+  async (chainId, url) => {
+    selectNetwork(chainId, url);
+    for (const [method, params] of [
+      ['personal_sign', ['0x74657374', ACCOUNT]],
+      [
+        'eth_sendTransaction',
+        [
+          {
+            from: ACCOUNT,
+            to: '0x' + '22'.repeat(20),
+            data:
+              '0xa9059cbb' +
+              '33'.repeat(20).padStart(64, '0') +
+              '1'.padStart(64, '0'),
+            value: '0x0',
+          },
+        ],
+      ],
+    ] as const) {
+      jest.mocked(popupPromise).mockResolvedValueOnce(null);
+      const result = request(method, CONNECTED_HOST, 2, [...params]);
+      await jest.advanceTimersByTimeAsync(100);
+      await expect(result).resolves.toBeNull();
+      expect(popupPromise).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          eventName: method === 'eth_sendTransaction' ? 'txSend' : method,
+          host: CONNECTED_HOST,
+        })
+      );
+    }
+    expect(popupPromise).toHaveBeenCalledTimes(2);
+    await expect(
+      request('eth_sendRawTransaction', CONNECTED_HOST, 2, ['0xab'])
+    ).resolves.toBe('0x2a');
+    expect(transport).toHaveBeenCalledWith('eth_sendRawTransaction', ['0xab']);
+  }
+);
+
+it.each([
+  [5757, 'https://rpc-zk.syscoin.org', undefined],
+  [57057, 'https://rpc-zk.tanenbaum.io', undefined],
+  [5757, 'https://custom-zk.invalid', undefined],
+  [1, 'https://ethereum-rpc.publicnode.com', 'shrincs-pending'],
+] as const)(
+  'keeps the ECDSA approval closed for a Frame network or PQ key on %s',
+  async (chainId, url, profile) => {
+    selectNetwork(chainId, url, profile);
+    const hosts =
+      chainId === 1 ? [CONNECTED_HOST] : [CONNECTED_HOST, READ_HOST];
+    const freeze = {
+      to: '0x' + '33'.repeat(20),
+      data: id('freeze(uint256)').slice(0, 10) + '0'.repeat(64),
+    };
+    for (const [method, params] of [
+      [
+        'eth_sendTransaction',
+        [{ from: ACCOUNT, to: '0x' + '22'.repeat(20), value: '0x1' }],
+      ],
+      ['eth_sendTransaction', [{ from: ACCOUNT, ...freeze }]],
+      ['personal_sign', ['0x74657374', ACCOUNT]],
+      ['eth_signTypedData', [ACCOUNT, []]],
+      ['eth_signTypedData_v3', [ACCOUNT, '{}']],
+      ['eth_signTypedData_v4', [ACCOUNT, '{}']],
+      [
+        'wallet_sendCalls',
+        [
+          {
+            version: '2.0.0',
+            from: ACCOUNT,
+            chainId: '0x' + chainId.toString(16),
+            calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }, freeze],
+          },
+        ],
+      ],
+    ] as const) {
+      for (const host of hosts)
+        await expect(
+          request(method, host, 2, [...params])
+        ).resolves.toMatchObject({ error: { code: 4200 } });
+    }
+    if (chainId !== 1) {
+      for (const host of hosts)
+        await expect(
+          request('eth_sendRawTransaction', host, 2, ['0xab'])
+        ).resolves.toMatchObject({ error: { code: 4200 } });
+      for (const method of [
+        'wallet_requestGuardian',
+        'wallet_requestSpendingKey',
+        'wallet_prepareSmartAccount',
+        'eth_sign',
+        'eth_signTransaction',
+      ])
+        await expect(
+          request(method, CONNECTED_HOST, 2, [])
+        ).resolves.toMatchObject({ error: { code: -32601 } });
+      expect(transport).not.toHaveBeenCalled();
+      transport.mockImplementation(async (method) =>
+        method === 'eth_chainId' ? '0x' + chainId.toString(16) : '0x2a'
+      );
+      await expect(request('eth_blockNumber')).resolves.toBe('0x2a');
+      await expect(
+        request('eth_getBalance', READ_HOST, 1, [ACCOUNT, 'latest'])
+      ).resolves.toBe('0x2a');
+    }
+    expect(popupPromise).not.toHaveBeenCalled();
+  }
+);
+
+it('rejects a queued relay before asking to connect on zkSYS', async () => {
+  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+  mockStore.dispatch(setNetworkStatus('switching'));
+  const result = request('eth_sendRawTransaction', READ_HOST, 1, ['0xab']);
+  selectNetwork(5757, 'https://rpc-zk.syscoin.org');
+  mockStore.dispatch(setNetworkStatus('idle'));
+  await jest.advanceTimersByTimeAsync(100);
+  await expect(result).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(popupPromise).not.toHaveBeenCalled();
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it('rechecks zkSYS policy when a pending approval reaches its popup slot', async () => {
+  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+  jest.mocked(waitForExternalWalletClosure).mockImplementationOnce(async () => {
+    const { vault } = mockStore.getState();
+    mockStore.dispatch(
+      restoreVaultSnapshot({
+        ...vault,
+        activeNetwork: {
+          ...vault.activeNetwork,
+          chainId: 5757,
+          url: 'https://rpc-zk.syscoin.org',
+        },
+      })
+    );
+  });
+  await expect(
+    request('personal_sign', CONNECTED_HOST, 2, ['0x74657374', ACCOUNT])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(popupPromise).not.toHaveBeenCalled();
+});
+
+it.each([CONNECTED_HOST, READ_HOST])(
+  'rejects disabled batch signing before any popup for %s',
+  async (host) => {
+    selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+    await expect(
+      request('wallet_sendCalls', host, 1, [
+        {
+          version: '2.0.0',
+          from: ACCOUNT,
+          chainId: '0x1',
+          calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }],
+        },
+      ])
+    ).resolves.toMatchObject({ error: { code: 4200 } });
+    expect(popupPromise).not.toHaveBeenCalled();
+  }
+);
+
+it('rechecks the signer after an asynchronous blacklist lookup', async () => {
+  selectNetwork(1, 'https://ethereum-rpc.publicnode.com');
+  jest
+    .mocked(blacklistService.checkAddress)
+    .mockImplementationOnce(async () => {
+      selectNetwork(5757, 'https://rpc-zk.syscoin.org');
+      return { isBlacklisted: false, severity: 'low' };
+    });
+  await expect(
+    request('eth_sendTransaction', CONNECTED_HOST, 2, [
+      { from: ACCOUNT, to: '0x' + '22'.repeat(20), value: '0x1' },
+    ])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(blacklistService.checkAddress).toHaveBeenCalled();
+  expect(popupPromise).not.toHaveBeenCalled();
+});
+
+it('refuses a custom RPC before opening a signing popup', async () => {
+  await expect(
+    request('personal_sign', CONNECTED_HOST, 2, ['0x74657374', ACCOUNT])
+  ).resolves.toMatchObject({ error: { code: 4200 } });
+  expect(popupPromise).not.toHaveBeenCalled();
+  expect(getPipelineInstance()?.getQueueLength()).toBe(0);
+});
+
+const requestEncryptionKey = (host: string, tabId: number) =>
+  request('eth_getEncryptionPublicKey', host, tabId, [ACCOUNT]);
+
 it('still serializes two popup approvals from different connected origins', async () => {
   const firstReply = deferred<null>();
   const secondReply = deferred<null>();
@@ -320,15 +603,9 @@ it('still serializes two popup approvals from different connected origins', asyn
     .mocked(popupPromise)
     .mockReturnValueOnce(firstReply.promise)
     .mockReturnValueOnce(secondReply.promise);
-  const first = request('personal_sign', CONNECTED_HOST, 2, [
-    '0x74657374',
-    ACCOUNT,
-  ]);
+  const first = requestEncryptionKey(CONNECTED_HOST, 2);
   await jest.advanceTimersByTimeAsync(100);
-  const second = request('personal_sign', OTHER_HOST, 3, [
-    '0x74657374',
-    ACCOUNT,
-  ]);
+  const second = requestEncryptionKey(OTHER_HOST, 3);
   try {
     await flush();
     expect(popupPromise).toHaveBeenCalledTimes(1);
@@ -349,7 +626,6 @@ it('still serializes two popup approvals from different connected origins', asyn
 it.each(['pipeline queue', 'popup delay'])(
   'retires an original connected request after grant removal and restoration during the %s',
   async (waiting) => {
-    const params = ['0x74657374', ACCOUNT];
     const blocking = deferred<null>();
     const windowCheck = deferred<void>();
     let first: Promise<unknown> | undefined;
@@ -360,12 +636,12 @@ it.each(['pipeline queue', 'popup delay'])(
     }
     if (waiting === 'pipeline queue') {
       jest.mocked(popupPromise).mockReturnValueOnce(blocking.promise);
-      first = request('personal_sign', OTHER_HOST, 3, params);
+      first = requestEncryptionKey(OTHER_HOST, 3);
       await jest.advanceTimersByTimeAsync(100);
       expect(popupPromise).toHaveBeenCalledTimes(1);
     }
     jest.mocked(popupPromise).mockResolvedValueOnce('stale approval');
-    const result = request('personal_sign', CONNECTED_HOST, 2, params);
+    const result = requestEncryptionKey(CONNECTED_HOST, 2);
     await flush();
     if (first) expect(getPipelineInstance()?.getQueueLength()).toBe(1);
     else expect(requestCoordinator.isActive()).toBe(true);
@@ -399,10 +675,7 @@ it.each(['while queued', 'after dequeue'])(
       MethodRoute.WatchAsset
     );
     await jest.advanceTimersByTimeAsync(100);
-    const result = request('personal_sign', CONNECTED_HOST, 2, [
-      '0x74657374',
-      ACCOUNT,
-    ]);
+    const result = requestEncryptionKey(CONNECTED_HOST, 2);
     await flush();
     expect(getPipelineInstance()?.isCurrentlyProcessing()).toBe(true);
     if (when === 'after dequeue') {

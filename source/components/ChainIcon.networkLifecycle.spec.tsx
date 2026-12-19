@@ -28,17 +28,18 @@ import { NetworkMenu } from './Header/Menus/NetworkMenu';
 let mockStore: ReturnType<typeof createStore>;
 const mockReadChain = jest.fn();
 const mockNavigate = jest.fn();
+// All selectable launch networks have local icons. Exercise remote images by
+// restoring stored networks without making them eligible menu targets.
+const publishNetwork = (network: INetwork) => {
+  act(() => {
+    mockStore.dispatch(setActiveNetwork(network));
+    mockStore.dispatch(
+      setIsBitcoinBased(network.kind === INetworkType.Syscoin)
+    );
+  });
+};
 const mockController = jest.fn(
-  async (_method: string[], [network]: INetwork[]) => {
-    act(() => {
-      // The same Redux publication made by an admitted network switch. Keep the
-      // real NetworkMenu and its persistent ChainIcon mounted across selection.
-      mockStore.dispatch(setActiveNetwork(network));
-      mockStore.dispatch(
-        setIsBitcoinBased(network.kind === INetworkType.Syscoin)
-      );
-    });
-  }
+  async (_method: string[], [network]: INetwork[]) => publishNetwork(network)
 );
 
 jest.mock('scripts/Background/controllers/controllerEmitter', () => ({
@@ -114,7 +115,10 @@ const network = (
   currency: kind === INetworkType.Syscoin ? 'ltc' : 'eth',
   slip44: kind === INetworkType.Syscoin ? 2 : 60,
 });
-const ethereum = network(1, 'Ethereum');
+const ethereum = {
+  ...network(1, 'Ethereum'),
+  url: 'https://ethereum-rpc.publicnode.com',
+};
 const base = network(8453, 'Base');
 const polygon = network(137, 'Polygon');
 const optimism = network(10, 'Optimism');
@@ -244,10 +248,10 @@ afterEach(async () => {
   chrome.storage.local.set = originalSet;
 });
 
-it('replaces the real header known SVG with the selected chain image after its successful load', async () => {
+it('replaces the real header known SVG with a restored chain image after its successful load', async () => {
   mount(ethereum, [polygon]);
   expect(header(ethereum.label).querySelector('svg')).not.toBeNull();
-  await choose(ethereum, polygon);
+  publishNetwork(polygon);
   const url = 'https://c1.coinlore.com/img/25x25/polygon.png';
   await waitFor(() => expect(fetch).toHaveBeenCalledWith(url));
   await waitFor(() =>
@@ -255,7 +259,7 @@ it('replaces the real header known SVG with the selected chain image after its s
   );
 });
 
-it('does not replace a newly selected local image with an older remote image completion', async () => {
+it('does not replace a newly restored local image with an older remote image completion', async () => {
   const old = deferred();
   useIconResponse((url) =>
     url.includes('/optimism.png') ? old.promise : reply(url)
@@ -266,7 +270,7 @@ it('does not replace a newly selected local image with an older remote image com
       'https://c1.coinlore.com/img/25x25/optimism.png'
     )
   );
-  await choose(optimism, base);
+  publishNetwork(base);
   const localUrl = image(base.label)!.getAttribute('src');
   await act(async () => old.resolve(reply('old optimism')));
   await waitFor(() =>
@@ -286,7 +290,7 @@ it('does not replace the newer remote chain image with an old successful complet
       'https://c1.coinlore.com/img/25x25/gnosis.png'
     )
   );
-  await choose(gnosis, fantom);
+  publishNetwork(fantom);
   const currentUrl = 'https://c1.coinlore.com/img/25x25/fantom.png';
   await waitFor(() =>
     expect(image(fantom.label)).toHaveAttribute('src', imageData(currentUrl))
@@ -304,7 +308,7 @@ it('keeps same-number EVM and UTXO chain images separate through the real servic
   await waitFor(() =>
     expect(image(expanse.label)).toHaveAttribute('src', imageData(firstUrl))
   );
-  await choose(expanse, litecoin);
+  publishNetwork(litecoin);
   const nextUrl = 'https://c1.coinlore.com/img/25x25/litecoin.png';
   await waitFor(() =>
     expect(image(litecoin.label)).toHaveAttribute('src', imageData(nextUrl))
@@ -402,7 +406,7 @@ it('reuses the current chain request after an A to B to A header transition', as
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   await choose(celo, ethereum);
   expect(image(ethereum.label)).toBeNull();
-  await choose(ethereum, celo);
+  publishNetwork(celo);
   await act(async () => pending.resolve(reply('current celo')));
   await waitFor(() =>
     expect(image(celo.label)).toHaveAttribute('src', imageData('current celo'))
@@ -413,7 +417,7 @@ it('reuses the current chain request after an A to B to A header transition', as
 it('detaches retired image error events from the current cached header image', async () => {
   mount(base, [polygon]);
   const retired = image(base.label)!;
-  await choose(base, polygon);
+  publishNetwork(polygon);
   const current = image(polygon.label)!;
   expect(current).not.toBe(retired);
   fireEvent.error(retired);

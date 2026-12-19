@@ -1,4 +1,10 @@
 import {
+  frameMessageMethod,
+  hasFrameMessages,
+} from '../../../../shared/frameMessage';
+import { hasNevmFrameNetwork } from '../../../../shared/nevmFrameNetwork';
+
+import {
   MethodRegistry,
   MethodHandlerType,
   NetworkPreference,
@@ -6,6 +12,24 @@ import {
   MethodRoute,
   IMethodConfig,
 } from './types';
+
+function frameMethod(name: string): IMethodConfig {
+  return {
+    name,
+    handlerType: MethodHandlerType.Wallet,
+    requiresTabId: true,
+    requiresAuth: true,
+    requiresConnection: true,
+    requiresActiveAccount: true,
+    allowHardwareWallet: false,
+    networkPreference: NetworkPreference.EVM,
+    networkEnforcement: NetworkEnforcement.Always,
+    isBlocking: true,
+    hasPopup: true,
+    popupRoute: MethodRoute.NevmFrame,
+    popupEventName: name,
+  };
+}
 
 /**
  * The single source of truth for all method configurations.
@@ -54,6 +78,15 @@ export const METHOD_REGISTRY: MethodRegistry = {
   },
 
   // ===== Wallet Methods =====
+  ...(hasFrameMessages()
+    ? { [frameMessageMethod]: frameMethod(frameMessageMethod) }
+    : {}),
+  ...(hasNevmFrameNetwork
+    ? {
+        pali_getFrameAccount: frameMethod('pali_getFrameAccount'),
+        pali_sendFrameTransaction: frameMethod('pali_sendFrameTransaction'),
+      }
+    : {}),
   wallet_isLocked: {
     name: 'wallet_isLocked',
     handlerType: MethodHandlerType.Wallet,
@@ -340,64 +373,6 @@ export const METHOD_REGISTRY: MethodRegistry = {
     hasPopup: true,
     popupRoute: MethodRoute.SendCalls,
     popupEventName: 'wallet_sendCalls',
-    isBlocking: true,
-  },
-
-  wallet_prepareSmartAccount: {
-    name: 'wallet_prepareSmartAccount',
-    handlerType: MethodHandlerType.Wallet,
-    requiresTabId: true,
-    requiresAuth: false, // Popup handles auth and user consent.
-    requiresConnection: false,
-    allowHardwareWallet: false,
-    networkPreference: NetworkPreference.EVM,
-    networkEnforcement: NetworkEnforcement.Always,
-    hasPopup: true,
-    popupRoute: MethodRoute.SmartAccount,
-    popupEventName: 'wallet_prepareSmartAccount',
-    isBlocking: true,
-  },
-
-  wallet_getSmartAccountModules: {
-    name: 'wallet_getSmartAccountModules',
-    handlerType: MethodHandlerType.Wallet,
-    requiresTabId: true,
-    requiresAuth: false,
-    requiresConnection: true,
-    allowHardwareWallet: false,
-    networkPreference: NetworkPreference.EVM,
-    networkEnforcement: NetworkEnforcement.Always,
-    hasPopup: false,
-    requiresActiveAccount: true,
-  },
-
-  wallet_requestSmartAccountModuleInstall: {
-    name: 'wallet_requestSmartAccountModuleInstall',
-    handlerType: MethodHandlerType.Wallet,
-    requiresTabId: true,
-    requiresAuth: false, // Popup handles auth and user consent.
-    requiresConnection: true,
-    allowHardwareWallet: false,
-    networkPreference: NetworkPreference.EVM,
-    networkEnforcement: NetworkEnforcement.Always,
-    hasPopup: true,
-    popupRoute: MethodRoute.SmartAccountModules,
-    popupEventName: 'wallet_requestSmartAccountModuleInstall',
-    isBlocking: true,
-  },
-
-  wallet_requestSmartAccountModuleUninstall: {
-    name: 'wallet_requestSmartAccountModuleUninstall',
-    handlerType: MethodHandlerType.Wallet,
-    requiresTabId: true,
-    requiresAuth: false, // Popup handles auth and user consent.
-    requiresConnection: true,
-    allowHardwareWallet: false,
-    networkPreference: NetworkPreference.EVM,
-    networkEnforcement: NetworkEnforcement.Always,
-    hasPopup: true,
-    popupRoute: MethodRoute.SmartAccountModules,
-    popupEventName: 'wallet_requestSmartAccountModuleUninstall',
     isBlocking: true,
   },
 

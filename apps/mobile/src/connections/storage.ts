@@ -14,7 +14,7 @@ import {
   readStoredDappPermissions,
 } from '../../../../source/shared/dappTypes.ts';
 import type { KeyringAccountType } from '../../../../source/types/network.ts';
-import { assertJsonWorkBudget } from '../../../../source/utils/requestPayloadBudget.ts';
+import { measureJsonWorkBudget } from '../../../../source/utils/requestPayloadBudget.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
 import { validateStorageKey } from '../storage/json.ts';
 import type { KeyringStoragePort } from '../storage/types.ts';
@@ -138,7 +138,7 @@ function readGrant(value: unknown, origin: string): DappGrant {
   if (
     required.some((name) => !Object.hasOwn(grant, name)) ||
     Object.keys(grant).some(
-      (name) => ![...required, 'logo', 'utxoAccount'].includes(name)
+      (name) => ![...required, 'logo', 'utxoAccount','frameAccount'].includes(name)
     ) ||
     !Number.isSafeInteger(grant.accountId) ||
     Number(grant.accountId) < 0 ||
@@ -156,6 +156,17 @@ function readGrant(value: unknown, origin: string): DappGrant {
       (typeof grant.logo !== 'string' || grant.logo.length > 2048))
   )
     return invalid();
+  if (grant.frameAccount !== undefined) {
+    const frame = fields(grant.frameAccount, ['owner', 'sender', 'genesis']);
+    if (grant.chain !== 'ethereum' || grant.accountType !== 'HDAccount' ||
+        ![57,5700,5757].includes(Number(grant.chainId)) ||
+        typeof frame.owner !== 'string' || !/^0x[0-9a-f]{40}$/i.test(frame.owner) ||
+        typeof frame.sender !== 'string' || !/^0x[0-9a-f]{40}$/i.test(frame.sender) ||
+        frame.owner.toLowerCase() === frame.sender.toLowerCase() ||
+        typeof frame.genesis !== 'string' || !/^0x[0-9a-f]{64}$/i.test(frame.genesis))
+      return invalid();
+    Object.freeze(frame);
+  }
   if (grant.utxoAccount !== undefined) {
     const reference = fields(grant.utxoAccount, ['slip44', 'xpub']);
     if (
@@ -164,7 +175,7 @@ function readGrant(value: unknown, origin: string): DappGrant {
       Number(reference.slip44) < 0 ||
       typeof reference.xpub !== 'string' ||
       !reference.xpub ||
-      reference.xpub.length > 512
+      (reference.xpub.length > 512 && !(reference.xpub.startsWith('p2mrw1:') && reference.xpub.length <= 2700))
     )
       return invalid();
     Object.freeze(reference);
@@ -200,16 +211,16 @@ function cloneValue<T>(value: T): T {
   return decodeConnectionRecord(encodeConnectionRecord(value)) as T;
 }
 /** Match the transport SDK's JSON storage semantics without invoking custom serialization. */
-function normalizeTransportValue(value: unknown): unknown {
-  assertJsonWorkBudget(
+function serializeTransportValue(value: unknown, maxBytes = CONNECTION_RECORD_LIMITS.valueBytes) {
+  const bytes = measureJsonWorkBudget(
     value,
-    CONNECTION_RECORD_LIMITS.valueBytes,
+    maxBytes,
     CONNECTION_RECORD_LIMITS.depth,
     CONNECTION_RECORD_LIMITS.nodes
   );
   const json = JSON.stringify(value);
   if (json === undefined) return invalid();
-  return JSON.parse(json);
+  return { json, bytes };
 }
 function readRecord(value: unknown, walletBindingId: string): ConnectionRecord {
   const detached = object(cloneValue(value));
@@ -386,6 +397,7 @@ export async function openNativeConnectionRepository({
   let bundles = initial.bundles ?? {};
   const bundleReads = new WeakMap<CallsBundleStore, CallsBundleStore>();
   let tail: Promise<unknown> = Promise.resolve();
+  let queuedWriteBytes = 0;
   let permissionWriter: string | undefined;
   let permissionRevision = 0;
   const queued = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -480,7 +492,7 @@ export async function openNativeConnectionRepository({
           };
           guard();
           assertCallsBundleStore(next);
-          const normalized = normalizeTransportValue(next) as CallsBundleStore;
+          const normalized = JSON.parse(serializeTransportValue(next).json) as CallsBundleStore;
           await persist({ ...record(), bundles: normalized }, guard);
           bundles = normalized;
           bundleReads.delete(next);
@@ -723,14 +735,30 @@ export async function openNativeConnectionRepository({
             ? (cloneValue(transport.get(key)) as T)
             : undefined;
         }),
-      setItem: <T>(key: string, value: T) =>
-        transportCall(async () => {
+      setItem: async <T>(key: string, value: T) => {
+        check();
+        // SDK stores reuse mutable rows. Reserve a detached snapshot before
+        // queueing so later mutations cannot change the charge or the write.
+        let snapshot: ReturnType<typeof serializeTransportValue>;
+        try {
           validateStorageKey(key);
-          const next = new Map(transport);
-          next.set(key, normalizeTransportValue(value));
-          await persist(record(sessions, next), check);
-          transport = next;
-        }),
+          snapshot = serializeTransportValue(value, CONNECTION_RECORD_LIMITS.valueBytes - queuedWriteBytes);
+        } catch {
+          poisoned = true;
+          return unavailable();
+        }
+        queuedWriteBytes += snapshot.bytes;
+        try {
+          await transportCall(async () => {
+            const next = new Map(transport);
+            next.set(key, JSON.parse(snapshot.json));
+            await persist(record(sessions, next), check);
+            transport = next;
+          });
+        } finally {
+          queuedWriteBytes -= snapshot.bytes;
+        }
+      },
       removeItem: (key: string) =>
         transportCall(async () => {
           validateStorageKey(key);

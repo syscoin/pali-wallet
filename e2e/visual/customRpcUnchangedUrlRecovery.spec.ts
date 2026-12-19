@@ -7,6 +7,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -18,7 +22,7 @@ import { extensionEvidence } from '../harness/testDappConformance';
 import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const LABEL = 'RPC recovery fixture';
 const RPC_ERROR = 'Synthetic RPC temporarily unavailable';
 const FIELD_ERROR = `Error getting chain ID: ${RPC_ERROR}`;
@@ -273,7 +277,7 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
   test(`Custom RPC ${scenario} retry clears prior validation feedback`, async ({}, info) => {
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
     expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
     expect(E2E_CONFIG.extensionPath).toBe(
@@ -402,6 +406,7 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
       });
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           httpFailures.push({ method: request.method(), url: request.url() });
@@ -462,9 +467,12 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
       };
       let initial: Awaited<ReturnType<typeof publicRegistry>>;
       let recovery: Awaited<ReturnType<typeof fieldSnapshot>>;
-      const initialUrl = `${server.origin}/rpc-initial`;
-      const targetUrl =
-        scenario === 'same-url' ? initialUrl : `${server.origin}/rpc-edited`;
+      const targetUrl = 'https://rpc.tanenbaum.io';
+      const initialUrl =
+        scenario === 'same-url' ? targetUrl : `${server.origin}/rpc-initial`;
+      const targetPath =
+        scenario === 'same-url' ? '/rpc-initial' : '/rpc-edited';
+      await wallet.routeRegisteredRpc(server.origin + targetPath);
       await step(
         'open the real custom RPC form from an unchanged active wallet',
         async () => {
@@ -476,8 +484,10 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
               observations.worker = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
           await wallet!.ensureOnHome();
           initial = await publicRegistry(page);
           expect(initial.target).toBeNull();
@@ -485,7 +495,7 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
           expect(initial.live).toEqual(initial.saved);
           expect(initial.active).toMatchObject({
             chainId: 5700,
-            kind: 'ethereum',
+            kind: 'syscoin',
           });
           await openMenu();
           await page
@@ -539,7 +549,7 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
                 (read) =>
                   read.at >= recoveredAt &&
                   read.outcome === 'success' &&
-                  read.path === new URL(targetUrl).pathname
+                  read.path === targetPath
               )
             )
             .toBe(true);

@@ -2,6 +2,9 @@ import {
   APPROVAL_CLIENT_READY,
   APPROVAL_REGISTER,
   connectApprovalClient,
+  declineEvmApproval,
+  EVM_APPROVAL_DECLINED,
+  APPROVAL_HANDSHAKE_TIMEOUT_MS,
 } from './approvalClient';
 
 describe('approval document connection', () => {
@@ -79,6 +82,32 @@ describe('approval document connection', () => {
     else delete (global as any).navigator;
     global.MessageChannel = originalChannel;
   });
+
+  it.each(['acknowledgement', 'timeout'])(
+    'waits for the decline %s before closing the response port',
+    async (outcome) => {
+      const finished = jest.fn();
+      const pending = declineEvmApproval('eth_sendTransaction.site').then(
+        finished
+      );
+      const { port1, port2 } = channels[0];
+      expect(worker?.postMessage).toHaveBeenCalledWith(
+        {
+          eventName: 'eth_sendTransaction.site',
+          detail: JSON.stringify({ type: EVM_APPROVAL_DECLINED }),
+        },
+        [port2]
+      );
+      await Promise.resolve();
+      expect(finished).not.toHaveBeenCalled();
+      if (outcome === 'acknowledgement')
+        port2.postMessage(EVM_APPROVAL_DECLINED);
+      else jest.advanceTimersByTime(APPROVAL_HANDSHAKE_TIMEOUT_MS);
+      await pending;
+      expect(port1.close).toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    }
+  );
 
   it('does not block standalone external and hardware flows', async () => {
     window.location.href =

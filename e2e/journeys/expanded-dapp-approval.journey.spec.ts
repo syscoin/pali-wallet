@@ -32,26 +32,11 @@ test('external approval follows a real Chrome popup resize', async () => {
       );
       await wallet.importSeedAndCreatePassword();
       await wallet.ensureOnHome();
+      await wallet.switchNetwork(LOCAL_CHAINS[0].label, 'EVM');
       for (const tab of wallet.context.pages()) {
         if (tab.url().includes('/app.html')) await tab.goto('about:blank');
       }
       const dapp = await openOfficialDapp(wallet.context);
-      await approve(
-        wallet.context,
-        dapp,
-        await startRequest(dapp, 'wallet_addEthereumChain', [
-          {
-            chainId: chain.hexId,
-            chainName: `Pali Local ${chain.chainId}`,
-            nativeCurrency: {
-              name: 'Local Ether',
-              symbol: 'ETH',
-              decimals: 18,
-            },
-            rpcUrls: [chain.url],
-          },
-        ])
-      );
       const connection = await approve(
         wallet.context,
         dapp,

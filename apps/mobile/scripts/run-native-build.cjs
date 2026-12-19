@@ -36,6 +36,8 @@ function parseArguments(argv) {
 
 async function runNativeBuild(argv, ports = {}) {
   const options = parseArguments(argv);
+  if (options.purpose === 'store' && process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1')
+    throw Error('The regtest wallet uses a separate development application identity.');
   const root = ports.appRoot ?? appRoot;
   const stateDirectory = path.join(root, '.pali-build');
   const lockDirectory = path.join(stateDirectory, 'inflight');

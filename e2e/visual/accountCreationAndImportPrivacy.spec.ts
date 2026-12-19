@@ -46,16 +46,17 @@ async function withWallet(
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      fixture,
       server.url
     );
     if (onboard)
       await wallet.step('import disposable public fixture', async () => {
         await wallet!.importSeedAndCreatePassword();
         await wallet!.ensureOnHome();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
       });
     await run(wallet, observations);
     expect(routes.deniedWrites).toEqual([]);
@@ -167,7 +168,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
               exact: true,
             })
             .click();
-          await expect(page.locator('.select-none p')).toHaveCount(12);
+          await expect(page.locator('.select-none p')).toHaveCount(24);
         }
       );
       const digest = () =>
@@ -200,7 +201,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
               exact: true,
             })
             .click();
-          await expect(page.locator('.select-none p')).toHaveCount(12);
+          await expect(page.locator('.select-none p')).toHaveCount(24);
           await expect.poll(digest).not.toBe(before);
           observations.checkedAfterRegenerate = await check.isChecked();
           await expect(check).not.toBeChecked();
@@ -208,7 +209,7 @@ test('regenerating a phrase requires fresh acknowledgement and exact-word confir
           await capture(page, info, 'regenerated-acknowledgement');
           await check.check();
           await page.locator('#unlock-btn').click();
-          await expect(page.locator('button.min-w-xs')).toHaveCount(12);
+          await expect(page.locator('button.min-w-xs')).toHaveCount(24);
           observations.challengeRequiredBeforeWalletCreation = true;
         }
       );
@@ -255,12 +256,12 @@ test('account actions are distinct and reachable; private import stays masked ac
     async (wallet, observations) => {
       const page = wallet.page;
       await wallet.step(
-        'create two public fixture accounts and inspect controls',
+        'recover two public BIP84 fixture accounts and inspect controls',
         async () => {
-          for (const label of [
+          for (const [index, label] of [
             'Family savings — travel and rainy-day fund 2026',
             'Spending account',
-          ]) {
+          ].entries()) {
             await wallet.gotoRoute('#/settings/account/new');
             const accountName = page.getByRole('textbox', {
               name: `${en.settings.label} (${en.settings.optional})`,
@@ -275,6 +276,7 @@ test('account actions are distinct and reachable; private import stays masked ac
               `${en.settings.label} (${en.settings.optional})`
             );
             observations.accountNameRemainsLabeledAfterEntry = true;
+            await wallet.selectLegacyPayment(index + 1);
             await page.locator('#create-btn').click();
             await expect(page.getByRole('dialog')).toBeVisible();
             await page
@@ -286,7 +288,7 @@ test('account actions are distinct and reachable; private import stays masked ac
               type: 'getCurrentState',
             });
             return [1, 2].map((id) => {
-              const account = state.vault.accounts.HDAccount[id];
+              const account = state.vault.accounts.Imported[id];
               return {
                 id: account.id,
                 label: account.label,

@@ -1,3 +1,8 @@
+import { isP2MRPaymentRegistration } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import type { NetworkId } from './types.ts';
+import type { WatchOnlyAuthority } from './watchOnlyAuthority.ts';
+import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
+import { p2mrAddressChain } from '../../../../source/shared/p2mrPublication.ts';
 import { observeFirstUseUtxoRpc, verifyOwnedUtxoRpc } from '@sidhujag/sysweb3-network/cjs/ownedUtxoRpc.js';
 import { utxoRegistrationDisplayName } from '../../../../source/shared/utxoChainCatalogue.ts';
 import { createUtxoRegistrationPin } from '../../../../source/shared/utxoRegistration.ts';
@@ -15,6 +20,32 @@ export function exactUtxoResponseFetch(fetch: UtxoFetch): UtxoFetch {
     }
     return response;
   };
+}
+export function readNativeP2MRPaymentActive(network: UtxoNetwork, address: string | undefined,
+  signal: AbortSignal, guard: () => void, fetch: UtxoFetch): Promise<boolean> {
+  guard();
+  if (!isP2MRPaymentRegistration(network) || (address !== undefined && p2mrAddressChain(address, network.chainId) !== network.chainId))
+    return Promise.resolve(false);
+  const exactFetch = exactUtxoResponseFetch(fetch);
+  const reader = createOwnedUtxoBlockbookRead({ kind: 'status', url: network.endpoint }, signal, guard, (url, init) => {
+    if (typeof url !== 'string' || !init) throw new Error('Invalid status request');
+    return exactFetch(url, init);
+  });
+  return reader.getP2MRPaymentActive(network.genesisHash);
+}
+export function readWatchP2MRPaymentActive(authority: WatchOnlyAuthority, networkId: NetworkId, address: string | undefined,
+  signal: AbortSignal, fetch: UtxoFetch): Promise<boolean> {
+  const selected = authority.getSnapshot();
+  const network = authority.getNetworkRegistration(networkId);
+  if (network.kind !== 'utxo') return Promise.resolve(false);
+  const guard = () => {
+    const current = authority.getSnapshot();
+    const registered = authority.getNetworkRegistration(networkId);
+    if (current.status !== 'ready' || current.generation !== selected.generation || registered.kind !== 'utxo' ||
+        registered.id !== network.id || registered.endpoint !== network.endpoint || registered.genesisHash !== network.genesisHash)
+      throw new Error('CONTEXT_CHANGED');
+  };
+  return readNativeP2MRPaymentActive(network, address, signal, guard, fetch);
 }
 export type UtxoBalanceErrorCode = 'INVALID_INPUT' | 'NETWORK_MISMATCH' | 'UNAVAILABLE' | 'INVALID_RESPONSE' | 'RESPONSE_TOO_LARGE' | 'CANCELLED';
 export class UtxoBalanceError extends Error {
@@ -63,7 +94,8 @@ export interface UtxoReadSession {
   close(): void;
 }
 
-function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>, external: AbortSignal,
+type UtxoTransportOptions = Readonly<{ fetch: UtxoFetch; timeoutMs: number; retryNetworkFailure?: boolean }>;
+function openUtxoTransport(endpoint: string, options: UtxoTransportOptions, external: AbortSignal,
   totalBytes: number, responseBytes: number, assertCurrent?: () => void) {
   if (!Number.isSafeInteger(responseBytes) || responseBytes < 1 || responseBytes > 1024 * 1024) return utxoFailure('INVALID_INPUT');
   if (external.aborted) return utxoFailure('CANCELLED');
@@ -95,7 +127,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
       const response = await Promise.resolve().then(() => fetchUtxoRead(options.fetch, url, {
         method: 'GET', headers: { Accept: 'application/json' }, signal: controller.signal,
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-      }, check, deadline));
+      }, check, deadline, true, options.retryNetworkFailure));
       check();
       const discard = () => { try { void response.body?.cancel().catch(() => undefined); } catch { /* Best effort. */ } };
       if (!response.ok) { discard(); return utxoFailure('UNAVAILABLE'); }
@@ -127,7 +159,7 @@ function openUtxoTransport(endpoint: string, options: Readonly<{ fetch: UtxoFetc
 /** Recheck the exact saved endpoint before a custody read or dispatch. */
 export async function verifySavedUtxoEndpoint(
   network: UtxoNetwork,
-  options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
+  options: UtxoTransportOptions,
   signal: AbortSignal,
   assertCurrent: () => void
 ): Promise<void> {
@@ -140,7 +172,7 @@ export async function verifySavedUtxoEndpoint(
 export async function verifyUtxoRegistration(
   draft: Readonly<{ endpoint: string; name: string; explorer: string }>,
   expected: UtxoNetwork | undefined,
-  options: Readonly<{ fetch: UtxoFetch; timeoutMs: number }>,
+  options: UtxoTransportOptions,
   external: AbortSignal,
   assertCurrent: () => void
 ): Promise<UtxoNetwork> {

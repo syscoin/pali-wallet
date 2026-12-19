@@ -64,7 +64,7 @@ test('encryption requests preserve the requested account and require selection c
     await wallet.page
       .locator('#account-name-input')
       .fill('Other encryption account');
-    await wallet.page.locator('#create-btn').click();
+    await wallet!.createLegacyEvmAccount();
     await wallet.page
       .getByRole('button', { name: en.buttons.ok, exact: true })
       .click();

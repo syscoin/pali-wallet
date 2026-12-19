@@ -2,6 +2,14 @@
 const SENTRY_COLLATERAL_SATOSHIS = '10000000000000';
 
 export const SENTRY_NETWORKS = {
+  regtest: {
+    chainId: 31337,
+    collateralSatoshis: '10000000000',
+    genesisHash:
+      '28a2c2d251f46fac05ade79085cbcb2ae4ec67ea24f1f1c7b40a348c00521194',
+    defaultServiceUrl: '',
+    encoding: { bech32Hrp: 'bcrt', pubKeyHash: 0x6f, scriptHash: 0xc4 },
+  },
   mainnet: {
     chainId: 57,
     collateralSatoshis: SENTRY_COLLATERAL_SATOSHIS,
@@ -19,6 +27,13 @@ export const SENTRY_NETWORKS = {
     encoding: { bech32Hrp: 'tsys', pubKeyHash: 0x41, scriptHash: 0xc4 },
   },
 } as const;
+
+export const canonicalSentryNetwork = (chainId: number) =>
+  chainId === SENTRY_NETWORKS.mainnet.chainId
+    ? 'mainnet'
+    : chainId === SENTRY_NETWORKS.testnet.chainId
+    ? 'testnet'
+    : undefined;
 
 export type SentryNetwork = keyof typeof SENTRY_NETWORKS;
 

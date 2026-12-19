@@ -10,6 +10,8 @@ const { assertWalletConnectAudit, assertWalletConnectReport } = require('./walle
 const { assertPostAudit, partialPostAudit } = require('./post-server.cjs');
 const { isAmbiguousCommandFailure } = require('./command-runner.cjs');
 const { ROUTES, HELD_ROUTES } = require('./http-server.cjs');
+const { emptyWalletConnectAudit } = require('./walletconnect-server.cjs');
+const relayKeys = Object.keys(emptyWalletConnectAudit());
 const closedKeys = [...HELD_ROUTES].sort().join(',');
 
 function assertAudit(value, token, port) {
@@ -94,7 +96,9 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
     try { if (mapped) run('adb', ['-s', serial, 'reverse', '--remove', `tcp:${port}`]); }
     finally { mapped = false; await stopChild(); }
   };
-  const timer = setTimeout(() => readyReject(Error('HTTP_FIXTURE_START_TIMEOUT')), 5000);
+  // A cold Node fork can take several seconds alongside simulator boot.
+  // Keep the shorter command and native request deadlines once it is ready.
+  const timer = setTimeout(() => readyReject(Error('HTTP_FIXTURE_START_TIMEOUT')), 30_000);
   try {
     await ready;
     if (platform === 'android') {
@@ -177,13 +181,13 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
     async diagnostics(read = () => undefined) {
       const scope = active;
       if (!scope) return undefined;
-      let failedGetCase = failedCase;
+      let failedGetCase = failedCase, getDetail = null;
       let failedPostCase = 'unavailable', failureDetail = null;
       try {
         const text = read(`pali-native-http-${scope.token}.json`);
         if (typeof text === 'string' && Buffer.byteLength(text) <= 8192) {
           const value = JSON.parse(text), validCase = httpDiagnosticCase(value, scope);
-          if (validCase) failedGetCase = validCase;
+          if (validCase) { failedGetCase = validCase; getDetail = value.failureDetail; }
         }
       } catch { /* Missing or malformed native evidence remains unavailable. */ }
       try {
@@ -193,6 +197,7 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
           if (validCase) { failedPostCase = validCase; failureDetail = { ...value.failureDetail }; }
         }
       } catch { /* Missing sidecar remains unavailable. */ }
+      let walletConnect = null;
       let get = partialAudit(finalAudit, scope.token, port);
       let post = partialPostAudit(finalPostAudit, scope.token, port);
       let unavailable = childExited() ? 'exited' : 'invalid';
@@ -201,6 +206,10 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
           const snapshot = await rpc('inspectAll', scope.token, 1000);
           get ??= partialAudit(snapshot?.get, scope.token, port);
           post ??= partialPostAudit(snapshot?.post, scope.token, port);
+          const relay = snapshot?.walletConnect;
+          if (walletConnectIdentity && relay && Object.keys(relay).length === relayKeys.length &&
+              relayKeys.every((key) => Number.isSafeInteger(relay[key]) && relay[key] >= 0 && relay[key] <= 100000))
+            walletConnect = Object.fromEntries(relayKeys.map((key) => [key, relay[key]]));
         } catch (error) {
           if (childExited() || error?.message === 'HTTP_FIXTURE_EXITED') unavailable = 'exited';
           else if (error?.message === 'HTTP_FIXTURE_COMMAND_TIMEOUT') unavailable = 'timeout';
@@ -211,7 +220,8 @@ async function startHttpCompanion({ platform, sourceRevision, run, spawn = fork,
       const diagnostic = { version: 1, status: 'failed', diagnosticOnly: true, ...scope };
       return {
         http: { ...diagnostic, kind: 'native-http-diagnostic', failedCase: failedGetCase,
-          failureDetail: null, serverStatus: get ? 'available' : unavailable, server: get },
+          ...(walletConnectIdentity ? { walletConnect } : {}),
+          failureDetail: getDetail, serverStatus: get ? 'available' : unavailable, server: get },
         post: { ...diagnostic, kind: 'native-post-diagnostic', failedCase: failedPostCase, failureDetail,
           serverStatus: post ? 'available' : unavailable, server: post },
       };

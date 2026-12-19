@@ -17,7 +17,7 @@ import {
 } from '../harness/utxoFixture';
 
 const SOURCE_RPC = 'https://rpc.tanenbaum.io/';
-const TARGET_RPC = 'https://rpc.rollux.com';
+const TARGET_RPC = 'https://rpc.syscoin.org';
 const PROVIDER_READ_CACHE_MS = 250;
 const SLOW_FEEDBACK_MS = 5000;
 const CRITICAL_FEEDBACK_MS = 9000;
@@ -169,7 +169,7 @@ test('a new network target receives fresh feedback deadlines after an old balanc
       });
       row.fulfilledAt = Date.now();
     });
-    // Only the existing Rollux RPC is added to the inherited deny-by-default
+    // Only the existing Syscoin NEVM RPC is added to the inherited deny-by-default
     // fixture. Responses are synthetic and the server never forwards traffic.
     await wallet.context.route(TARGET_RPC + '/**', async (route) => {
       let payload: any;
@@ -197,9 +197,9 @@ test('a new network target receives fresh feedback deadlines after an old balanc
             if (call.params.length !== 0) return undefined;
             result =
               call.method === 'eth_chainId'
-                ? '0x23a'
+                ? '0x39'
                 : call.method === 'net_version'
-                ? '570'
+                ? '57'
                 : call.method === 'eth_blockNumber'
                 ? '0x1'
                 : '0x3b9aca00';
@@ -368,7 +368,7 @@ test('a new network target receives fresh feedback deadlines after an old balanc
         if ((await group.getAttribute('aria-expanded')) !== 'true')
           await group.click();
         await menu
-          .getByRole('menuitem', { name: 'Rollux', exact: true })
+          .getByRole('menuitem', { name: 'Syscoin NEVM', exact: true })
           .click();
         await expect
           .poll(() => reads.some((row) => row.network === 'target' && row.held))
@@ -390,10 +390,10 @@ test('a new network target receives fresh feedback deadlines after an old balanc
           })
           .toEqual({
             active: {
-              chainId: 570,
+              chainId: 57,
               kind: 'ethereum',
               url: TARGET_RPC,
-              label: 'Rollux',
+              label: 'Syscoin NEVM',
             },
             target: null,
             status: 'idle',
@@ -426,10 +426,10 @@ test('a new network target receives fresh feedback deadlines after an old balanc
         observations.afterOldResponse = afterOldResponse;
         expect(afterOldResponse).toMatchObject({
           active: {
-            chainId: 570,
+            chainId: 57,
             kind: 'ethereum',
             url: TARGET_RPC,
-            label: 'Rollux',
+            label: 'Syscoin NEVM',
           },
           target: null,
           status: 'idle',
@@ -473,7 +473,7 @@ test('a new network target receives fresh feedback deadlines after an old balanc
           .poll(async () => {
             const state = await publicState(page);
             return (
-              state.active?.chainId === 570 &&
+              state.active?.chainId === 57 &&
               state.status === 'idle' &&
               !state.loadingBalances &&
               !state.postLoading &&
@@ -536,7 +536,7 @@ test('a new network target receives fresh feedback deadlines after an old balanc
           .poll(async () => {
             const state = await publicState(page);
             return (
-              state.active?.chainId === 570 &&
+              state.active?.chainId === 57 &&
               state.status === 'idle' &&
               !state.loadingBalances &&
               !state.postLoading &&

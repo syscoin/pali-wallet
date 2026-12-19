@@ -70,9 +70,10 @@ test('account label input stays locked until its genuine completed Save is ackno
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createIsolatedVaultFixture();
     routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
+      fixture,
       server.url
     );
     const page = wallet.page;
@@ -88,10 +89,10 @@ test('account label input stays locked until its genuine completed Save is ackno
       'open the active account through the normal Manage Accounts Edit button',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         const before = await publicAccount(page);
-        expect(before.active).toEqual({ id: 0, type: 'HDAccount' });
+        expect(before.active).toEqual({ id: 0, type: 'Imported' });
         expect(before.live).toEqual(before.saved);
         accountAddress = before.live.address;
         observations.before = before;
@@ -218,7 +219,7 @@ test('account label input stays locked until its genuine completed Save is ackno
         await expect(input).toBeDisabled();
         await expect(save).toBeDisabled();
         const committed = await publicAccount(page);
-        expect(committed.active).toEqual({ id: 0, type: 'HDAccount' });
+        expect(committed.active).toEqual({ id: 0, type: 'Imported' });
         expect(committed.live.label).toBe(FIRST_LABEL);
         expect(committed.saved.label).toBe(FIRST_LABEL);
         expect(committed.live).toEqual(committed.saved);
@@ -267,7 +268,7 @@ test('account label input stays locked until its genuine completed Save is ackno
           })
         ).toBeVisible();
         const current = await publicAccount(page);
-        expect(current.active).toEqual({ id: 0, type: 'HDAccount' });
+        expect(current.active).toEqual({ id: 0, type: 'Imported' });
         expect(current.live.label).toBe(NEXT_LABEL);
         expect(current.saved.label).toBe(NEXT_LABEL);
         expect(current.live).toEqual(current.saved);
@@ -334,7 +335,7 @@ test('account label input stays locked until its genuine completed Save is ackno
           `${en.buttons.edit}: ${PADDED_LABEL} (${accountAddress})`
         );
         const current = await publicAccount(page);
-        expect(current.active).toEqual({ id: 0, type: 'HDAccount' });
+        expect(current.active).toEqual({ id: 0, type: 'Imported' });
         expect(current.live.label).toBe(PADDED_LABEL);
         expect(current.saved.label).toBe(PADDED_LABEL);
         expect(current.live).toEqual(current.saved);

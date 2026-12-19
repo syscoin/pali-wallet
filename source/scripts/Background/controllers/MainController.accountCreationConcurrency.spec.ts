@@ -16,13 +16,14 @@ import http from 'http';
 import https from 'https';
 
 import { createTestKeyringManager } from '../../../../tests/fixtures/extensionKeyring';
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { AccountRecoveryRequiredError } from '../utils/assertCompleteHDAccountData';
 import { loadSlip44State, walletPersistenceGate } from 'state/paliStorage';
 import store from 'state/store';
 import { removeAccount, restoreVaultSnapshot } from 'state/vault';
 import vaultCache from 'state/vaultCache';
 import { setActiveSlip44 } from 'state/vaultGlobal';
-import { INetworkType, KeyringAccountType } from 'types/network';
+import { KeyringAccountType } from 'types/network';
 import { chromeStorage } from 'utils/storageAPI';
 
 import MainController from './MainController';
@@ -50,12 +51,7 @@ beforeEach(() => {
   store.dispatch(
     restoreVaultSnapshot({
       ...initial,
-      activeNetwork: {
-        ...initial.activeNetwork,
-        kind: INetworkType.Ethereum,
-        slip44: 60,
-        chainId: 1,
-      },
+      activeNetwork: createExtensionEvmNetworks()[1],
       activeAccount: { id: 0, type: KeyringAccountType.HDAccount },
       isBitcoinBased: false,
       accounts: {
@@ -103,9 +99,18 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it('requires explicit legacy account creation on Ethereum', async () => {
+  const derive = jest.spyOn(wallet.getActiveKeyring(), 'addNewAccount');
+  await expect(wallet.createAccount('Implicit')).rejects.toMatchObject({
+    transactionNotBroadcast: true,
+  });
+  expect(derive).not.toHaveBeenCalled();
+  expect(records).toEqual({});
+});
+
 it('sequential HD creations keep both real derived accounts durably', async () => {
-  const first = await wallet.createAccount('First');
-  const second = await wallet.createAccount('Second');
+  const first = await wallet.createLegacyEvmAccount('First');
+  const second = await wallet.createLegacyEvmAccount('Second');
   expect([first.id, second.id]).toEqual([1, 2]);
   expect(first.address).not.toBe(second.address);
   const saved = await loadSlip44State(60);
@@ -115,8 +120,8 @@ it('sequential HD creations keep both real derived accounts durably', async () =
 
 it('does not acknowledge two HD creations for one allocated slot and permits a safe retry', async () => {
   const results = await Promise.allSettled([
-    wallet.createAccount('First'),
-    wallet.createAccount('Second'),
+    wallet.createLegacyEvmAccount('First'),
+    wallet.createLegacyEvmAccount('Second'),
   ]);
   const winners = results.filter((result) => result.status === 'fulfilled');
   const rejected = results.filter((result) => result.status === 'rejected');
@@ -132,7 +137,7 @@ it('does not acknowledge two HD creations for one allocated slot and permits a s
     balances: { ethereum: -1, syscoin: -1 },
     slip44: 60,
   });
-  const retry = await wallet.createAccount('Retried');
+  const retry = await wallet.createLegacyEvmAccount('Retried');
   expect(retry.id).toBe(2);
   expect(retry.address).not.toBe(winner.address);
   expect((await loadSlip44State(60)).accounts.HDAccount[2].label).toBe(
@@ -141,12 +146,12 @@ it('does not acknowledge two HD creations for one allocated slot and permits a s
 });
 
 it('fills a deleted HD gap without replacing the next complete account', async () => {
-  const deleted = await wallet.createAccount('Deleted');
-  const retained = await wallet.createAccount('Retained');
+  const deleted = await wallet.createLegacyEvmAccount('Deleted');
+  const retained = await wallet.createLegacyEvmAccount('Retained');
   store.dispatch(
     removeAccount({ id: deleted.id, type: KeyringAccountType.HDAccount })
   );
-  const replacement = await wallet.createAccount('Gap replacement');
+  const replacement = await wallet.createLegacyEvmAccount('Gap replacement');
   expect(replacement.id).toBe(deleted.id);
   expect(replacement.address).toBe(deleted.address);
   expect(replacement.address).not.toBe(retained.address);
@@ -178,9 +183,9 @@ it.each(['address', 'xpub'] as const)(
     const snapshot = store.getState().vault;
     const derive = jest.spyOn(wallet.getActiveKeyring(), 'addNewAccount');
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await expect(wallet.createAccount('Replacement')).rejects.toBeInstanceOf(
-        AccountRecoveryRequiredError
-      );
+      await expect(
+        wallet.createLegacyEvmAccount('Replacement')
+      ).rejects.toBeInstanceOf(AccountRecoveryRequiredError);
       expect(store.getState().vault).toBe(snapshot);
       expect(records).toEqual({});
     }
@@ -189,7 +194,7 @@ it.each(['address', 'xpub'] as const)(
 );
 
 it('preserves an incomplete record arriving while real SDK derivation is pending', async () => {
-  const creating = wallet.createAccount('Pending');
+  const creating = wallet.createLegacyEvmAccount('Pending');
   const current = store.getState().vault;
   const existing = {
     id: 7,

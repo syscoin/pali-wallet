@@ -13,6 +13,7 @@ import { readHistoryCount } from '../../../../../../shared/blockbookAccountHisto
 import { parseSyscoinAssetGuid } from '../../../../../../shared/syscoinAssetIds';
 import {
   boundUtxoActivityParticipants,
+  formatUtxoParticipants,
   type UtxoActivityParticipants,
 } from '../../../../../../shared/utxoActivityParticipants';
 import { isPendingZdagActivity } from '../../../../../../shared/utxoActivityStatus';
@@ -306,6 +307,7 @@ export const SyscoinTransactionDetails = ({
 
   const formattedTransactionDetails: {
     canCopy: boolean;
+    displayValue?: string;
     label: string;
     value: string;
   }[] = [];
@@ -364,12 +366,16 @@ export const SyscoinTransactionDetails = ({
       { label: 'Txid', value: txid ?? unavailable, canCopy: txid !== null },
       {
         label: 'From',
-        value: from.length ? from.join(', ') : unavailable,
+        ...(from.length
+          ? formatUtxoParticipants(from, ', ')
+          : { value: unavailable }),
         canCopy: from.length > 0,
       },
       {
         label: 'To',
-        value: to.length ? to.join(', ') : unavailable,
+        ...(to.length
+          ? formatUtxoParticipants(to, ', ')
+          : { value: unavailable }),
         canCopy: to.length > 0,
       },
       {
@@ -627,7 +633,7 @@ export const SyscoinTransactionDetails = ({
       ))}
 
       {formattedTransactionDetails.map(
-        ({ label, value, canCopy }: any, index: number) => (
+        ({ label, value, displayValue, canCopy }, index) => (
           <Fragment key={`${hash}-${label}-${index}`}>
             {label.length > 0 && value !== undefined && (
               <div className="flex items-center justify-between my-1 pl-0 pr-3 py-2 w-full text-xs border-b border-dashed border-[#FFFFFF29] cursor-default transition-all duration-300">
@@ -638,7 +644,7 @@ export const SyscoinTransactionDetails = ({
                   {value.length >= 20 && canCopy ? (
                     <Tooltip content={value} childrenClassName="flex">
                       <p className="text-xs font-normal text-white">
-                        {ellipsis(value, 2, 4)}
+                        {displayValue ?? ellipsis(value, 2, 4)}
                       </p>
                       {canCopy && (
                         <IconButton

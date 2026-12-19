@@ -160,7 +160,7 @@ test('offline SPT history preserves large quantities, one-atom direction and una
       'compact exact amount and one-atom direction before any detail fetch',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         await expect(

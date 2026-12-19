@@ -1,6 +1,11 @@
+jest.unmock('syscoinjs-lib');
+
+import { utils as syscoinUtils } from 'syscoinjs-lib';
+
 import {
   bindVerifiedSyscoinBurn,
   getAssetReviewRows,
+  getCanonicalOutputRecipient,
   getSyscoinPsbtReviewError,
 } from './syscoinPsbtReview';
 
@@ -61,6 +66,46 @@ describe('verified Syscoin bridge burn binding', () => {
       ).toBeUndefined();
     }
   );
+});
+
+describe('P2MR recipient review', () => {
+  it('shows the exact witness-v2 recipient and rejects mismatched metadata', () => {
+    const bitcoin = syscoinUtils.bitcoinjs;
+    const root = Buffer.alloc(32, 0x2a);
+    const address = bitcoin.address.toBech32(root, 2, 'sys');
+    const output = {
+      n: 0,
+      scriptPubKey: {
+        addresses: [address],
+        hex: `5220${root.toString('hex')}`,
+        type: 'witness_unknown',
+      },
+    };
+    expect(
+      getCanonicalOutputRecipient(output, { chainId: 57, slip44: 57 })
+    ).toBe(address);
+    expect(
+      getSyscoinPsbtReviewError(
+        { feeSatoshis: '1', syscoin: { txtype: 'bitcoin' }, vout: [output] },
+        {}
+      )
+    ).toBeNull();
+
+    output.scriptPubKey.addresses = [
+      bitcoin.address.toBech32(Buffer.alloc(32, 0x2b), 2, 'sys'),
+    ];
+    expect(
+      getCanonicalOutputRecipient(output, { chainId: 57, slip44: 57 })
+    ).toBeUndefined();
+    output.scriptPubKey.addresses = [bitcoin.address.toBech32(root, 2, 'tsys')];
+    expect(
+      getCanonicalOutputRecipient(output, { chainId: 57, slip44: 57 })
+    ).toBeUndefined();
+    output.scriptPubKey.addresses = [bitcoin.address.toBech32(root, 1, 'sys')];
+    expect(
+      getCanonicalOutputRecipient(output, { chainId: 57, slip44: 57 })
+    ).toBeUndefined();
+  });
 });
 
 const decodedTransfer = (assetGuid: string, value: string) => ({

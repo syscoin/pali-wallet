@@ -2,11 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import {
+  sentryKeyPublicIdentity,
+  usesSentryP2MR,
+} from '../../shared/sentryKeyIdentity';
+import {
+  CORE_OWNER_BACKUP_MAX,
+  isCoreShrincsOwnerBackup,
+} from '../../shared/sentryOwnerBackup';
 import { Button, Icon, PageActionFooter } from 'components/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
 import type { SentryCollateralReservation } from 'utils/sentry/collateral';
-import { parseSentryKeyBatch } from 'utils/sentry/importBatch';
+import {
+  parseSentryKeyBatch,
+  sentryImportTextLimit,
+} from 'utils/sentry/importBatch';
 import { getSentryNetwork } from 'utils/sentry/network';
 import type { SentrySettings } from 'utils/sentry/types';
 
@@ -25,7 +36,8 @@ const sameReservation = (
   first.txid === second.txid &&
   first.vout === second.vout &&
   first.proTxHash === second.proTxHash &&
-  first.pendingRegistration === second.pendingRegistration;
+  first.pendingRegistration === second.pendingRegistration &&
+  first.rolloverFor === second.rolloverFor;
 
 /** Keys never enter Redux, navigation state, the dapp or analytics. */
 const SentryKeys = () => {
@@ -43,10 +55,15 @@ const SentryKeys = () => {
   const [settings, setSettings] = useState<SentrySettings>();
   const [readAttempt, setReadAttempt] = useState(0);
   const [mode, setMode] = useState<
-    'list' | 'import' | 'service' | 'remove' | 'release'
+    'list' | 'generate' | 'export' | 'import' | 'service' | 'remove' | 'release'
   >('list');
   const [role, setRole] = useState<SentryAuthorityRole>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [ownerMaster, setOwnerMaster] = useState(false);
+  const ownerImport =
+    ownerMaster && role === 'owner' && scheme === 'shrincs-sha256'
+      ? { ownerMaster: true as const }
+      : {};
   const [label, setLabel] = useState('');
   const [secret, setSecret] = useState('');
   const [importMode, setImportMode] = useState<'single' | 'batch'>('single');
@@ -54,6 +71,32 @@ const SentryKeys = () => {
   const [showKeys, setShowKeys] = useState(false);
   const [password, setPassword] = useState('');
   const [backup, setBackup] = useState(false);
+  const [shownBackup, setShownBackup] = useState<{
+    scope: string;
+    value: string;
+  }>();
+  useEffect(() => {
+    if (mode !== 'export') return;
+    let live = true;
+    const close = () => {
+      if (!live) return;
+      inFlight.current = null;
+      setBusy(false);
+      setPassword('');
+      setShownBackup(undefined);
+      setMode('list');
+    };
+    const visibility = () => {
+      if (document.hidden) close();
+    };
+    window.addEventListener('blur', close);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      live = false;
+      window.removeEventListener('blur', close);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [mode]);
   const [serviceUrl, setServiceUrl] = useState('');
   const [feeLimit, setFeeLimit] = useState('100000');
   const [removeId, setRemoveId] = useState('');
@@ -72,7 +115,8 @@ const SentryKeys = () => {
   const batch = parseSentryKeyBatch(
     batchText,
     scheme,
-    t('sentry.batchDefaultLabel')
+    t('sentry.batchDefaultLabel'),
+    ownerMaster
   );
   const canImport = isBatchImport
     ? batch.entries.length > 0 &&
@@ -97,6 +141,7 @@ const SentryKeys = () => {
     inFlight.current = null;
     setBusy(false);
     setSettings(undefined);
+    setShownBackup(undefined);
     setMode('list');
     setSecret('');
     setBatchText('');
@@ -125,6 +170,7 @@ const SentryKeys = () => {
   }, [controllerEmitter, scope, supported, readAttempt]);
 
   const back = () => {
+    setShownBackup(undefined);
     setMode('list');
     setSecret('');
     setBatchText('');
@@ -153,7 +199,9 @@ const SentryKeys = () => {
     const isCurrentJob = () =>
       active.current && owner.current === current && inFlight.current === job;
     const completionNotice = () =>
-      isImport
+      mode === 'generate'
+        ? t('sentry.keySaved')
+        : isImport
         ? isBatchImport
           ? t('sentry.batchImported', { count: batch.entries.length })
           : t('sentry.operatorKeyImportedSecurely')
@@ -165,7 +213,29 @@ const SentryKeys = () => {
         ? t('sentry.collateralProtectionRemovedSpendingThisOutputWillStop')
         : t('sentry.trustedServiceSettingsSaved');
     try {
-      if (isImport) {
+      if (mode === 'export' && selectedRemovalKey) {
+        const value = await controllerEmitter(
+          ['wallet', 'exportSentryOwner'],
+          [{ id: selectedRemovalKey.id, password }],
+          180000,
+          false
+        );
+        if (isCurrentJob() && !document.hidden) {
+          if (!isCoreShrincsOwnerBackup(value))
+            throw new Error(t('sentry.unableToCompleteSentryOperation'));
+          setShownBackup({ scope: current, value });
+        }
+        return;
+      }
+      if (mode === 'generate') {
+        await controllerEmitter(
+          ['wallet', 'generateSentryOwner'],
+          [{ label, password }],
+          180000,
+          false
+        );
+        importCommitted = true;
+      } else if (isImport) {
         if (!backup)
           throw new Error(t('sentry.confirmThatYouHaveBackedUpThisOperator'));
         if (!canImport) throw new Error(t('sentry.fixBatchBeforeImport'));
@@ -176,6 +246,7 @@ const SentryKeys = () => {
               ? {
                   role,
                   scheme,
+                  ...ownerImport,
                   entries: batch.entries.map(
                     ({ label: entryLabel, secretKey }) => ({
                       label: entryLabel,
@@ -184,7 +255,14 @@ const SentryKeys = () => {
                   ),
                   password,
                 }
-              : { role, scheme, label, secretKey: secret, password },
+              : {
+                  role,
+                  scheme,
+                  label,
+                  secretKey: secret,
+                  password,
+                  ...ownerImport,
+                },
           ],
           180000,
           false
@@ -325,10 +403,12 @@ const SentryKeys = () => {
           ? t('sentry.legacyBLS')
           : key.scheme === 'secp256k1'
           ? t('sentry.secp256k1')
-          : t('sentry.sLHDSASHAKE128s')}{' '}
+          : t('sentry.shrincsSha256')}{' '}
         · {t(`sentry.roles.${key.role}`)}
       </p>
-      <p className="mt-3 break-all font-mono text-xs">{key.publicKey}</p>
+      <p className="mt-3 break-all font-mono text-xs">
+        {sentryKeyPublicIdentity(key)}
+      </p>
     </>
   );
   const inputField = (
@@ -363,6 +443,8 @@ const SentryKeys = () => {
         </p>
         {error && (
           <Button
+            variant="secondary"
+            fullWidth
             type="button"
             onClick={() => setReadAttempt((value) => value + 1)}
           >
@@ -405,6 +487,22 @@ const SentryKeys = () => {
           </p>
           <div className="flex flex-wrap gap-3">
             <Button
+              variant="primary"
+              fullWidth
+              type="button"
+              onClick={() => {
+                setMode('generate');
+                setLabel(t('sentry.shrincsOwnerLabel'));
+                setPassword('');
+                setNotice('');
+                setError('');
+              }}
+            >
+              {t('sentry.createShrincsOwner')}
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth
               type="button"
               onClick={() => {
                 setMode('import');
@@ -422,6 +520,8 @@ const SentryKeys = () => {
               {t('sentry.importSentryKey')}
             </Button>
             <Button
+              variant="secondary"
+              fullWidth
               type="button"
               onClick={() => {
                 setServiceUrl(settings.serviceUrl);
@@ -446,18 +546,49 @@ const SentryKeys = () => {
               {keyDetails(key)}
               <button
                 type="button"
-                aria-label={t('sentry.copyPublicKeyFor', { label: key.label })}
+                aria-label={
+                  usesSentryP2MR(key)
+                    ? [t('transactions.copyAddress'), key.label].join(' · ')
+                    : t('sentry.copyPublicKeyFor', { label: key.label })
+                }
                 className="mt-2 min-h-11 rounded-lg px-3 text-sm hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
                 onClick={() => {
-                  void navigator.clipboard.writeText(key.publicKey).then(
-                    () => setNotice(t('sentry.publicKeyCopied')),
-                    () =>
-                      setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
-                  );
+                  void navigator.clipboard
+                    .writeText(sentryKeyPublicIdentity(key))
+                    .then(
+                      () =>
+                        setNotice(
+                          t(
+                            usesSentryP2MR(key)
+                              ? 'home.addressCopied'
+                              : 'sentry.publicKeyCopied'
+                          )
+                        ),
+                      () =>
+                        setError(t('sentry.unableToCopyPublicKeyYouCanSelect'))
+                    );
                 }}
               >
-                {t('sentry.copyPublicKey')}
+                {t(
+                  usesSentryP2MR(key)
+                    ? 'transactions.copyAddress'
+                    : 'sentry.copyPublicKey'
+                )}
               </button>
+              {key.ownerMaster && key.scheme === 'shrincs-sha256' && (
+                <button
+                  type="button"
+                  className="mt-3 min-h-11 rounded-lg px-3 text-sm"
+                  onClick={() => {
+                    setRemoveId(key.id);
+                    setShownBackup(undefined);
+                    setMode('export');
+                    setError('');
+                  }}
+                >
+                  {t('sentry.revealOwnerBackup')}
+                </button>
+              )}
               <button
                 type="button"
                 className="mt-3 min-h-11 rounded-lg px-3 text-sm text-warning-error hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
@@ -513,6 +644,8 @@ const SentryKeys = () => {
           </section>
         </>
       )}
+      {mode === 'generate' &&
+        inputField(t('sentry.keyLabel'), label, setLabel, { maxLength: 80 })}
       {isImport && (
         <>
           <fieldset className="grid grid-cols-2 gap-2">
@@ -553,6 +686,7 @@ const SentryKeys = () => {
               onChange={(e) => {
                 const next = e.target.value as SentryAuthorityRole;
                 setRole(next);
+                setOwnerMaster(false);
                 setScheme(next === 'operator' ? 'bls-basic' : 'secp256k1');
                 setSecret('');
                 setBatchText('');
@@ -570,10 +704,16 @@ const SentryKeys = () => {
             <select
               aria-label={t('sentry.keyType')}
               className={fieldClass}
-              value={scheme}
+              value={ownerMaster ? 'shrincs-owner-master' : scheme}
               disabled={busy}
               onChange={(e) => {
-                setScheme(e.target.value as SentryAuthorityScheme);
+                const master = e.target.value === 'shrincs-owner-master';
+                setScheme(
+                  master
+                    ? 'shrincs-sha256'
+                    : (e.target.value as SentryAuthorityScheme)
+                );
+                setOwnerMaster(master);
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -584,9 +724,12 @@ const SentryKeys = () => {
               ) : (
                 <option value="secp256k1">{t('sentry.legacySecp256k1')}</option>
               )}
-              {role !== 'collateral' && (
-                <option value="slh-dsa-shake-128s">
-                  {t('sentry.sLHDSASHAKE128sSentryPQ')}
+              <option value="shrincs-sha256">
+                {t('sentry.shrincsSha256')}
+              </option>
+              {role === 'owner' && (
+                <option value="shrincs-owner-master">
+                  {t('sentry.shrincsSha256')} · {t('sentry.ownerMaster')}
                 </option>
               )}
             </select>
@@ -613,7 +756,7 @@ const SentryKeys = () => {
                   rows={6}
                   autoComplete="off"
                   spellCheck={false}
-                  maxLength={6000}
+                  maxLength={sentryImportTextLimit(ownerMaster)}
                   disabled={busy}
                   value={batchText}
                   onChange={(e) => {
@@ -670,7 +813,9 @@ const SentryKeys = () => {
           {isSingleImport &&
             inputField(
               t(
-                scheme === 'secp256k1'
+                ownerMaster
+                  ? 'sentry.ownerMaster'
+                  : scheme === 'secp256k1'
                   ? 'sentry.sentryPrivateKeyHexOrWif'
                   : 'sentry.sentryPrivateKeyHex'
               ),
@@ -683,7 +828,12 @@ const SentryKeys = () => {
                 type: 'password',
                 autoComplete: 'new-password',
                 spellCheck: false,
-                maxLength: 130,
+                // Leave room for one extra character so an oversized paste is rejected in full.
+                maxLength:
+                  ownerMaster ||
+                  (scheme === 'shrincs-sha256' && role === 'voting')
+                    ? CORE_OWNER_BACKUP_MAX + 1
+                    : 130,
               }
             )}
           <label className="flex items-start gap-3 text-sm">
@@ -760,7 +910,19 @@ const SentryKeys = () => {
           </label>
         </section>
       )}
+      {mode === 'export' && selectedRemovalKey && (
+        <section className="min-w-0 rounded-xl border border-brand-blue600 p-4">
+          {keyDetails(selectedRemovalKey)}
+          <p className="mt-2 text-sm">{t('sentry.ownerBackupEffect')}</p>
+          {shownBackup?.scope === scope && (
+            <p className="mt-3 select-all break-all font-mono text-xs">
+              {shownBackup.value}
+            </p>
+          )}
+        </section>
+      )}
       {!isList &&
+        !(mode === 'export' && shownBackup) &&
         inputField(t('sentry.walletPassword'), password, setPassword, {
           type: 'password',
           autoComplete: 'current-password',
@@ -768,6 +930,7 @@ const SentryKeys = () => {
       <PageActionFooter error={error || undefined}>
         {isList && error && (
           <Button
+            variant="secondary"
             type="button"
             onClick={() => setReadAttempt((value) => value + 1)}
           >
@@ -777,33 +940,42 @@ const SentryKeys = () => {
         {!isList && (
           <div className="flex flex-wrap gap-3">
             <Button
+              variant="secondary"
               type="button"
               onClick={back}
               disabled={busy}
               className="flex-1"
             >
-              {t('buttons.cancel')}
+              {mode === 'export' && shownBackup
+                ? t('sentry.hidePrivateKeys')
+                : t('buttons.cancel')}
             </Button>
-            <Button
-              type="submit"
-              disabled={
-                busy ||
-                !password ||
-                (isRemoval && !selectedRemovalKey) ||
-                (isRelease && !releaseAcknowledged) ||
-                (isImport && (!canImport || !backup))
-              }
-              loading={busy}
-              className="flex-1"
-            >
-              {isImport
-                ? t('buttons.import')
-                : isRemoval
-                ? t('buttons.remove')
-                : isRelease
-                ? t('sentry.unlockCollateral')
-                : t('buttons.save')}
-            </Button>
+            {!(mode === 'export' && shownBackup) && (
+              <Button
+                variant="primary"
+                type="submit"
+                disabled={
+                  busy ||
+                  !password ||
+                  (mode === 'generate' && !label.trim()) ||
+                  (isRemoval && !selectedRemovalKey) ||
+                  (isRelease && !releaseAcknowledged) ||
+                  (isImport && (!canImport || !backup))
+                }
+                loading={busy}
+                className="flex-1 [&_svg]:w-6"
+              >
+                {mode === 'export'
+                  ? t('sentry.revealOwnerBackup')
+                  : isImport
+                  ? t('buttons.import')
+                  : isRemoval
+                  ? t('buttons.remove')
+                  : isRelease
+                  ? t('sentry.unlockCollateral')
+                  : t('buttons.save')}
+              </Button>
+            )}
           </div>
         )}
       </PageActionFooter>

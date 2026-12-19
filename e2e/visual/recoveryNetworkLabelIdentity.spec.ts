@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from '@playwright/test';
 import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -8,22 +14,30 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
-import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
-import { PaliWallet } from '../harness/pali';
+import {
+  createIsolatedVaultFixture,
+  networkRequestKey,
+  observedHistoryCancellation,
+  initialAccountReads,
+} from '../harness/isolatedVaultFixture';
+import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
 import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
-// Normal-UI recovery network chooser identity regression. The initial active5700 is
-// healthy. Only after ordinary registration and a healthy switch to5 does its
+// Ethereum starts healthy. Only after a successful switch to NEVM does its
 // exact HD0/latest balance wire return an RPC error. No route, controller,
 // renderer/store result, focus or scroll state is replaced. Both candidates
 // must actually be inactive when their visible/accessible cues are compared.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
-const IDS = [5, 11155111] as const;
-const DEFAULT_RPC = 'https://rpc.tanenbaum.io';
+const IDS = [57, 5700] as const;
+const DEFAULT_RPC = REGISTERED_RPC[1];
 const sha = (file: string) =>
   createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
@@ -49,14 +63,6 @@ const BLACKLIST_FEEDS = new Map<string, unknown>([
     [],
   ],
 ]);
-
-const requestKey = (url: URL) => {
-  const query = new URLSearchParams(url.search);
-  const address = query.get('address');
-  if (address) query.set('address', address.toLowerCase());
-  query.sort();
-  return `${url.origin}${url.pathname}${query.size ? `?${query}` : ''}`;
-};
 
 // Finite identity, owned native-balance, owned pagination-hint and empty
 // block-history reads only. No gas, code, call, signing or write method.
@@ -290,7 +296,11 @@ const publicScope = (page: Page) =>
       ready:
         !state.vaultGlobal.isPostNetworkSwitchLoading &&
         !state.vaultGlobal.isSwitchingAccount &&
-        !state.vaultGlobal.loadingStates?.isLoadingBalances,
+        !state.vaultGlobal.loadingStates?.isLoadingBalances &&
+        // Leaving Ethereum cancels its background history scan. Wait for the
+        // final chain-ID check even when the balance read deliberately failed.
+        (state.vault.activeNetwork.chainId !== 1 ||
+          state.vaultGlobal.transactionHistoryStatus?.state === 'ready'),
       active: state.vault.activeAccount,
       savedActive: disk[key]?.activeAccount,
       slip44: state.vaultGlobal.activeSlip44,
@@ -574,17 +584,17 @@ async function identity(row: Locator) {
 for (const scenario of [
   {
     name: 'distinct-label-control-400x620',
-    labels: ['Goerli control', 'Sepolia control'],
+    labels: ['Syscoin NEVM', 'Testnet control'],
     viewport: { width: 400, height: 620 },
   },
   {
     name: 'same-label-400x620',
-    labels: ['Shared test network', 'Shared test network'],
+    labels: ['Syscoin NEVM', 'Syscoin NEVM'],
     viewport: { width: 400, height: 620 },
   },
   {
     name: 'same-label-320x360',
-    labels: ['Shared test network', 'Shared test network'],
+    labels: ['Syscoin NEVM', 'Syscoin NEVM'],
     viewport: { width: 320, height: 360 },
   },
 ] as const) {
@@ -593,7 +603,7 @@ for (const scenario of [
       scenario.name,
     async ({}, info) => {
       test.setTimeout(8 * 60_000);
-      expect(process.version).toBe('v26.12.1');
+      expect(process.version).toBe('v26.15.1');
       expect(info.config.workers).toBe(1);
       expect(info.retry).toBe(0);
       expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -631,7 +641,7 @@ for (const scenario of [
       };
       let wallet: PaliWallet | undefined,
         status: 'passed' | 'failed' = 'failed';
-      let fail5700Balance = false;
+      let failEthereumBalance = false;
       const evidence = () => ({
         status,
         observations,
@@ -665,7 +675,7 @@ for (const scenario of [
         ).getAccountXpub();
         const auxiliary = new Map<string, unknown>(BLACKLIST_FEEDS);
         const add = (url: string, value: unknown) =>
-          auxiliary.set(requestKey(new URL(url)), value);
+          auxiliary.set(networkRequestKey(new URL(url)), value);
         const empty = {
           address: xpub,
           balance: '0',
@@ -700,37 +710,39 @@ for (const scenario of [
         add('https://api.coingecko.com/api/v3/asset_platforms', []);
         add(
           'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
-          // eslint-disable-next-line camelcase -- canonical CoinGecko wire field.
-          { syscoin: { usd: 1, usd_24h_change: 0 } }
+          { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
         );
-        for (const action of [
-          'tokenlist',
-          'txlist',
-          'pendingtxlist',
-          'tokentx',
+        for (const endpoint of [
+          'https://explorer.tanenbaum.io/api',
+          'https://explorer.syscoin.org/api',
+          'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
         ]) {
-          const url = new URL('https://explorer.tanenbaum.io/api');
-          url.searchParams.set('module', 'account');
-          url.searchParams.set('action', action);
-          url.searchParams.set('address', owner);
-          if (action === 'txlist' || action === 'tokentx')
-            url.searchParams.set('sort', 'desc');
-          add(url.href, {
-            status: action === 'tokenlist' ? '1' : '0',
-            message: action === 'tokenlist' ? 'OK' : 'No transactions found',
-            result: [],
-          });
+          for (const { action, url } of initialAccountReads(endpoint, owner)) {
+            add(url.href, {
+              status: action === 'tokenlist' ? '1' : '0',
+              message: action === 'tokenlist' ? 'OK' : 'No transactions found',
+              result: [],
+            });
+          }
         }
+        add(
+          'https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd&include_24hr_change=true',
+          { ethereum: { usd: 1, ['usd_24h_change']: 0 } }
+        );
         add(
           'https://chainlist.org/rpcs.json',
           IDS.map((chainId, index) => ({
-            name: index === 0 ? 'Goerli' : 'Sepolia',
+            name: index === 0 ? 'Syscoin NEVM' : 'Syscoin NEVM Testnet',
             chainId,
             networkId: chainId,
-            nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+            nativeCurrency: {
+              name: 'Syscoin',
+              symbol: index === 0 ? 'SYS' : 'TSYS',
+              decimals: 18,
+            },
             rpc: [
               {
-                url: server.url + '/rpc-' + chainId,
+                url: REGISTERED_RPC[chainId],
                 tracking: 'none',
                 isOpenSource: true,
               },
@@ -786,10 +798,36 @@ for (const scenario of [
           }
         });
         const releasePage = wallet.page;
+        const canceledHistory = observedHistoryCancellation(
+          wallet.context,
+          owner
+        );
+        // Switching networks can cancel a stale body after the offline RPC replied.
+        const routedRpc = new WeakMap<
+          Request,
+          { responseStatus?: number; rpcMethods: string[] }
+        >();
+        wallet.context.on('response', (response) => {
+          const rpc = routedRpc.get(response.request());
+          if (rpc) rpc.responseStatus = response.status();
+        });
         wallet.context.on('requestfailed', (request) => {
-          if (isOfflineWalletReleaseAbort(request, releasePage)) return;
+          if (isAnsweredImportAbort(request)) return;
+          const rpc = routedRpc.get(request);
+          const error = request.failure()?.errorText;
+          if (
+            (rpc?.responseStatus === 200 && error === 'net::ERR_ABORTED') ||
+            isOfflineWalletReleaseAbort(request, releasePage) ||
+            canceledHistory(request)
+          )
+            return;
           if (/^https?:/.test(request.url()))
-            httpFailures.push({ method: request.method(), url: request.url() });
+            httpFailures.push({
+              method: request.method(),
+              url: request.url(),
+              error,
+              ...rpc,
+            });
         });
         // One complete top-level HTTP gate, not a fallback into a method-only
         // legacy fixture. Custom RPCs physically reach the strict local server.
@@ -802,13 +840,13 @@ for (const scenario of [
           if (
             clean &&
             request.method() === 'GET' &&
-            auxiliary.has(requestKey(url))
+            auxiliary.has(networkRequestKey(url))
           )
             return route.fulfill({
               status: 200,
               contentType: 'application/json',
               headers: { 'access-control-allow-origin': '*' },
-              body: JSON.stringify(auxiliary.get(requestKey(url))),
+              body: JSON.stringify(auxiliary.get(networkRequestKey(url))),
             });
           if (
             clean &&
@@ -826,9 +864,7 @@ for (const scenario of [
             /* Rejected below. */
           }
           const calls = Array.isArray(payload) ? payload : [payload];
-          const results = calls.map((call: any) =>
-            rpcResult(5700, owner, call)
-          );
+          const results = calls.map((call: any) => rpcResult(1, owner, call));
           if (
             clean &&
             url.origin === DEFAULT_RPC &&
@@ -838,10 +874,13 @@ for (const scenario of [
             calls.length &&
             results.every((value) => value !== undefined)
           ) {
+            routedRpc.set(request, {
+              rpcMethods: calls.map((call: any) => call.method),
+            });
             const replies = calls.map((call: any, index: number) => {
-              if (fail5700Balance && call.method === 'eth_getBalance') {
+              if (failEthereumBalance && call.method === 'eth_getBalance') {
                 expectedBalanceFailures.push({
-                  chainId: 5700,
+                  chainId: 1,
                   method: call.method,
                   params: call.params,
                 });
@@ -876,6 +915,8 @@ for (const scenario of [
           });
           return route.abort('blockedbyclient');
         });
+        for (const id of IDS)
+          await wallet.routeRegisteredRpc(server.url + '/rpc-' + id, id);
         const step: PaliWallet['step'] = (name, action) =>
           wallet!.step(scenario.name + ': ' + name, action);
         const trigger = () =>
@@ -941,7 +982,7 @@ for (const scenario of [
           return assertScope(network);
         };
         await step(
-          'onboard normally and establish healthy separate active5700',
+          'onboard normally and establish Ethereum as the healthy separate active network',
           async () => {
             observations.worker = await verifyExecutingWorker(
               wallet!.context,
@@ -951,8 +992,12 @@ for (const scenario of [
                 observations.worker = value;
               }
             );
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+            await wallet!.switchNetwork('Syscoin NEVM', 'EVM');
+            await wallet!.switchNetwork('Ethereum Mainnet', 'EVM');
+            await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
             await wallet!.ensureOnHome();
             await expect
               .poll(async () => (await phase(page)).networkStatus)
@@ -960,7 +1005,7 @@ for (const scenario of [
             observations.initial = await publicScope(page);
             expect(observations.initial.network).toMatchObject({
               kind: 'ethereum',
-              chainId: 5700,
+              chainId: 1,
               url: DEFAULT_RPC,
             });
             expect(observations.initial.network).toEqual(
@@ -983,16 +1028,17 @@ for (const scenario of [
             ).toBe(true);
             expect(observations.initial.liveGrants).toEqual([]);
             expect(observations.initial.savedGrants).toEqual([]);
-            for (const id of IDS)
-              expect(
-                observations.initial.liveNetworks.some(
-                  (entry: any) =>
-                    entry.kind === 'ethereum' && Number(entry.id) === id
-                )
-              ).toBe(false);
+            expect(
+              observations.initial.liveNetworks.some(
+                (entry: any) =>
+                  entry.kind === 'ethereum' && Number(entry.id) === 5700
+              )
+            ).toBe(false);
           }
         );
-        for (const [index, chainId] of IDS.entries())
+        {
+          const index = 1,
+            chainId = IDS[index];
           await step(
             'register chain' + chainId + ' using ordinary CustomRPC Save',
             async () => {
@@ -1009,14 +1055,12 @@ for (const scenario of [
               await page
                 .getByRole('combobox', { name: en.settings.label, exact: true })
                 .fill(scenario.labels[index]);
-              await page.locator('#rpc_symbol').fill('ETH');
+              await page.locator('#rpc_symbol').fill('TSYS');
               await page.locator('#rpc_chainId').fill(String(chainId));
               await page
                 .locator('#rpc_explorer')
                 .fill(server.url + '/explorer-' + chainId);
-              await page
-                .locator('#rpc_url')
-                .fill(server.url + '/rpc-' + chainId);
+              await page.locator('#rpc_url').fill(REGISTERED_RPC[chainId]);
               await page.locator('#rpc_url').press('Tab');
               await expect
                 .poll(() =>
@@ -1061,6 +1105,7 @@ for (const scenario of [
               expect(current.savedGrants).toEqual([]);
             }
           );
+        }
         const stable = await publicScope(page);
         const network = (id: number) =>
           stable.liveNetworks.find(
@@ -1071,23 +1116,25 @@ for (const scenario of [
             kind: 'ethereum',
             chainId: id,
             label: scenario.labels[index],
-            url: server.url + '/rpc-' + id,
-            currency: 'eth',
-            default: false,
+            url: REGISTERED_RPC[id],
+            currency: id === 57 ? 'sys' : 'tsys',
+            default: id === 57,
           });
         await step(
           'healthy pointer switch proves first registered endpoint before failure',
           async () => {
+            await waitNetwork(stable.network);
             const { menu, matches } = await chooseHeader(scenario.labels[0]);
             await (scenario.labels[0] === scenario.labels[1]
               ? matches.nth(0)
               : matches
             ).click();
             await expect(menu).toBeHidden();
-            await waitNetwork(network(5));
+            await waitNetwork(network(57));
             expect(
               server.reads.some(
-                (read) => read.chainId === 5 && read.method === 'eth_getBalance'
+                (read) =>
+                  read.chainId === 57 && read.method === 'eth_getBalance'
               )
             ).toBe(true);
           }
@@ -1106,11 +1153,11 @@ for (const scenario of [
             : matches;
         };
         const enterRecovery = async () => {
-          // Current network is one candidate, so selecting5700 is not the
+          // Current network is one candidate, so selecting Ethereum is not the
           // Header's same-active short circuit. Only its owned balance wire fails.
-          fail5700Balance = true;
+          failEthereumBalance = true;
           const before = expectedBalanceFailures.length;
-          const { menu, matches } = await chooseHeader('Syscoin NEVM Testnet');
+          const { menu, matches } = await chooseHeader('Ethereum Mainnet');
           await expect(matches).toHaveCount(1);
           await matches.click();
           await expect(menu).toBeHidden();
@@ -1150,10 +1197,10 @@ for (const scenario of [
           }
         };
         for (const [method, id] of [
-          ['pointer', 5],
-          ['pointer', 11155111],
-          ['keyboard', 5],
-          ['keyboard', 11155111],
+          ['pointer', 57],
+          ['pointer', 5700],
+          ['keyboard', 57],
+          ['keyboard', 5700],
         ] as const) {
           await step(
             method +
@@ -1265,7 +1312,7 @@ for (const scenario of [
             await page.reload();
             await wallet!.waitAppReady();
             await wallet!.ensureOnHome();
-            observations.afterReload = await waitNetwork(network(11155111));
+            observations.afterReload = await waitNetwork(network(5700));
           }
         );
         await step(
@@ -1284,10 +1331,10 @@ for (const scenario of [
                 (value: any) => value.method + ':' + value.chainId
               )
             ).toEqual([
-              'pointer:5',
-              'pointer:11155111',
-              'keyboard:5',
-              'keyboard:11155111',
+              'pointer:57',
+              'pointer:5700',
+              'keyboard:57',
+              'keyboard:5700',
             ]);
             for (const id of IDS)
               expect(
@@ -1297,7 +1344,7 @@ for (const scenario of [
                 )
               ).toBe(true);
             expect(expectedBalanceFailures.length).toBeGreaterThanOrEqual(4);
-            await assertScope(network(11155111));
+            await assertScope(network(5700));
             expect(unsupported).toEqual([]);
             expect(server.forbidden).toEqual([]);
             expect(writes).toEqual([]);

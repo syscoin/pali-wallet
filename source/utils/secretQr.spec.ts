@@ -9,6 +9,12 @@ test('keeps raw wallet secrets compatible with manual import', () => {
   expect(parseSecretQr(`xprv${'A'.repeat(107)}`, 'privateKey')).toMatch(
     /^xprv/
   );
+  const backup = 'syspqkey2:5350514b020208' + '01'.repeat(116);
+  expect(
+    parseSecretQr(backup.replace('020208', '020201'), 'privateKey')
+  ).toBeNull();
+  expect(parseSecretQr(backup, 'privateKey')).toBe(backup);
+  expect(parseSecretQr(backup.slice(0, -1), 'privateKey')).toBeNull();
   expect(parseSecretQr('K'.repeat(52), 'privateKey')).toBe('K'.repeat(52));
   expect(parseSecretQr(words.replaceAll(' ', '\n'), 'recoveryPhrase')).toBe(
     words

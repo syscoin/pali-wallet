@@ -14,6 +14,15 @@ const languages = ['en', 'es', 'pt', 'fr', 'de', 'zh', 'ja', 'ko', 'ru'];
 const resourcePath = (lng: string) =>
   path.resolve(__dirname, '../../source/assets/locales', `${lng}.json`);
 const source = (lng: string) => fs.readFileSync(resourcePath(lng), 'utf8');
+// Build the expectation from the untouched catalogue, independently of both loaders.
+const expectedExtension = (lng: string) => {
+  const messages = JSON.parse(source(lng));
+  delete messages.mobile;
+  for (const key of Object.keys(messages.smartAccountHub)) {
+    if (key !== 'badge') delete messages.smartAccountHub[key];
+  }
+  return messages;
+};
 const execute = (
   generated: string,
   requireDependency: (name: string) => unknown
@@ -152,7 +161,7 @@ it.each(languages)(
     const options = {
       lng,
       fallbackLng: false as const,
-      initImmediate: false,
+      initAsync: false,
       interpolation: { escapeValue: true },
     };
     await before.init({
@@ -211,13 +220,17 @@ it.each(languages)(
   '%s extension projection preserves all extension messages and omits native-only copy',
   (lng) => {
     const original = JSON.parse(source(lng));
-    const extension = { ...original };
-    delete extension.mobile;
+    const extension = expectedExtension(lng);
     const base = compile(lng, 'base').packed as any;
     expect(base.mobile).toBeUndefined();
+    expect(base.smartAccountHub).toEqual({
+      badge: original.smartAccountHub.badge,
+    });
     expect(JSON.stringify(base)).toBe(JSON.stringify(extension));
     expectExact(extension, base);
-    expect(compile(lng).packed.mobile).toEqual(original.mobile);
+    const full = compile(lng).packed;
+    expect(full.mobile).toEqual(original.mobile);
+    expect(full.smartAccountHub).toEqual(original.smartAccountHub);
     expect(compile(lng, 'base').generated).not.toContain(
       original.mobile.setup.nativeOnlyDescription
     );
@@ -271,9 +284,7 @@ it('reconstructs literal prototype-named keys and refuses truncated/extra value 
 });
 
 it('shares repeated English base values only when the full generated expression is smaller', () => {
-  const original = JSON.parse(source('en'));
-  const base = { ...original };
-  delete base.mobile;
+  const base = expectedExtension('en');
   const oldGenerated =
     'module.exports=require("utils/restoreLocale").restoreLocale(require("assets/locales/en.json?baseStructure"),' +
     JSON.stringify(flatten(base)) +
@@ -291,8 +302,7 @@ it.each(languages)(
   (lng) => {
     const original = JSON.parse(source(lng));
     for (const scope of ['', 'base']) {
-      const projection = { ...original };
-      if (scope === 'base') delete projection.mobile;
+      const projection = scope === 'base' ? expectedExtension(lng) : original;
       const structureName = scope ? `${scope}Structure` : 'localeStructure';
       const before = wholeValueModule(flatten(projection), structureName);
       const { packed, generated } = compile(lng, scope);
@@ -342,9 +352,7 @@ it.each(['unique', 'repeated'] as const)(
 it('saves at least 25 KB beyond whole-value pooling across packaged extension locales', () => {
   let saved = 0;
   for (const lng of languages) {
-    const original = JSON.parse(source(lng));
-    const base = { ...original };
-    delete base.mobile;
+    const base = expectedExtension(lng);
     saved +=
       Buffer.byteLength(wholeValueModule(flatten(base), 'baseStructure')) -
       Buffer.byteLength(compile(lng, 'base').generated);

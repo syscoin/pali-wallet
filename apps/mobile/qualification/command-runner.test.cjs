@@ -509,7 +509,7 @@ test('the actual Android runner requires ERC20 and NEVM restart evidence in addi
       waitPhaseReport: async (_read, requestedPhase, scenario, _startup, _isRunning, wordCount) => {
         const lastLaunch = calls.findLast(call => call.includes('start'));
         const uri = lastLaunch[lastLaunch.indexOf('-d') + 1];
-        assert.equal(uri.includes('wordCount=24'), wordCount === 24);
+        assert.equal(new URL(uri.slice(1, -1)).searchParams.get('wordCount'), wordCount === 12 ? '12' : null);
         return { ...(requestedPhase === 'create' ? created : restored), scenario, mnemonicWordCount: wordCount };
       },
       androidProcessRunning: () => true,

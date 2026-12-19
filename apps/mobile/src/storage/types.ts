@@ -111,6 +111,7 @@ export type SentryStorageScope = Readonly<{
 }>;
 
 export interface OpenWalletStorage {
+  paymentHistoryCheckpoint?(walletInstance: string): import('../../../../source/wallet/utxoCompactDiscovery.ts').CompactHistoryCheckpointStore;
   readonly credential: NativeCredentialStorage;
   readonly keyringStorage: KeyringStoragePort;
   readonly signedRecords: EvmSignedRecordStorage;

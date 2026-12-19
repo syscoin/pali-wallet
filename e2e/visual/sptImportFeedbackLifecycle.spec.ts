@@ -70,7 +70,7 @@ import {
         );
         const select = async (id: number) => {
           await page.locator('#general-settings-button').click();
-          await page.locator(`#account-HDAccount-${id}`).click();
+          await page.locator(`#account-Imported-${id}`).click();
           await wallet!.ensureOnHome();
         };
         // Read only a bounded public projection, never whole vault/key material.
@@ -93,7 +93,7 @@ import {
                       tokens: [0, 1].map((id) => ({
                         accountId: id,
                         guids: (
-                          vault.accountAssets?.HDAccount?.[id]?.syscoin || []
+                          vault.accountAssets?.Imported?.[id]?.syscoin || []
                         ).map((token: any) => String(token.assetGuid)),
                       })),
                     });
@@ -106,13 +106,14 @@ import {
           async (capture) => {
             try {
               await wallet!.importSeedAndCreatePassword();
-              await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+              await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
               await wallet!.ensureOnHome();
               await page.locator('#general-settings-button').click();
               await page
                 .getByText(en.accountMenu.createNewAccount, { exact: true })
                 .click();
               await page.locator('#account-name-input').fill(secondLabel);
+              await wallet!.selectLegacyPayment(1);
               await page.locator('#create-btn').click();
               await page.getByRole('button', { name: /^ok$/i }).first().click();
               await wallet!.ensureOnHome();
@@ -120,7 +121,7 @@ import {
               await select(0);
               expect(await projection()).toEqual({
                 selectedId: 0,
-                selectedType: 'HDAccount',
+                selectedType: 'Imported',
                 chainId: 5700,
                 tokens: [
                   { accountId: 0, guids: [] },
@@ -317,7 +318,7 @@ import {
               projections.push(current);
               expect(current).toEqual({
                 selectedId: view === 'current' ? 0 : 1,
-                selectedType: 'HDAccount',
+                selectedType: 'Imported',
                 chainId: 5700,
                 tokens: [
                   { accountId: 0, guids: [SPT_GUID] },

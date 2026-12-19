@@ -34,10 +34,24 @@ import type {
 } from './types.ts';
 
 const TABLE = `CREATE TABLE keyring_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= CASE key WHEN '${ACCOUNT_RECORD_KEY}' THEN ${ACCOUNT_RECORD_LIMITS.valueBytes} WHEN '${UTXO_SIGNED_RECORD_KEY}' THEN ${UTXO_SIGNED_RECORD_BYTES} WHEN '${NATIVE_CONNECTION_STORAGE_KEY}' THEN ${CONNECTION_RECORD_LIMITS.valueBytes} ELSE 65536 END))`;
+const CHECKPOINT_BYTES = 1024 * 1024;
+const CHECKPOINT = `CREATE TABLE payment_history_checkpoints (wallet TEXT NOT NULL CHECK(length(wallet) = 64), scope TEXT NOT NULL CHECK(length(scope) = 64), checkpoint TEXT NOT NULL CHECK(typeof(checkpoint) = 'text' AND length(CAST(checkpoint AS BLOB)) <= ${CHECKPOINT_BYTES}), PRIMARY KEY(wallet, scope))`;
 const META = `CREATE TABLE wallet_metadata (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= 1024))`;
 const SIGNED = `CREATE TABLE evm_signed_records (profile_id TEXT PRIMARY KEY NOT NULL CHECK(typeof(profile_id) = 'text' AND length(profile_id) = 66), wallet_binding TEXT NOT NULL CHECK(typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${EVM_SIGNED_RECORD_LIMITS.bytes}))`;
-const SENTRY_NODES = `CREATE TABLE sentry_node_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_NODE_SLOTS.mainnet}', '${SENTRY_NODE_SLOTS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes}))`;
-const SENTRY = `CREATE TABLE sentry_key_records (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_SLOT_LIMITS.valueBytes}))`;
+const sentryTable = (
+  name: 'sentry_key_records' | 'sentry_node_records',
+  slots: typeof SENTRY_SLOT_KEYS | typeof SENTRY_NODE_SLOTS,
+  limit: number
+) => [
+  name,
+  `CREATE TABLE ${name} (key TEXT PRIMARY KEY NOT NULL CHECK(typeof(key) = 'text' AND key IN ('${slots.mainnet}', '${slots.testnet}', '${slots.regtest}')), value TEXT NOT NULL CHECK(typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${limit}))`,
+] as const;
+const OPTIONAL_TABLES = [
+  sentryTable('sentry_key_records', SENTRY_SLOT_KEYS, SENTRY_SLOT_LIMITS.valueBytes),
+  sentryTable('sentry_node_records', SENTRY_NODE_SLOTS, SENTRY_NODE_LIMITS.valueBytes),
+  ['payment_history_checkpoints', CHECKPOINT],
+] as const;
+
 const boundedValueColumns = (selected = 'value') =>
   `CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ? THEN ${selected} ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes`;
 const boundedColumns = boundedValueColumns();
@@ -49,7 +63,7 @@ const GET_SENTRY = `SELECT ${boundedColumns} FROM sentry_key_records WHERE key =
 const PAIR = `SELECT 'record' AS source, key, ${boundedColumns} FROM keyring_records WHERE key IN ('vault', 'vault-keys') UNION ALL SELECT 'meta' AS source, key, ${boundedColumns} FROM wallet_metadata WHERE key IN ('backup', 'auth', 'identity')`;
 const CREDENTIAL_KEY = 'local-credential-v1';
 const REMOVED_CREDENTIAL_KEY = 'removed-credential';
-const SNAPSHOT = `SELECT 'record' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedRecordColumns}, NULL AS wallet_binding FROM keyring_records UNION ALL SELECT 'meta' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM wallet_metadata UNION ALL SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records UNION ALL SELECT 'sentry' AS source, CASE WHEN key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}') THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM sentry_key_records UNION ALL SELECT 'sentry-node' AS source, key, CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes} THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes, NULL AS wallet_binding FROM sentry_node_records ORDER BY source, key LIMIT 76`;
+const SNAPSHOT = `SELECT 'record' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedRecordColumns}, NULL AS wallet_binding FROM keyring_records UNION ALL SELECT 'meta' AS source, CASE WHEN typeof(key) = 'text' AND length(CAST(key AS BLOB)) BETWEEN 1 AND 256 THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM wallet_metadata UNION ALL SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records UNION ALL SELECT 'sentry' AS source, CASE WHEN key IN ('${SENTRY_SLOT_KEYS.mainnet}', '${SENTRY_SLOT_KEYS.testnet}', '${SENTRY_SLOT_KEYS.regtest}') THEN key ELSE NULL END AS key, ${boundedColumns}, NULL AS wallet_binding FROM sentry_key_records UNION ALL SELECT 'sentry-node' AS source, key, CASE WHEN typeof(value) = 'text' AND length(CAST(value AS BLOB)) <= ${SENTRY_NODE_LIMITS.valueBytes} THEN value ELSE NULL END AS value, typeof(value) AS storage_type, length(CAST(value AS BLOB)) AS storage_bytes, NULL AS wallet_binding FROM sentry_node_records ORDER BY source, key LIMIT 78`;
 
 const SIGNED_ROWS = `SELECT 'signed' AS source, CASE WHEN typeof(profile_id) = 'text' AND length(profile_id) = 66 THEN profile_id ELSE NULL END AS key, ${boundedSignedColumns}, CASE WHEN typeof(wallet_binding) = 'text' AND length(wallet_binding) = 64 THEN wallet_binding ELSE NULL END AS wallet_binding FROM evm_signed_records ORDER BY profile_id LIMIT 2`;
 const recordBytes = (key: string) => sentryNodeSlotNetwork(key) ? SENTRY_NODE_LIMITS.valueBytes : key === ACCOUNT_RECORD_KEY ? ACCOUNT_RECORD_LIMITS.valueBytes : key === UTXO_SIGNED_RECORD_KEY ? UTXO_SIGNED_RECORD_BYTES : key === NATIVE_CONNECTION_STORAGE_KEY ? CONNECTION_RECORD_LIMITS.valueBytes : sentrySlotNetwork(key) ? SENTRY_SLOT_LIMITS.valueBytes : STORAGE_LIMITS.valueBytes;
@@ -183,7 +197,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
   private lastMonotonic: number | null = null;
   private authenticationWindow: { raw: string | undefined; notBefore: number } | null = null;
   private writeGeneration = {};
-  private readonly sentrySlotRevision = { mainnet: {}, testnet: {} };
+  private readonly sentrySlotRevision = { mainnet: {}, testnet: {}, regtest: {} };
   private readonly recoverySnapshots = new WeakMap<RecoveryStorageSnapshot, object>();
   private readonly recoveryWrites = new WeakMap<
     RecoveryWritePlan,
@@ -199,7 +213,8 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     digest: StorageDigest,
     now: () => number,
     monotonicMilliseconds: () => number,
-    installationId: string
+    installationId: string,
+    clearRemovedWalletHistory?: () => Promise<void>
   ) {
     this.db = db;
     this.digest = digest;
@@ -248,7 +263,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     this.credential = Object.freeze({
       installationId,
       read: () => this.queued(() => this.readCredentialReference()),
-      settleCredentialRemoval: (remove: (record: NativeCredentialReference) => Promise<void>) => this.settleCredential(remove),
+      settleCredentialRemoval: (remove: (record: NativeCredentialReference) => Promise<void>) => this.settleCredential(remove, clearRemovedWalletHistory),
     });
     this.authGuard = Object.freeze({
       checkAllowed: () => this.checkAllowed(),
@@ -257,7 +272,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     });
     this.removal = Object.freeze({
       commit: (snapshot, assertCurrent) => this.commitRemoval(snapshot, assertCurrent),
-      settleCredential: (remove) => this.settleCredential(remove),
+      settleCredential: (remove) => this.settleCredential(remove, clearRemovedWalletHistory),
     });
     this.recovery = Object.freeze({
       readIdentity: () => this.readIdentity(),
@@ -306,26 +321,53 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     });
   }
 
+  paymentHistoryCheckpoint(wallet: string): ReturnType<NonNullable<OpenWalletStorage['paymentHistoryCheckpoint']>> {
+    const validate = (key: string) => {
+      if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw failure();
+    };
+    validate(wallet);
+    return {
+      walletInstance: wallet,
+      load: scope => this.queued(async () => {
+        validate(scope);
+        const row = await this.db.getFirstAsync<{ checkpoint: string }>(
+          'SELECT checkpoint FROM payment_history_checkpoints WHERE wallet = ? AND scope = ?', [wallet, scope]);
+        return row?.checkpoint;
+      }),
+      save: (scope, checkpoint) => this.queued(async () => {
+        validate(scope);
+        if (typeof checkpoint !== 'string' || checkpoint.length > CHECKPOINT_BYTES) throw failure();
+        await this.transaction(async () => {
+          await this.db.runAsync('INSERT OR REPLACE INTO payment_history_checkpoints (wallet, scope, checkpoint) VALUES (?, ?, ?)',
+            [wallet, scope, checkpoint]);
+          await this.db.runAsync('DELETE FROM payment_history_checkpoints WHERE rowid IN (SELECT rowid FROM payment_history_checkpoints ORDER BY rowid DESC LIMIT -1 OFFSET 24)');
+        });
+      }),
+    };
+  }
+
   static async open(
     db: SqlConnection,
     digest: StorageDigest,
     installationId: string,
     initialize: boolean,
     now: () => number = Date.now,
-    monotonicMilliseconds: () => number = () => performance.now()
+    monotonicMilliseconds: () => number = () => performance.now(),
+    clearRemovedWalletHistory?: () => Promise<void>
   ): Promise<SqliteWalletStorage> {
     if (!/^[0-9a-f]{32}$/.test(installationId) || typeof digest !== 'function')
       throw failure();
-    const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId);
+    const storage = new SqliteWalletStorage(db, digest, now, monotonicMilliseconds, installationId, clearRemovedWalletHistory);
     try {
       const tables = await db.getAllAsync<{ name: string; sql: string }>(
-        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 6"
+        "SELECT CASE WHEN length(name) <= 64 THEN name ELSE NULL END AS name, CASE WHEN length(CAST(sql AS BLOB)) <= 1024 THEN sql ELSE NULL END AS sql FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 7"
       );
-      const sentryTable = tables.find(({ name }) => name === 'sentry_key_records');
-      if (sentryTable && sentryTable.sql !== SENTRY) throw failure();
-      const nodeTable = tables.find(({ name }) => name === 'sentry_node_records');
-      if (nodeTable && nodeTable.sql !== SENTRY_NODES) throw failure();
-      const walletTables = tables.filter(({ name }) => !['sentry_key_records', 'sentry_node_records'].includes(name));
+      const missing = OPTIONAL_TABLES.filter(([name, sql]) => {
+        const table = tables.find(row => row.name === name);
+        if (table && table.sql !== sql) throw failure();
+        return !table;
+      });
+      const walletTables = tables.filter(({ name }) => !OPTIONAL_TABLES.some(([table]) => table === name));
       const version = await db.getFirstAsync<{ user_version: number }>(
         'PRAGMA user_version'
       );
@@ -363,21 +405,19 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         'PRAGMA quick_check(1)'
       );
       if (health?.quick_check !== 'ok') throw failure();
-      // Add this feature's one canonical domain without changing existing wallet tables.
-      if (!sentryTable) {
+      if (missing.length) {
         await storage.transaction(async () => {
-          await db.execAsync(SENTRY.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
-          const table = await db.getFirstAsync<{ sql: string }>(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sentry_key_records'"
-          );
-          if (table?.sql !== SENTRY) throw failure();
+          for (const [name, sql] of missing) {
+            await db.execAsync(sql.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+            // Another opener may have created the table while this connection waited.
+            const table = await db.getFirstAsync<{ sql: string }>(
+              "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+              [name]
+            );
+            if (table?.sql !== sql) throw failure();
+          }
         });
       }
-      if (!nodeTable) await storage.transaction(async () => {
-        await db.execAsync(SENTRY_NODES.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
-        const table = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sentry_node_records'");
-        if (table?.sql !== SENTRY_NODES) throw failure();
-      });
       await storage.readState();
       const signed = await storage.readSignedRows();
       if (signed.length) {
@@ -886,7 +926,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
     const rows = await this.db.getAllAsync<StoredRow & { key: string }>(
       `SELECT key, ${boundedColumns} FROM sentry_node_records ORDER BY key LIMIT 3`, [SENTRY_NODE_LIMITS.valueBytes]
     );
-    if (rows.length > 2) throw failure();
+    if (rows.length > 3) throw failure();
     for (const row of rows) {
       const network = sentryNodeSlotNetwork(row.key);
       if (!network) throw failure();
@@ -1140,7 +1180,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         if (row.source === 'meta' && row.key === 'identity') pair.identity = value;
       }
       if (records.filter(({ key }) => !sentrySlotNetwork(key) && !sentryNodeSlotNetwork(key)).length > STORAGE_LIMITS.records ||
-          records.filter(({ key }) => sentrySlotNetwork(key)).length > 2 || records.filter(({ key }) => sentryNodeSlotNetwork(key)).length > 2 || metadata.length > 6 ||
+          records.filter(({ key }) => sentrySlotNetwork(key)).length > 3 || records.filter(({ key }) => sentryNodeSlotNetwork(key)).length > 3 || metadata.length > 6 ||
           !metadata.some((row) => row.key === 'installation' && row.value === this.installationId)) throw failure();
       const state = await this.storedState(pair);
       const identity = state.presence === 'empty' ? null : readWalletIdentity(await this.fingerprint(pair), pair.identity);
@@ -1215,7 +1255,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
         snapshot.records.length || snapshot.signedRecords.length) throw failure();
   }
 
-  private settleCredential(remove: (record: NativeCredentialReference) => Promise<void>): Promise<void> {
+  private settleCredential(remove: (record: NativeCredentialReference) => Promise<void>, clearRemovedWalletHistory?: () => Promise<void>): Promise<void> {
     if (typeof remove !== 'function') return Promise.reject(new WalletStorageError('STORAGE_CHANGED'));
     return this.queued(async () => {
       if (!this.pendingCredentialRemoval) return;
@@ -1224,6 +1264,10 @@ export class SqliteWalletStorage implements OpenWalletStorage {
       if (!receipt) throw failure();
       const record = captureNativeCredentialReference(decodeStorageValue(receipt.value));
       const after = { ...before, metadata: before.metadata.filter(row => row.key !== REMOVED_CREDENTIAL_KEY) };
+      // Only an empty wallet may discard payment history. Credential rotation
+      // and matching-phrase recovery use this receipt with a live wallet too.
+      // A cleanup failure keeps the receipt for the next storage owner.
+      if (before.state.presence === 'empty') await clearRemovedWalletHistory?.();
       await remove(record);
       await this.transaction(async () => {
         if (!sameRecoverySnapshot(await this.captureSnapshot(), before)) throw new WalletStorageError('STORAGE_CHANGED');
@@ -1261,6 +1305,7 @@ export class SqliteWalletStorage implements OpenWalletStorage {
           const secureDelete = await this.db.getFirstAsync<{ secure_delete: number }>('PRAGMA secure_delete');
           if (secureDelete?.secure_delete !== 1) throw failure();
           for (const sql of [
+            'DELETE FROM payment_history_checkpoints',
             'DELETE FROM sentry_node_records',
             'DELETE FROM sentry_key_records',
             'DELETE FROM evm_signed_records',

@@ -8,7 +8,6 @@ import {
   screen,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import axios from 'axios';
 import React from 'react';
 import { Provider } from 'react-redux';
 import {
@@ -20,6 +19,8 @@ import {
 } from 'react-router-dom';
 import { smartAccountAddressFixture } from 'tests/fixtures/smartAccountAddress';
 
+import { MAX_RESPONSE_BYTES } from '../../shared/boundedHttp';
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { AppLayout } from 'components/Layout/AppLayout';
 import { useControllerStateSync } from 'hooks/useControllerStateSync';
 import { Faucet } from 'pages/Faucet/Faucet';
@@ -58,7 +59,9 @@ const mockTranslate = (key: string, values: Record<string, unknown> = {}) => {
 jest.mock('axios', () => ({
   __esModule: true,
   default: {
-    get: jest.fn(),
+    get: () => {
+      throw new Error('DENY auxiliary HTTP');
+    },
     create: () => ({
       get: () => {
         throw new Error('DENY auxiliary HTTP');
@@ -175,26 +178,27 @@ const NETWORK = {
   slip44: 60,
   currency: 'tsys',
   label: 'Syscoin NEVM Testnet',
-  url: 'https://synthetic-nevm.invalid',
+  url: createExtensionEvmNetworks()[5700].url,
 };
-const ROLLUX = {
+const MAINNET = {
   ...NETWORK,
-  chainId: 570,
+  chainId: 57,
   currency: 'sys',
-  label: 'Rollux',
-  url: 'https://synthetic-rollux.invalid',
+  label: 'Syscoin NEVM',
+  url: createExtensionEvmNetworks()[57].url,
 };
 const UNSUPPORTED = {
   ...NETWORK,
   chainId: 1,
   currency: 'eth',
   label: 'Synthetic unsupported',
-  url: 'https://synthetic-other.invalid',
+  url: createExtensionEvmNetworks()[1].url,
 };
 const UTXO = {
   ...NETWORK,
   kind: INetworkType.Syscoin,
   slip44: 1,
+  utxoBackendChain: 'test',
   label: 'Syscoin UTXO Testnet',
   url: 'https://synthetic-blockbook.invalid',
 };
@@ -370,17 +374,23 @@ const publishNetwork = async (network: any, utxoAddress?: string) => {
 };
 const request = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Request Now' }));
+const originalFetch = global.fetch;
+const mockFetch = jest.fn();
+const reply = (data: unknown, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: () => null },
+  text: async () => JSON.stringify(data),
+});
 const deferred = () => {
   let resolve!: (value: any) => void;
   const promise = new Promise((done) => {
     resolve = done;
   });
-  (axios.get as jest.Mock).mockReturnValueOnce(promise);
-  return async (
-    value: any = { data: { data: { status: true, hash: HASH } } }
-  ) => {
+  mockFetch.mockReturnValueOnce(promise);
+  return async (value: unknown = { data: { status: true, hash: HASH } }) => {
     await act(async () => {
-      resolve(value);
+      resolve(reply(value));
       await promise;
     });
   };
@@ -433,13 +443,15 @@ beforeEach(() => {
       },
     },
   } as any;
-  (axios.get as jest.Mock).mockReset().mockImplementation(() => {
+  global.fetch = mockFetch;
+  mockFetch.mockReset().mockImplementation(() => {
     throw new Error('DENY unplanned faucet HTTP');
   });
 });
 afterEach(() => {
   cleanup();
   global.chrome = originalChrome;
+  global.fetch = originalFetch;
   expect(listeners.size).toBe(0);
 });
 
@@ -474,10 +486,10 @@ it.each([false, true])(
     ).toBeTruthy();
     const finish = deferred();
     request();
-    expect(axios.get).toHaveBeenCalledWith(
+    expect(mockFetch).toHaveBeenCalledWith(
       `https://chains.tools/api/faucet/claim?networkKey=nevm-testnet&walletAddress=${account.address}`,
       expect.objectContaining({
-        timeout: FAUCET_REQUEST_TIMEOUT_MS,
+        method: 'GET',
         signal: expect.any(AbortSignal),
       })
     );
@@ -508,7 +520,7 @@ it('hides and rejects a previously poisoned deployed smart-account identity', as
   expect(screen.queryByText(poisoned.label)).toBeNull();
   expect(screen.queryByText(`${B.slice(0, 8)}...${B.slice(-8)}`)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Request Now' })).toBeNull();
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
@@ -609,7 +621,7 @@ it('rejects a retained claim callback when same-address metadata becomes invalid
     );
     await retained();
   });
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it('retires delayed balance refresh when the same smart-account address becomes unverified', async () => {
@@ -644,10 +656,10 @@ it('healthy: matching network/address success keeps the exact hash, wording and 
   expect(screen.getByText('Public A')).toBeTruthy();
   const finish = deferred();
   request();
-  expect(axios.get).toHaveBeenCalledWith(
+  expect(mockFetch).toHaveBeenCalledWith(
     `https://chains.tools/api/faucet/claim?networkKey=nevm-testnet&walletAddress=${A}`,
     expect.objectContaining({
-      timeout: FAUCET_REQUEST_TIMEOUT_MS,
+      method: 'GET',
       signal: expect.any(AbortSignal),
     })
   );
@@ -667,10 +679,9 @@ it('healthy: matching network/address success keeps the exact hash, wording and 
 
 it('explains an HTTP 429 without exposing the transport error or inventing a cooldown', async () => {
   await mount();
-  (axios.get as jest.Mock).mockRejectedValueOnce({
-    message: 'Request failed with status code 429',
-    response: { status: 429, data: { message: 'Synthetic server limit' } },
-  });
+  mockFetch.mockResolvedValueOnce(
+    reply({ message: 'Synthetic server limit' }, 429)
+  );
   request();
   expect(
     await screen.findByText(mockTranslate('faucet.rateLimited'))
@@ -683,10 +694,9 @@ it('explains an HTTP 429 without exposing the transport error or inventing a coo
 
 it('keeps non-429 HTTP failure feedback and the external faucet action', async () => {
   await mount();
-  (axios.get as jest.Mock).mockRejectedValueOnce({
-    message: 'Request failed with status code 503',
-    response: { status: 503, data: { message: 'Synthetic unavailable' } },
-  });
+  mockFetch.mockResolvedValueOnce(
+    reply({ message: 'Synthetic unavailable' }, 503)
+  );
   request();
   expect(
     await screen.findByText('Request failed with status code 503')
@@ -697,9 +707,9 @@ it('keeps non-429 HTTP failure feedback and the external faucet action', async (
 
 it('continues showing a successful HTTP response that refuses a claim', async () => {
   await mount();
-  (axios.get as jest.Mock).mockResolvedValueOnce({
-    data: { data: { status: false, message: 'Synthetic faucet refusal' } },
-  });
+  mockFetch.mockResolvedValueOnce(
+    reply({ data: { status: false, message: 'Synthetic faucet refusal' } })
+  );
   request();
   expect(await screen.findByText('Synthetic faucet refusal')).toBeTruthy();
   expect(screen.queryByText(mockTranslate('faucet.rateLimited'))).toBeNull();
@@ -708,19 +718,16 @@ it('continues showing a successful HTTP response that refuses a claim', async ()
 
 it('does not show a retired account’s late HTTP 429 on the newly selected account', async () => {
   await mount();
-  let reject!: (error: unknown) => void;
-  const pending = new Promise((_resolve, fail) => {
-    reject = fail;
+  let release!: (response: unknown) => void;
+  const pending = new Promise((resolve) => {
+    release = resolve;
   });
-  (axios.get as jest.Mock).mockReturnValueOnce(pending);
+  mockFetch.mockReturnValueOnce(pending);
   request();
   await selectAccountB();
   await act(async () => {
-    reject({
-      message: 'Request failed with status code 429',
-      response: { status: 429 },
-    });
-    await pending.catch(() => undefined);
+    release(reply({}, 429));
+    await pending;
   });
   expect(screen.queryByText(mockTranslate('faucet.rateLimited'))).toBeNull();
   expect(screen.getByText('Public B')).toBeTruthy();
@@ -753,7 +760,7 @@ it.each([
     await user.keyboard(key);
     expect(mockCopy).toHaveBeenCalledTimes(1);
     expect(mockCopy).toHaveBeenCalledWith(HASH);
-    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   }
 );
 
@@ -783,7 +790,7 @@ it('faucet hash copy leaves the request contract noninteractive', async () => {
     expect(document.activeElement).not.toBe(contract);
   }
   expect(mockCopy).not.toHaveBeenCalled();
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it('faucet success retains native keyboard Close navigation without copying', async () => {
@@ -799,28 +806,30 @@ it('faucet success retains native keyboard Close navigation without copying', as
   await user.keyboard('{Enter}');
   expect(screen.getByText('Home after normal Close')).toBeTruthy();
   expect(mockCopy).not.toHaveBeenCalled();
-  expect(axios.get).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
 it('healthy: a completed supported-network change before request uses the latest target', async () => {
   await mount();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   expect(screen.getByTestId('pathname').textContent).toBe('/faucet');
   expect(
     sentMessages.some((message) => message.type === 'CONTROLLER_NETWORK_CHANGE')
   ).toBe(true);
   const finish = deferred();
   request();
-  expect(axios.get).toHaveBeenCalledWith(
-    `https://chains.tools/api/faucet/claim?networkKey=rollux-mainnet&walletAddress=${A}`,
+  expect(mockFetch).toHaveBeenCalledWith(
+    `https://chains.tools/api/faucet/claim?networkKey=nevm-mainnet&walletAddress=${A}`,
     expect.objectContaining({
-      timeout: FAUCET_REQUEST_TIMEOUT_MS,
+      method: 'GET',
       signal: expect.any(AbortSignal),
     })
   );
   await finish();
   expect(
-    screen.getByText('Some $SYS has just been sent to your Rollux wallet.')
+    screen.getByText(
+      'Some $SYS has just been sent to your Syscoin NEVM wallet.'
+    )
   ).toBeTruthy();
 });
 
@@ -837,10 +846,10 @@ it('healthy: a completed account change before request targets the newly display
   ).toBe(true);
   const finish = deferred();
   request();
-  expect(axios.get).toHaveBeenCalledWith(
+  expect(mockFetch).toHaveBeenCalledWith(
     `https://chains.tools/api/faucet/claim?networkKey=nevm-testnet&walletAddress=${B}`,
     expect.objectContaining({
-      timeout: FAUCET_REQUEST_TIMEOUT_MS,
+      method: 'GET',
       signal: expect.any(AbortSignal),
     })
   );
@@ -866,18 +875,20 @@ it('desired: a pending prior-network success is not attributed to the newly sele
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   await finish();
   expect(screen.getByTestId('pathname').textContent).toBe('/faucet');
-  expect(axios.get).toHaveBeenCalledWith(
+  expect(mockFetch).toHaveBeenCalledWith(
     `https://chains.tools/api/faucet/claim?networkKey=nevm-testnet&walletAddress=${A}`,
     expect.objectContaining({
-      timeout: FAUCET_REQUEST_TIMEOUT_MS,
+      method: 'GET',
       signal: expect.any(AbortSignal),
     })
   );
   expect(
-    screen.queryByText('Some $SYS has just been sent to your Rollux wallet.')
+    screen.queryByText(
+      'Some $SYS has just been sent to your Syscoin NEVM wallet.'
+    )
   ).toBeNull();
 });
 
@@ -891,7 +902,7 @@ it('desired: settling onto an unsupported EVM chain cannot retain an enabled fau
     fireEvent.click(button);
     await finish();
   }
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it('desired: settling onto UTXO with the same numeric chain ID cannot request the NEVM faucet', async () => {
@@ -907,18 +918,18 @@ it('desired: settling onto UTXO with the same numeric chain ID cannot request th
     fireEvent.click(button);
     await finish();
   }
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it('healthy: actual switching status patch keeps same-view faucet actions inert without claiming', async () => {
   await mount();
   await publish((background) => {
-    background.dispatch(startSwitchNetwork(ROLLUX));
+    background.dispatch(startSwitchNetwork(MAINNET));
   });
   const requestButton = screen.getByRole('button', { name: 'Request Now' });
   expect(requestButton.closest('[inert]')).not.toBeNull();
   expect(mockStore.getState().vaultGlobal.networkStatus).toBe('switching');
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it.each(['selection', 'address', 'type'])(
@@ -955,7 +966,7 @@ it('retires pending error after account selection changes', async () => {
   request();
   await selectAccountB();
   await finish({
-    data: { data: { status: false, message: 'Old account refusal' } },
+    data: { status: false, message: 'Old account refusal' },
   });
   expect(screen.queryByText('Old account refusal')).toBeNull();
   expect(screen.getByText('Public B')).toBeTruthy();
@@ -966,7 +977,7 @@ it('retires pending success after only the RPC URL changes', async () => {
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork({ ...NETWORK, url: 'https://other-nevm.invalid' });
+  await publishNetwork({ ...NETWORK, url: NETWORK.url + '/' });
   await finish();
   expect(screen.queryByText(HASH)).toBeNull();
   expect(screen.getByRole('button', { name: 'Request Now' })).toBeTruthy();
@@ -977,7 +988,7 @@ it('does not revive a pending request after network A to B to A', async () => {
   await mount();
   const finish = deferred();
   request();
-  await publishNetwork(ROLLUX);
+  await publishNetwork(MAINNET);
   await publishNetwork(NETWORK);
   await finish();
   expect(screen.queryByText(HASH)).toBeNull();
@@ -996,12 +1007,12 @@ it('keeps a new account request pending when an older account response arrives',
   expect(screen.queryByText(HASH)).toBeNull();
   expect(screen.getByText(mockTranslate('faucet.pleaseWait'))).toBeTruthy();
   const currentHash = `0x${'cd'.repeat(32)}`;
-  await currentFinish({ data: { data: { status: true, hash: currentHash } } });
+  await currentFinish({ data: { status: true, hash: currentHash } });
   expect(screen.getByText(currentHash)).toBeTruthy();
-  expect(axios.get).toHaveBeenLastCalledWith(
+  expect(mockFetch).toHaveBeenLastCalledWith(
     `https://chains.tools/api/faucet/claim?networkKey=nevm-testnet&walletAddress=${B}`,
     expect.objectContaining({
-      timeout: FAUCET_REQUEST_TIMEOUT_MS,
+      method: 'GET',
       signal: expect.any(AbortSignal),
     })
   );
@@ -1032,7 +1043,7 @@ it.each(['account', 'network', 'unmount'])(
     await finish();
     const callback = mockAlarms.mock.calls[0][0].callback;
     if (departure === 'account') await selectAccountB();
-    if (departure === 'network') await publishNetwork(ROLLUX);
+    if (departure === 'network') await publishNetwork(MAINNET);
     if (departure === 'unmount')
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     mockEmitter.mockClear();
@@ -1052,7 +1063,7 @@ it('preserves the current failure and opens only the official external fallback'
     const finish = deferred();
     request();
     await finish({
-      data: { data: { status: false, message: 'Current refusal' } },
+      data: { status: false, message: 'Current refusal' },
     });
     expect(screen.getByText('Current refusal')).toBeTruthy();
     fireEvent.click(
@@ -1087,7 +1098,7 @@ it('admits only one request from a retained same-render callback', async () => {
     actions.handleRequestFaucet();
     actions.handleRequestFaucet();
   });
-  expect(axios.get).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(1);
   await finish();
 });
 
@@ -1162,7 +1173,7 @@ it.each([
     expect(svg.getAttribute('height')).toBe('50');
     const requestButton = screen.getByRole('button', { name: 'Request Now' });
     expect((requestButton as HTMLButtonElement).disabled).toBe(false);
-    expect(axios.get).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
 
     const close = screen.getByRole('button', { name: 'Close' });
     for (let i = 0; i < 20 && document.activeElement !== close; i++)
@@ -1172,7 +1183,7 @@ it.each([
     expect(screen.getByText('Home after normal Close')).toBeTruthy();
     expect(mockStore.getState().vault.accounts).toEqual(accountsBefore);
     expect(mockStore.getState().vault.activeNetwork).toEqual(networkBefore);
-    expect(axios.get).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
     expect(mockCopy).not.toHaveBeenCalled();
     expect(mockAlarms).not.toHaveBeenCalled();
   }
@@ -1185,8 +1196,8 @@ it('bounds a stalled claim, cancels its physical request and ignores late succes
   jest.useFakeTimers();
   try {
     request();
-    const config = (axios.get as jest.Mock).mock.calls[0][1];
-    expect(config.timeout).toBe(FAUCET_REQUEST_TIMEOUT_MS);
+    const config = mockFetch.mock.calls[0][1];
+    expect(config.method).toBe('GET');
     expect(config.signal.aborted).toBe(false);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(FAUCET_REQUEST_TIMEOUT_MS - 1);
@@ -1215,7 +1226,7 @@ it('bounds a stalled claim, cancels its physical request and ignores late succes
       '_blank',
       'noopener,noreferrer'
     );
-    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(jest.getTimerCount()).toBe(0);
   } finally {
     jest.useRealTimers();
@@ -1229,9 +1240,9 @@ it.each(['account', 'network', 'unmount'])(
     await mount();
     const finish = deferred();
     request();
-    const signal = (axios.get as jest.Mock).mock.calls[0][1].signal;
+    const signal = mockFetch.mock.calls[0][1].signal;
     if (departure === 'account') await selectAccountB();
-    else if (departure === 'network') await publishNetwork(ROLLUX);
+    else if (departure === 'network') await publishNetwork(MAINNET);
     else fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(signal.aborted).toBe(true);
     await finish();
@@ -1249,5 +1260,44 @@ it('does not initiate a faucet claim for an already-cancelled caller', async () 
   await expect(claimFaucet(5700, A, caller.signal)).resolves.toMatchObject({
     code: 'PALI_FAUCET_CANCELLED',
   });
-  expect(axios.get).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it('keeps the claim deadline in force after the response headers arrive', async () => {
+  jest.useFakeTimers();
+  try {
+    const text = jest.fn(() => new Promise<string>(() => undefined));
+    mockFetch.mockResolvedValueOnce({ ...reply({}), text });
+    const result = claimFaucet(5700, A);
+    await jest.advanceTimersByTimeAsync(FAUCET_REQUEST_TIMEOUT_MS - 1);
+    expect(text).toHaveBeenCalledTimes(1);
+    const { signal } = mockFetch.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toMatchObject({
+      code: 'PALI_FAUCET_TIMEOUT',
+    });
+    expect(signal.aborted).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('rejects oversized claims before reading a declared oversized body', async () => {
+  const cancel = jest.fn().mockResolvedValue(undefined);
+  const text = jest.fn();
+  mockFetch.mockResolvedValueOnce({
+    ...reply({}),
+    headers: { get: () => String(MAX_RESPONSE_BYTES + 1) },
+    body: { cancel },
+    text,
+  });
+  await expect(claimFaucet(5700, A)).resolves.toMatchObject({
+    name: 'ResponseSizeLimitError',
+  });
+  expect(text).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(1);
 });

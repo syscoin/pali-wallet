@@ -1,63 +1,23 @@
 ---
-title: Transacciones y firma
+title: Solicitudes EVM
 ---
 
-Usa el proveedor EVM para transacciones, mensajes personales y datos tipados.
-
-## Enviar una transacción
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/evm-send-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/evm-send-review.png" alt="Pantalla de revisión de transacción EVM en Pali" />
-</a>
-  <figcaption>Las solicitudes de transacción se revisan en Pali antes de firmar y transmitir.</figcaption>
-</figure>
+Conecta un sitio, cambia de red y consulta saldos o recibos con `window.ethereum`.
 
 ```js
-const [from] = await window.ethereum.request({
-  method: 'eth_requestAccounts',
-});
-
-const hash = await window.ethereum.request({
-  method: 'eth_sendTransaction',
-  params: [
-    {
-      from,
-      to: '0x0000000000000000000000000000000000000000',
-      value: '0x0',
-      data: '0x',
-    },
-  ],
+const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+const receipt = await window.ethereum.request({
+  method: 'eth_getTransactionReceipt',
+  params: [transactionHash],
 });
 ```
 
-## Personal sign
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. En zkSYS (5757 y 57057), Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones y para retransmitir transacciones firmadas.
 
-```js
-const signature = await window.ethereum.request({
-  method: 'personal_sign',
-  params: ['0x48656c6c6f2050616c69', from],
-});
-```
+Usa `eth_sendTransaction` para una transacción, `personal_sign` para un mensaje y `eth_signTypedData_v4` para datos estructurados. Debes confirmar por separado la autorización del token y la transferencia a través del puente.
 
-## Firma de datos tipados
+En Ethereum y NEVM, una dapp conectada puede usar `eth_sendRawTransaction` en la extensión de Pali para transmitir una transacción ya firmada. Pali no añade ninguna firma. El nodo puede rechazar la transacción.
 
-<figure>
-  <a className="pali-media-link" href="/img/screens/typed-data-review.png" target="_blank" rel="noreferrer">
-  <img src="/img/screens/typed-data-review.png" alt="Pantalla de revisión de firma de datos tipados en Pali" />
-</a>
-  <figcaption>Pali valida y muestra datos tipados antes de la aprobación del usuario.</figcaption>
-</figure>
+Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
 
-```js
-const signature = await window.ethereum.request({
-  method: 'eth_signTypedData_v4',
-  params: [from, JSON.stringify(typedData)],
-});
-```
-
-Pali valida la estructura de datos tipados antes de mostrar el popup de firma. Las dapps deben usar JSON EIP-712 canónico y evitar depender de particularidades de parsing específicas de la billetera.
-
-## Cuentas inteligentes y firma
-
-Las cuentas inteligentes de Pali aprueban transacciones y flujos de firma mediante el módulo validador activo. El usuario aún aprueba en Pali.
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

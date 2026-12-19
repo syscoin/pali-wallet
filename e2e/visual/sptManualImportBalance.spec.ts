@@ -103,7 +103,7 @@ for (const value of [
         'open ordinary Add Custom SPT and inspect its holdings preview',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#assets-btn').click();
           await page

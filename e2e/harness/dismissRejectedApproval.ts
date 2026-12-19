@@ -36,11 +36,17 @@ export async function dismissRejectedApproval<
   // The caller binds this callback to the original request ID. Closing a
   // window alone is never evidence that the signing request was rejected.
   const rejected = await options.settle();
-  if (
-    !options.isClosed() ||
-    !Number.isSafeInteger(rejected?.error?.code) ||
-    rejected.result !== undefined
-  ) {
+  const validRejection =
+    Number.isSafeInteger(rejected?.error?.code) &&
+    rejected.result === undefined;
+  if (validRejection) {
+    // The dapp can receive the rejection a few ms before Chromium reports
+    // the popup close. Poll only that popup, never the click or RPC.
+    for (let i = 0; i < 20 && !options.isClosed(); i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  if (!validRejection || !options.isClosed()) {
     throw new Error(
       'Dismissed approval did not close and reject without a result'
     );

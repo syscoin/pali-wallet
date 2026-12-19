@@ -87,7 +87,7 @@ test('UTXO asset picker keyboard selects native and SPT buttons and skips its cl
       'discover and import the synthetic SPT through ordinary UI',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
         await page.locator('#assets-btn').click();

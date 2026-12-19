@@ -1,13 +1,11 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { createHash } from 'crypto';
-import { Interface, formatEther } from 'ethers';
+import { Interface } from 'ethers';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 
-import en from '../../source/assets/locales/en.json';
 import { E2E_CONFIG } from '../harness/config';
-import { dismissRejectedApproval } from '../harness/dismissRejectedApproval';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
@@ -16,7 +14,6 @@ import { PaliWallet } from '../harness/pali';
 import {
   approve,
   extensionEvidence,
-  popupFor,
   rpcObservation,
   settle,
   startRequest,
@@ -44,7 +41,10 @@ const sourceHashes = () =>
   Object.fromEntries(
     [
       __filename,
-      path.resolve(__dirname, '../../source/pages/Send/SendCalls.tsx'),
+      path.resolve(
+        __dirname,
+        '../../source/scripts/Background/controllers/message-handler/request-pipeline.ts'
+      ),
       path.resolve(__dirname, '../harness/isolatedVaultFixture.ts'),
     ].map((file) => [
       path.basename(file),
@@ -52,7 +52,7 @@ const sourceHashes = () =>
     ])
   );
 
-test('send calls review exposes its real origin and exact known and unknown calldata through native disclosures', async ({}, info) => {
+test('known and unknown batch calldata cannot prompt or sign before or after origin approval', async ({}, info) => {
   expect(info.config.workers).toBe(1);
   const extensionPath = process.env.PALI_TEST_DAPP_EXTENSION_PATH;
   expect(extensionPath).toBeTruthy();
@@ -177,6 +177,36 @@ test('send calls review exposes its real origin and exact known and unknown call
     const dapp = await wallet.context.newPage();
     await dapp.goto(`${ORIGIN}/`);
     await dapp.waitForFunction(() => Boolean((window as any).pali));
+    const actualOrigin = new URL(dapp.url()).origin;
+    expect(actualOrigin).toBe(ORIGIN);
+    const refuse = async (connected: boolean) => {
+      const opened: string[] = [];
+      const track = () => opened.push('page');
+      wallet!.context.on('page', track);
+      try {
+        const params = [
+          {
+            version: '2.0.0',
+            chainId: '0x1644',
+            from: selection.address,
+            atomicRequired: false,
+            calls: CALLS,
+          },
+        ];
+        const request = await startRequest(dapp, 'wallet_sendCalls', params);
+        const result = await settle(dapp, request);
+        expect(result.error?.code).toBe(4200);
+        expect(result.result).toBeUndefined();
+        expect(opened).toEqual([]);
+        const observation = await rpcObservation(dapp, request);
+        expect(observation.params).toEqual(params);
+        expect(observation.method).toBe('wallet_sendCalls');
+        observations.push({ connected, observation });
+      } finally {
+        wallet!.context.off('page', track);
+      }
+    };
+    await refuse(false);
     const connected = await wallet.step(
       'connect the actual injected provider at the synthetic origin',
       async (capture) =>
@@ -191,204 +221,7 @@ test('send calls review exposes its real origin and exact known and unknown call
     expect(
       connected.result.map((address: string) => address.toLowerCase())
     ).toEqual([selection.address.toLowerCase()]);
-    const request = await startRequest(dapp, 'wallet_sendCalls', [
-      {
-        version: '2.0.0',
-        chainId: '0x1644',
-        from: connected.result[0],
-        atomicRequired: false,
-        calls: CALLS,
-      },
-    ]);
-    const popup = await popupFor(wallet.context, dapp, request);
-    const query = JSON.parse(new URL(popup.url()).searchParams.get('data')!);
-    const actualOrigin = new URL(dapp.url()).origin;
-    expect(actualOrigin).toBe(ORIGIN);
-    expect(query.host).toBe(actualOrigin);
-    expect(query.calls).toEqual(CALLS);
-    expect(query.atomicRequired).toBe(false);
-    expect(query.approvedContext.account.address.toLowerCase()).toBe(
-      selection.address.toLowerCase()
-    );
-    const origin = popup.getByText(actualOrigin, { exact: true });
-    const details = popup.locator('details');
-    const summaries = details.locator('summary');
-    const sign = popup.getByRole('button', { name: en.send.sign, exact: true });
-    const rejected = popup.getByRole('button', {
-      name: en.buttons.reject,
-      exact: true,
-    });
-    const focusOrder: string[] = [];
-    const focusSummary = async (target: Locator) => {
-      for (let index = 0; index < 20; index += 1) {
-        // Always traverse natively. The previous pointer check can leave this
-        // summary focused while the overview scrolls back to the origin.
-        await popup.keyboard.press('Tab');
-        focusOrder.push(
-          await popup.evaluate(() => {
-            const active = document.activeElement;
-            return `${active?.tagName || ''}:${
-              active?.textContent?.trim() || ''
-            }`;
-          })
-        );
-        if (
-          await target.evaluate((element) => element === document.activeElement)
-        )
-          break;
-      }
-      await expect(target).toBeFocused();
-    };
-    const assertExposed = async (target: Locator) => {
-      const box = await target.boundingBox();
-      expect(box).not.toBeNull();
-      const viewport = popup.viewportSize()!;
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.y).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
-      expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
-      expect(
-        await target.evaluate((element) => {
-          const b = element.getBoundingClientRect();
-          return [
-            [b.left + 2, b.top + b.height / 2],
-            [b.right - 2, b.top + b.height / 2],
-            [b.left + b.width / 2, b.top + 2],
-            [b.left + b.width / 2, b.bottom - 2],
-          ].every(([x, y]) => {
-            const hit = document.elementFromPoint(x, y);
-            return !!hit && (hit === element || element.contains(hit));
-          });
-        })
-      ).toBe(true);
-      return box;
-    };
-    for (const viewport of [
-      { width: 400, height: 620 },
-      { width: 320, height: 360 },
-    ]) {
-      await popup.setViewportSize(viewport);
-      await wallet.step(
-        `review real origin and both original calls at ${viewport.width}x${viewport.height}`,
-        async (capture) => {
-          await expect(sign).toBeEnabled();
-          await expect(origin).toBeVisible();
-          await origin.scrollIntoViewIfNeeded();
-          const originBox = await assertExposed(origin);
-          expect(
-            await origin.evaluate(
-              (element) => element.scrollWidth <= element.clientWidth
-            )
-          ).toBe(true);
-          await expect(
-            popup.getByText(
-              `${en.send.from}: ${query.approvedContext.account.address}`,
-              { exact: true }
-            )
-          ).toBeVisible();
-          await expect(details).toHaveCount(2);
-          for (let index = 0; index < CALLS.length; index += 1) {
-            await expect(popup.locator(`#call-${index}`)).toBeChecked();
-            await expect(popup.locator(`#call-${index}`)).toBeDisabled();
-            await expect(details.nth(index)).not.toHaveAttribute('open');
-            await expect(details.nth(index).locator('pre')).toHaveText(
-              CALLS[index].data
-            );
-            await expect(details.nth(index).locator('pre')).toBeHidden();
-          }
-          await expect(
-            popup.getByText('transfer', { exact: true })
-          ).toBeVisible();
-          await expect(
-            popup.getByText(`to: ${RECIPIENT}`, { exact: true })
-          ).toBeVisible();
-          await expect(
-            popup.getByText('amount: 17', { exact: true })
-          ).toBeVisible();
-          await expect(
-            popup.getByText(`${formatEther('3')} ${selection.currency}`, {
-              exact: true,
-            })
-          ).toBeVisible();
-          observations.push({
-            viewport,
-            actualOrigin,
-            originBox,
-            knownDecodedAmount: '17',
-            totalWei: '3',
-          });
-          await capture(popup);
-        }
-      );
-      for (let index = 0; index < CALLS.length; index += 1) {
-        await wallet.step(
-          `native keyboard opens and closes call ${index + 1} at ${
-            viewport.width
-          }x${viewport.height}`,
-          async (capture) => {
-            const disclosure = details.nth(index);
-            const summary = summaries.nth(index);
-            const raw = disclosure.locator('pre');
-            await focusSummary(summary);
-            const targetBox = await assertExposed(summary);
-            // Native details behavior is under test; no evaluate-click or
-            // synthetic state/attribute change supplies the open state.
-            await popup.keyboard.press(index === 0 ? 'Enter' : 'Space');
-            await expect(disclosure).toHaveAttribute('open', '');
-            await expect(raw).toBeVisible();
-            await expect(raw).toHaveText(CALLS[index].data);
-            expect(
-              await raw.evaluate(
-                (element) => element.scrollWidth <= element.clientWidth
-              )
-            ).toBe(true);
-            await expect(summary).toBeFocused();
-            await capture(popup);
-            await popup.keyboard.press(index === 0 ? 'Space' : 'Enter');
-            await expect(disclosure).not.toHaveAttribute('open');
-            await expect(raw).toBeHidden();
-            observations.push({
-              viewport,
-              index,
-              targetBox,
-              exactCalldata: await raw.textContent(),
-              activation:
-                index === 0
-                  ? ['Tab', 'Enter', 'Space']
-                  : ['Tab', 'Space', 'Enter'],
-            });
-          }
-        );
-      }
-      await wallet.step(
-        `ordinary pointer can also disclose unknown calldata at ${viewport.width}x${viewport.height}`,
-        async (capture) => {
-          await summaries.nth(0).click();
-          await expect(details.nth(0)).toHaveAttribute('open', '');
-          await expect(details.nth(0).locator('pre')).toHaveText(UNKNOWN_DATA);
-          await expect(details.nth(0).locator('pre')).toBeVisible();
-          await capture(popup);
-          await summaries.nth(0).click();
-          await expect(details.nth(0)).not.toHaveAttribute('open');
-          await expect(details.nth(0).locator('pre')).toBeHidden();
-          expect((await rpcObservation(dapp, request)).settled).not.toBe(true);
-          expect(forbiddenWrites).toEqual([]);
-          expect(routes.deniedWrites).toEqual([]);
-        }
-      );
-    }
-    await wallet.step(
-      'reject the unsubmitted batch through its ordinary footer',
-      async () => {
-        const result = await dismissRejectedApproval({
-          click: () => rejected.click(),
-          isClosed: () => popup.isClosed(),
-          settle: () => settle(dapp, request),
-        });
-        expect(result.error?.code).toBe(4001);
-        expect(result.result).toBeUndefined();
-      }
-    );
+    await refuse(true);
     expect(errors).toEqual([]);
     expect(forbiddenWrites).toEqual([]);
     expect(routes.deniedWrites).toEqual([]);
@@ -404,9 +237,7 @@ test('send calls review exposes its real origin and exact known and unknown call
             .digest('hex'),
           actualOrigin,
           calls: CALLS,
-          focusOrder,
           observations,
-          rpc: await rpcObservation(dapp, request),
           fixtureReads: routes.reads,
           forbiddenWrites,
           controllerStateReplaced: false,

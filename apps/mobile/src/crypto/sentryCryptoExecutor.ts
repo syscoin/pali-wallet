@@ -1,5 +1,10 @@
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { nativeExecutionError } from '../../../../source/scripts/sentryCrypto/nativeExecutionDiagnostic.ts';
+import {
+  SENTRY_JOB_BYTES,
+  MAX_SENTRY_COLLATERAL_HEX_LENGTH,
+  sentryCollateralJobAllowance,
+} from '../../../../source/wallet/sentryCryptoJobs.ts';
 import type {
   RunSentryCrypto,
   SentryCryptoJob,
@@ -15,7 +20,8 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     if (++nodes > 32_000 || depth > 24) throw new Error('INVALID_SENTRY_JOB');
     if (typeof value === 'string') {
       bytes += value.length;
-      if (bytes > 4 * 1024 * 1024) throw new Error('INVALID_SENTRY_JOB');
+      if (bytes > SENTRY_JOB_BYTES + MAX_SENTRY_COLLATERAL_HEX_LENGTH)
+        throw new Error('INVALID_SENTRY_JOB');
       return value;
     }
     if (value === undefined || value === null || typeof value === 'boolean')
@@ -58,13 +64,13 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
     seen.delete(value);
     return result;
   };
-  return copy(job, 0) as SentryCryptoJob;
+  const captured = copy(job, 0) as SentryCryptoJob;
+  if (bytes > SENTRY_JOB_BYTES + sentryCollateralJobAllowance(captured))
+    throw new Error('INVALID_SENTRY_JOB');
+  return captured;
 }
 
-/**
- * Execute the shared SDK dispatcher. SHAKE signing needs an independently
- * qualified off-thread executor: the native import validator is not a signer.
- */
+/** Keep SHRINCS operations inside the isolated worker, including pre-activation preparation. */
 export function createSentryCryptoExecutor(
   load: () => Promise<RunSentryCrypto>,
   isolated: RunSentryCrypto | null
@@ -85,13 +91,16 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
-        (job.type === 'import' && job.scheme === 'slh-dsa-shake-128s') ||
-        ('key' in job && job.key.scheme === 'slh-dsa-shake-128s') ||
+        job.type === 'signGuardianFrame' ||
+        job.type === 'deriveFourShrincsPaymentKeys' ||
+        (job.type === 'deriveRegtestShrincsPayment' || job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment') || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
+        (job.type === 'import' && job.scheme === 'shrincs-sha256') ||
+        ('key' in job && job.key.scheme === 'shrincs-sha256') ||
         ('context' in job && job.context.chain.era === 'pq-v4');
       let execute: RunSentryCrypto;
       if (needsIsolation) {
         if (isolated === null)
-          throw new Error('SENTRY_SHAKE_EXECUTION_UNAVAILABLE');
+          throw new Error('SENTRY_SHRINCS_EXECUTION_UNAVAILABLE');
         execute = isolated;
       } else {
         execution ??= load();
@@ -116,11 +125,11 @@ export function createSentryCryptoExecutor(
         if (
           'authorizations' in review &&
           review.authorizations.some(
-            (auth) => auth.scheme === 'slh-dsa-shake-128s'
+            (auth) => auth.scheme === 'shrincs-sha256'
           )
         ) {
           if (isolated === null)
-            throw new Error('SENTRY_SHAKE_EXECUTION_UNAVAILABLE');
+            throw new Error('SENTRY_SHRINCS_EXECUTION_UNAVAILABLE');
           execute = isolated;
         }
       }
@@ -133,13 +142,13 @@ export function createSentryCryptoExecutor(
       check();
       if (
         error instanceof Error &&
-        error.message === 'SENTRY_SHAKE_EXECUTION_UNAVAILABLE'
+        error.message === 'SENTRY_SHRINCS_EXECUTION_UNAVAILABLE'
       )
         throw error;
       throw nativeExecutionError('SENTRY_EXECUTION_FAILED', error);
     } finally {
       if (job && 'key' in job) job.key.secretKey = '';
-      if (job?.type === 'import') job.secretKey = '';
+      if (job && 'secretKey' in job) job.secretKey = '';
     }
   };
 }

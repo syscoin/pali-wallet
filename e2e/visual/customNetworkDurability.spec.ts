@@ -1,5 +1,4 @@
 import { expect, test, type Page, type Worker } from '@playwright/test';
-import http from 'http';
 import path from 'path';
 
 import en from '../../source/assets/locales/en.json';
@@ -11,113 +10,14 @@ import {
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
-import { UTXO_FIXTURE_SEED } from '../harness/utxoFixture';
+import {
+  startUtxoFixtureServer,
+  UTXO_FIXTURE_SEED,
+} from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
+const CHAIN_ID = 5700;
 const LABEL = 'Durable Local RPC';
 const FAILURE = 'Synthetic network registry storage refusal';
-
-// Like the UTXO fixture proxy, this server never forwards traffic. Its only
-// additional surface is the exact local RPC used by the real URL validator.
-async function startLocalRpc() {
-  let origin = '';
-  const reads: string[] = [];
-  const deniedWrites: string[] = [];
-  const blocked: string[] = [];
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url || '/', origin || 'http://127.0.0.1');
-    const allowed =
-      url.origin === origin &&
-      ['/rpc', '/rpc-edited'].includes(url.pathname) &&
-      !url.search;
-    const headers = {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    };
-    if (allowed && req.method === 'OPTIONS') {
-      res.writeHead(204, headers);
-      res.end();
-      return;
-    }
-    if (!allowed || req.method !== 'POST') {
-      blocked.push(req.method || 'unknown');
-      res.writeHead(403, headers);
-      res.end('{}');
-      return;
-    }
-    let body = '';
-    req.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > 65536) req.destroy();
-    });
-    req.on('end', () => {
-      try {
-        const input = JSON.parse(body);
-        const requests = Array.isArray(input) ? input : [input];
-        const replies = requests.map((call: any) => {
-          const valid =
-            call.jsonrpc === '2.0' &&
-            Array.isArray(call.params) &&
-            call.params.length === 0 &&
-            ['eth_chainId', 'net_version', 'eth_blockNumber'].includes(
-              call.method
-            );
-          if (!valid) {
-            deniedWrites.push(String(call.method));
-            return {
-              jsonrpc: '2.0',
-              id: call.id,
-              error: { code: -32601, message: 'Read-only local RPC fixture' },
-            };
-          }
-          reads.push(`${url.pathname}:${call.method}`);
-          return {
-            jsonrpc: '2.0',
-            id: call.id,
-            result:
-              call.method === 'net_version'
-                ? String(CHAIN_ID)
-                : call.method === 'eth_blockNumber'
-                ? '0x1'
-                : `0x${CHAIN_ID.toString(16)}`,
-          };
-        });
-        res.writeHead(200, headers);
-        res.end(JSON.stringify(Array.isArray(input) ? replies : replies[0]));
-      } catch {
-        res.writeHead(400, headers);
-        res.end('{}');
-      }
-    });
-  });
-  server.on('connect', (_req, socket) => {
-    blocked.push('CONNECT');
-    socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE')
-        server.emit('error', error);
-      socket.destroy();
-    });
-    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string')
-    throw new Error('Missing local RPC fixture port');
-  origin = `http://127.0.0.1:${address.port}`;
-  return {
-    url: origin,
-    reads,
-    deniedWrites,
-    blocked,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      }),
-  };
-}
 
 const registry = (page: Page) =>
   page.evaluate(async (chainId) => {
@@ -145,9 +45,9 @@ test('custom RPC add and edit remain retryable after refused storage and survive
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
   expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
   const previous = { ...E2E_CONFIG };
-  const server = await startLocalRpc();
-  const rpc = `${server.url}/rpc`;
-  const editedRpc = `${server.url}/rpc-edited`;
+  const server = await startUtxoFixtureServer();
+  const rpc = 'https://rpc.tanenbaum.io';
+  const editedRpc = rpc + '/';
   Object.assign(E2E_CONFIG, {
     seedPhrase: UTXO_FIXTURE_SEED,
     password: 'NetworkDurabilitySynthetic!2026',
@@ -170,13 +70,6 @@ test('custom RPC add and edit remain retryable after refused storage and survive
       createIsolatedVaultFixture(),
       server.url
     );
-    await wallet.context.route(`${server.url}/**`, (route) => {
-      const url = new URL(route.request().url());
-      return ['/rpc', '/rpc-edited'].includes(url.pathname) &&
-        ['POST', 'OPTIONS'].includes(route.request().method())
-        ? route.continue()
-        : route.abort('blockedbyclient');
-    });
     const page = wallet.page;
     const save = page.getByRole('button', {
       name: en.buttons.save,
@@ -192,24 +85,25 @@ test('custom RPC add and edit remain retryable after refused storage and survive
       kind: 'ethereum',
       label: LABEL,
       url,
-      currency: 'test',
+      currency: 'tsys',
       slip44: 60,
     });
     await wallet.step(
       'open the ordinary custom RPC form in an offline wallet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
         await wallet!.ensureOnHome();
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
         await wallet!.gotoRoute('#/settings/networks/custom-rpc');
         await expect(labelInput).toBeVisible();
         await labelInput.fill(LABEL);
-        await page.locator('input#rpc_symbol').fill('TEST');
+        await page.locator('input#rpc_symbol').fill('TSYS');
         await page.locator('input#rpc_chainId').fill(String(CHAIN_ID));
         await rpcInput.fill(rpc);
         await rpcInput.press('Tab');
         await expect
-          .poll(() => server.reads.includes('/rpc:eth_chainId'))
+          .poll(() => routes!.reads.includes('synthetic-evm:eth_chainId'))
           .toBe(true);
         await expect(save).toBeEnabled();
       }
@@ -302,10 +196,15 @@ test('custom RPC add and edit remain retryable after refused storage and survive
         await worker!.evaluate(() => {
           (globalThis as any).__networkRegistryStorage.mode = 'edit';
         });
+        const beforeEdit = routes!.reads.length;
         await rpcInput.fill(editedRpc);
         await rpcInput.press('Tab');
         await expect
-          .poll(() => server.reads.includes('/rpc-edited:eth_chainId'))
+          .poll(() =>
+            routes!.reads
+              .slice(beforeEdit)
+              .includes('synthetic-evm:eth_chainId')
+          )
           .toBe(true);
         await save.click();
         await dismissRefusal('edit');
@@ -377,7 +276,6 @@ test('custom RPC add and edit remain retryable after refused storage and survive
         await expect(rpcInput).toHaveValue(editedRpc);
       }
     );
-    expect(server.deniedWrites).toEqual([]);
     expect(routes.deniedWrites).toEqual([]);
     status = 'passed';
   } finally {
@@ -387,11 +285,8 @@ test('custom RPC add and edit remain retryable after refused storage and survive
         body: JSON.stringify({
           runtime: extensionEvidence(),
           observations,
-          reads: server.reads,
-          deniedWrites: [
-            ...server.deniedWrites,
-            ...(routes?.deniedWrites || []),
-          ],
+          reads: routes?.reads,
+          deniedWrites: [...(routes?.deniedWrites || [])],
           proxyDeniedConnections: server.blocked.length,
           controllerStateReplaced: false,
         }),

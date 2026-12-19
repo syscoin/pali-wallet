@@ -186,7 +186,7 @@ function Review({ editingDisabled }: { editingDisabled: boolean }) {
 async function prepare(locale: Locale, editingDisabled = false) {
   const instance = createInstance();
   await instance.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     react: { useSuspense: false },

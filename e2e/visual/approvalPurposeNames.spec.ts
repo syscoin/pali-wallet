@@ -708,7 +708,7 @@ for (const view of ['details', 'account-mismatch'] as const) {
               await wallet!.page
                 .locator('#account-name-input')
                 .fill('Other public account');
-              await wallet!.page.locator('#create-btn').click();
+              await wallet!.createLegacyEvmAccount();
               await wallet!.page
                 .getByRole('button', { name: en.buttons.ok, exact: true })
                 .click();

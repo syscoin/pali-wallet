@@ -339,10 +339,15 @@ it('passes the same receipt identity to the read-only show-status popup', async 
   jest.mocked(popupPromise).mockResolvedValueOnce(null);
   await expect(query(HOST, 'wallet_showCallsStatus')).resolves.toBeNull();
   expect(popupPromise).toHaveBeenCalledTimes(1);
-  expect(jest.mocked(popupPromise).mock.calls[0][0].data).toMatchObject({
-    callsStatus: {
-      status: 200,
-      receipts: [{ transactionHash: HASH }],
+  expect(jest.mocked(popupPromise).mock.calls[0][0]).toMatchObject({
+    host: HOST,
+    route: 'tx/calls-status',
+    data: {
+      callsStatus: {
+        id: ID,
+        status: 200,
+        receipts: [{ transactionHash: HASH }],
+      },
     },
   });
 });

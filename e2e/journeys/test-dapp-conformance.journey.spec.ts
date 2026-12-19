@@ -143,26 +143,13 @@ test('official test dapp: isolated standard provider conformance', async () => {
       wallet.importSeedAndCreatePassword()
     );
     await wallet.ensureOnHome();
+    await wallet.switchNetwork(LOCAL_CHAINS[0].label, 'EVM');
     // An app.html tab blocks external approval windows.
     for (const tab of wallet.context.pages()) {
       if (tab.url().includes('/app.html')) await tab.goto('about:blank');
     }
     dapp = await openOfficialDapp(wallet.context);
     const page = dapp;
-    const add = (chain: (typeof LOCAL_CHAINS)[number]) => [
-      {
-        chainId: chain.hexId,
-        chainName: `Pali Local ${chain.chainId}`,
-        nativeCurrency: { name: 'Local Ether', symbol: 'ETH', decimals: 18 },
-        rpcUrls: [chain.url],
-      },
-    ];
-    const added = await approve(
-      wallet.context,
-      page,
-      await startRequest(page, 'wallet_addEthereumChain', add(LOCAL_CHAINS[0]))
-    );
-    expect(added.result).toBeNull();
     expect(await providerRequest(page, 'eth_chainId')).toBe(
       LOCAL_CHAINS[0].hexId
     );
@@ -256,7 +243,7 @@ test('official test dapp: isolated standard provider conformance', async () => {
             : undefined
           : payload;
         if (
-          new URL(request.url()).origin === LOCAL_CHAINS[0].url &&
+          new URL(request.url()).origin === LOCAL_CHAINS[0].origin &&
           rpc?.method === 'eth_estimateGas' &&
           rpc.params?.[0]?.data?.toLowerCase() === expectedData.toLowerCase()
         ) {
@@ -301,7 +288,7 @@ test('official test dapp: isolated standard provider conformance', async () => {
       };
       const observeEstimate = (response: Response) => {
         const request = response.request();
-        if (new URL(request.url()).origin !== LOCAL_CHAINS[0].url) return;
+        if (new URL(request.url()).origin !== LOCAL_CHAINS[0].origin) return;
         let payload: any;
         try {
           payload = request.postDataJSON();
@@ -475,7 +462,7 @@ test('official test dapp: isolated standard provider conformance', async () => {
           const recoveryAttempt = estimateAttempts[2];
           const firstUrl = new URL(firstWalletAttempt.url);
           const recoveryUrl = new URL(recoveryAttempt.url);
-          expect(firstUrl.origin).toBe(LOCAL_CHAINS[0].url);
+          expect(firstUrl.origin).toBe(LOCAL_CHAINS[0].origin);
           expect(recoveryUrl.origin).toBe(firstUrl.origin);
           expect(recoveryUrl.pathname).toBe(firstUrl.pathname);
           expect(firstUrl.search).toBe('');
@@ -1583,17 +1570,15 @@ test('official test dapp: isolated standard provider conformance', async () => {
         }
       );
       await record(
-        'add local chain and switch emits consistent chainChanged',
+        'switching registered networks emits consistent chainChanged',
         async () => {
           await new Promise((resolve) => setTimeout(resolve, 10_100));
           await approve(
             wallet.context,
             page,
-            await startRequest(
-              page,
-              'wallet_addEthereumChain',
-              add(LOCAL_CHAINS[1])
-            )
+            await startRequest(page, 'wallet_switchEthereumChain', [
+              { chainId: LOCAL_CHAINS[1].hexId },
+            ])
           );
           expect(await providerRequest(page, 'eth_chainId')).toBe(
             LOCAL_CHAINS[1].hexId

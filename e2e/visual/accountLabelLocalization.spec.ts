@@ -104,9 +104,10 @@ for (const locale of locales) {
           viewport: { width: 400, height: 620 },
         }
       );
+      const fixture = createIsolatedVaultFixture();
       routes = await installIsolatedVaultRoutes(
         wallet.context,
-        createIsolatedVaultFixture(),
+        fixture,
         server.url
       );
       const page = wallet.page;
@@ -134,7 +135,7 @@ for (const locale of locales) {
         `${locale.code}: save the language through the ordinary Languages menu`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await page
             .getByRole('button', {
@@ -176,7 +177,7 @@ for (const locale of locales) {
           await page.keyboard.press('Escape');
           await expect(page).toHaveURL(/#\/home(?:\?.*)?$/);
           before = await publicAccount(page);
-          expect(before.active).toEqual({ id: 0, type: 'HDAccount' });
+          expect(before.active).toEqual({ id: 0, type: 'Imported' });
           expect(before.language).toBe(locale.code);
           expect(before.network).toMatchObject({
             kind: 'syscoin',

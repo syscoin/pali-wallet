@@ -10,10 +10,17 @@ import {
   ISysAssetMetadata,
 } from 'types/tokens';
 
+import type {
+  PaymentNetwork,
+  ReadCompactBalance,
+} from '../../../../shared/p2mrPaymentAddress';
+
 export type AssetReadOwner = Readonly<{
   assertCurrent(): void;
   identityContext?: string;
+  readCompactBalance?: ReadCompactBalance;
   signal: AbortSignal;
+  utxoPaymentNetwork?: PaymentNetwork;
 }>;
 
 // SYS TYPES

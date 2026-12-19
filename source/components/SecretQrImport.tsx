@@ -62,21 +62,36 @@ export function SecretQrImport({
   );
 }
 
-function SecretQrCamera({
+type FrameCamera = {
+  instructions: string;
+  onFrame(text: string): void;
+  title: string;
+};
+
+export function SecretQrCamera({
   kind,
   restartRecovery,
   onScan,
   onClose,
-}: Omit<Props, 'disabled'> & { onClose(): void }) {
+  frames,
+}: { onClose(): void } & (
+  | (Omit<Props, 'disabled'> & { frames?: never })
+  | {
+      frames: FrameCamera;
+      kind?: never;
+      onScan?: never;
+      restartRecovery?: never;
+    }
+)) {
   const { t } = useTranslation();
   const video = useRef<HTMLVideoElement>(null);
   const retire = useRef<() => void>(() => undefined);
-  const callbacks = useRef({ onScan, onClose });
+  const callbacks = useRef({ onScan, onClose, frames });
   const [status, setStatus] = useState<
     'loading' | 'ready' | 'unavailable' | 'useTab'
   >('loading');
   const [invalid, setInvalid] = useState(false);
-  callbacks.current = { onScan, onClose };
+  callbacks.current = { onScan, onClose, frames };
 
   const close = () => {
     retire.current();
@@ -165,11 +180,13 @@ function SecretQrCamera({
                 canvas.height
               );
               const result = decode(pixels.data, canvas.width, canvas.height);
-              if (result) {
+              if (result && callbacks.current.frames) {
+                callbacks.current.frames.onFrame(result.data);
+              } else if (result && kind) {
                 const value = parseSecretQr(result.data, kind);
                 if (value !== null) {
                   stop();
-                  callbacks.current.onScan(value);
+                  callbacks.current.onScan?.(value);
                   return;
                 }
                 setInvalid(true);
@@ -204,7 +221,10 @@ function SecretQrCamera({
   return (
     <Modal onClose={close}>
       <CenterPanel padded={false} className="flex flex-col">
-        <DialogHeader title={t('secretQr.scan')} onClose={close} />
+        <DialogHeader
+          title={frames?.title ?? t('secretQr.scan')}
+          onClose={close}
+        />
         <DialogBody>
           <video
             ref={video}
@@ -223,14 +243,21 @@ function SecretQrCamera({
             }`}
           >
             {cameraUnavailable
-              ? t('secretQr.cameraUnavailable')
-              : t(invalid ? 'secretQr.scanInvalid' : 'secretQr.scanHelp')}
+              ? t(
+                  frames
+                    ? 'secretQr.cameraPermission'
+                    : 'secretQr.cameraUnavailable'
+                )
+              : frames?.instructions ??
+                t(invalid ? 'secretQr.scanInvalid' : 'secretQr.scanHelp')}
           </p>
           {status === 'useTab' && (
             <a
               className="mt-3 inline-block text-sm text-brand-royalblue underline"
               href={chrome.runtime.getURL(
-                `app.html#${restartRecovery ? '/' : importRoutes[kind]}`
+                `app.html#${
+                  restartRecovery || !kind ? '/' : importRoutes[kind]
+                }`
               )}
               target="_blank"
               rel="noopener noreferrer"

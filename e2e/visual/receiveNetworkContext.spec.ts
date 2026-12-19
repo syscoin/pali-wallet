@@ -24,12 +24,14 @@ test('Receive retains readable network context and copy controls with long custo
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const utxo = createUtxoFixture();
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture(),
+      utxo,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
+    await wallet.restoreLegacyTestnet(utxo.userAddress);
     await wallet.ensureOnHome();
     for (const label of ['Syscoin Testnet', 'CustomReceiveNetwork'.repeat(8)]) {
       const page = await wallet.context.newPage();

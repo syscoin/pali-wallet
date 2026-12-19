@@ -42,7 +42,6 @@ Pali utilise JSON-RPC, EIP-1193, EIP-1474 et des erreurs propres au portefeuille
 | `4101` | La méthode n'est disponible que pour une autre famille de chaînes, comme EVM uniquement ou UTXO uniquement. |
 | `4874` | La méthode ne prend pas en charge les hardware wallets. |
 | `5710` | La chaîne du bundle n'a pas de RPC configuré dans le wallet (`wallet_getCallsStatus` / `wallet_showCallsStatus`). |
-| `5720` | Identifiant de bundle dupliqué fourni par la dapp dans `wallet_sendCalls`. |
 | `5730` | Identifiant de bundle inconnu pour `wallet_getCallsStatus` / `wallet_showCallsStatus`. |
 
 ## Bonnes pratiques
@@ -50,4 +49,3 @@ Pali utilise JSON-RPC, EIP-1193, EIP-1474 et des erreurs propres au portefeuille
 - Traitez `4001` comme une annulation utilisateur normale.
 - Traitez `4101` comme une invitation à guider l'utilisateur vers la bonne famille de réseau.
 - Ne réessayez pas les requêtes bloquantes dans une boucle serrée. Pali protège les utilisateurs contre le spam de popups.
-- Affichez un texte actionnable pour les échecs de sponsor, surtout en mode sponsor requis.

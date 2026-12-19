@@ -114,7 +114,7 @@ test('change-account Copy supports keyboard activation without changing the sele
         await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
         await wallet!.gotoRoute('#/settings/account/new');
         await wallet!.page.locator('#account-name-input').fill(secondLabel);
-        await wallet!.page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await wallet!.page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

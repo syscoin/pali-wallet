@@ -5,13 +5,27 @@ const { NormalModuleReplacementPlugin } = require('webpack');
 
 const dependencies = [
   {
+    name: '@scure/base',
+    version: '1.2.6',
+    anchor: 'bip32',
+    file: 'lib/index.js',
+    match: /[\\/]node_modules[\\/]@scure[\\/]base[\\/]lib[\\/]index\.js$/,
+  },
+  {
     name: 'readable-stream',
     version: '3.6.2',
     anchor: 'stream-browserify',
     packageJsonEntry: true,
     file: 'readable-browser.js',
     match: /[\\/]node_modules[\\/]readable-stream[\\/]readable-browser\.js$/,
-    compareDependencies: 'streams',
+    compareDependencies: [
+      'buffer/',
+      'events/',
+      'inherits',
+      'process/browser',
+      'string_decoder/',
+      'util-deprecate',
+    ],
   },
   {
     name: 'bn.js',
@@ -50,7 +64,7 @@ const dependencies = [
   {
     name: 'safe-buffer',
     version: '5.1.2',
-    anchor: 'level-iterator-stream',
+    anchor: 'readable-stream',
     file: 'index.js',
     match: /[\\/]node_modules[\\/]safe-buffer[\\/]index\.js$/,
     compareDependencies: 'buffer',
@@ -110,9 +124,9 @@ function canonicalResource(dependency) {
 // Only canonicalize these modules when their dependencies remain equivalent.
 function equivalentDependencies(original, target, dependency) {
   try {
-    if (dependency.compareDependencies === 'streams') {
-      // The browser entry imports the package's internal stream classes. Keep
-      // different implementations or different browser dependency trees apart.
+    if (Array.isArray(dependency.compareDependencies)) {
+      // Entry bytes alone do not identify internal implementations or the
+      // browser dependencies those files resolve from their package root.
       const files = (root) =>
         fs
           .readdirSync(root, { recursive: true })
@@ -131,14 +145,7 @@ function equivalentDependencies(original, target, dependency) {
               .readFileSync(path.join(original.root, file))
               .equals(fs.readFileSync(path.join(target.root, file)))
         ) &&
-        [
-          'buffer/',
-          'events/',
-          'inherits',
-          'process/browser',
-          'string_decoder/',
-          'util-deprecate',
-        ].every(
+        dependency.compareDependencies.every(
           (name) =>
             require.resolve(name, { paths: [original.root] }) ===
             require.resolve(name, { paths: [target.root] })

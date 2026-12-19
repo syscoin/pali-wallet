@@ -1,12 +1,11 @@
 import { JsonRpcReadClient, RpcReadCapabilities } from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
 import { getAddress } from 'ethers/address';
-import { observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, type EvmObservationRequest, type EvmTransactionObservation } from '../../../../source/shared/evmTransactionObservation.ts';
+import { EVM_TRANSFER_TOPIC, MAX_FRAME_RECEIPT_LOGS, NATIVE_TRANSFER_EMITTER, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory.ts';
+import { hasSurvivingFrameLogs, observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, readReportedFrameFee, type EvmObservationRequest, type EvmTransactionObservation, type ReportedFrameFee } from '../../../../source/shared/evmTransactionObservation.ts';
 import { boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
 import { createBoundedRpcFetch } from '../custody/boundedRpcFetch.ts';
 import { snapshotNativeNetwork, type NativeNetworkRegistration } from '../custody/networkContext.ts';
 
-const TRANSFER_TOPIC =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const MAX_RECEIPT_BYTES = 256 * 1024;
 const MAX_TRANSACTION_BYTES = 256 * 1024;
 const MAX_BLOCK_BYTES = 512 * 1024;
@@ -18,7 +17,8 @@ export type ActivityTransferEvent = Readonly<{
   /** Network/account scope is supplied by the owning Activity controller. */
   id: string;
   logIndex: string;
-  contractAddress: string;
+  /** Native Frame movements have no token contract. */
+  contractAddress: string | null;
   from: string;
   to: string;
   amountUnits: string;
@@ -38,6 +38,9 @@ export type ActivityTransactionObservation = Readonly<{
     | 'unknown';
   events: readonly ActivityTransferEvent[];
   feeUnits: string | null;
+  frameFee?: ReportedFrameFee;
+  /** The outer status is still reverted, even when earlier frames retained logs. */
+  partialFrame?: boolean;
   /** Present only when the canonical block lists this exact transaction hash. */
   transactionIndex?: number;
 }>;
@@ -85,6 +88,7 @@ type Receipt = Readonly<{
   to: string | null;
   block: Readonly<{ hash: string; number: string; transactionIndex: string }>;
   succeeded: boolean | null;
+  partialFrame: boolean;
   events: readonly ActivityTransferEvent[];
   feeUnits: string | null;
   identity: string;
@@ -197,7 +201,8 @@ function readReceipt(
   value: unknown,
   expectedHash: string,
   owner: string,
-  chainId: string
+  chainId: string,
+  body: Record<string, unknown>
 ): Receipt {
   const raw = object(value);
   if (hash(raw.transactionHash) !== expectedHash)
@@ -215,7 +220,12 @@ function readReceipt(
     catch { return fail('INVALID_RESPONSE'); }
   }
   if (status !== null && status !== 0n && status !== 1n) return fail('INVALID_RESPONSE');
-  if (!Array.isArray(raw.logs) || raw.logs.length > MAX_LOGS)
+  const transactionFrame = isZkSysHistoryFrame({ chainId: Number(chainId), type: body.type });
+  const frame = raw.type === undefined || raw.type === null
+    ? transactionFrame
+    : isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type });
+  const limit = frame && transactionFrame ? MAX_FRAME_RECEIPT_LOGS : MAX_LOGS;
+  if (!Array.isArray(raw.logs) || raw.logs.length > limit)
     return fail('INVALID_RESPONSE');
   const events: ActivityTransferEvent[] = [];
   const indices = new Map<string, string>();
@@ -249,28 +259,32 @@ function readReceipt(
     }
     indices.set(logIndex, identity);
     // ERC721's Transfer uses four topics. It is not an ERC20 amount event.
-    if (topics[0] !== TRANSFER_TOPIC || topics.length !== 3) continue;
+    if (topics[0] !== EVM_TRANSFER_TOPIC || topics.length !== 3) continue;
     if (data.length !== 66) return fail('INVALID_RESPONSE');
     const from = topicAddress(topics[1]!);
     const to = topicAddress(topics[2]!);
     if (from !== owner && to !== owner) continue;
+    // An internal payment can be the only evidence that this account participated.
     events.push(
       Object.freeze({
         id: `${expectedHash}:${logIndex}`,
         logIndex,
-        contractAddress,
+        contractAddress: frame && contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER ? null : contractAddress,
         from,
         to,
         amountUnits: BigInt(data).toString(),
       })
     );
   }
-  if (status === 0n && raw.logs.length !== 0) return fail('INVALID_RESPONSE');
+  const partialFrame = status === 0n && raw.logs.length !== 0;
+  if (partialFrame && (!transactionFrame || !frame || body.frameProfile !== 'eip8141' ||
+      quantity(body.chainId) !== BigInt(chainId) || !hasSurvivingFrameLogs(raw)))
+    return fail('INVALID_RESPONSE');
   events.sort((left, right) =>
     BigInt(left.logIndex) < BigInt(right.logIndex) ? -1 : 1
   );
   let feeUnits: string | null = null;
-  try { feeUnits = readEvmReceiptFeeUnits(raw, chainId); }
+  try { feeUnits = transactionFrame ? null : readEvmReceiptFeeUnits(raw, chainId); }
   catch { return fail('INVALID_RESPONSE'); }
   const from = address(raw.from),
     to = raw.to === null ? null : address(raw.to);
@@ -279,6 +293,7 @@ function readReceipt(
     to,
     block,
     succeeded: status === null ? null : status === 1n,
+    partialFrame,
     events: Object.freeze(events),
     feeUnits,
     identity: JSON.stringify([
@@ -301,6 +316,40 @@ function assertPair(transaction: Transaction, receipt: Receipt) {
     transaction.block.transactionIndex !== receipt.block.transactionIndex
   )
     fail('CONTEXT_CHANGED');
+}
+
+function includedDetails(
+  header: unknown,
+  tx: Transaction,
+  body: unknown,
+  receipt: unknown,
+  network: NativeNetworkRegistration,
+  partialFrame: boolean
+): Pick<ActivityTransactionObservation, 'transactionIndex' | 'frameFee' | 'partialFrame'> {
+  const index = Number(tx.block?.transactionIndex);
+  const hashes = object(header).transactions;
+  if (!Number.isSafeInteger(index) || index < 0 || !Array.isArray(hashes) ||
+      typeof hashes[index] !== 'string' || hashes[index].toLowerCase() !== tx.hash) {
+    // A transfer inside a reverted transaction needs positive evidence of inclusion.
+    if (partialFrame) fail('CONTEXT_CHANGED');
+    return {};
+  }
+  const placement = { transactionIndex: index, ...(partialFrame && { partialFrame: true }) };
+  const raw = object(body);
+  const status = object(receipt).status;
+  if (network.chainId !== '5757' || raw.type !== '0x6' || raw.frameProfile !== 'eip8141' ||
+      (status !== '0x0' && status !== '0x1'))
+    return placement;
+  try {
+    if (quantity(raw.chainId) !== 5757n) return placement;
+    const frameFee = readReportedFrameFee(receipt, {
+      from: tx.from, maxTotalFee: quantity(raw.maxTotalFee).toString(), index, hash: tx.hash,
+    }, network.chainId, network.rpcUrl);
+    if (frameFee) return { ...placement, frameFee };
+  } catch {
+    // Missing or malformed fee metadata cannot invalidate the included transaction.
+  }
+  return placement;
 }
 
 type SharedReceipt = {
@@ -658,11 +707,13 @@ export class ActivityReceiptReader {
                         rawReceipt,
                         expected.hash,
                         expected.from,
-                        expected.chainId
+                        expected.chainId,
+                        object(body)
                       );
                       assertPair(tx, receipt);
-                      const block = detailsCovered ? readBlock(rawBlock) : readBlock(await read(
-                        'eth_getBlockByNumber', [tag(receipt.block.number), false], detailController.signal));
+                      const header = detailsCovered ? rawBlock : await read(
+                        'eth_getBlockByNumber', [tag(receipt.block.number), false], detailController.signal);
+                      const block = readBlock(header);
                       if (block.hash !== receipt.block.hash || block.number !== receipt.block.number)
                         fail('CONTEXT_CHANGED');
                       detail = {
@@ -674,11 +725,7 @@ export class ActivityReceiptReader {
                           status: observation.outcome,
                           events: receipt.events,
                           feeUnits: receipt.feeUnits,
-                          ...(observation.transactionIndex === undefined
-                            ? {}
-                            : {
-                                transactionIndex: observation.transactionIndex,
-                              }),
+                          ...includedDetails(header, tx, body, rawReceipt, registration, receipt.partialFrame),
                         }),
                       };
                     } else {
@@ -775,28 +822,6 @@ export class ActivityReceiptReader {
           )
             fail('CONTEXT_CHANGED');
         };
-        const canonical = async (block: Block | Receipt['block']) => {
-          const raw = await read('eth_getBlockByNumber', [
-            tag(block.number),
-            false,
-          ]);
-          const observed = readBlock(raw);
-          if (observed.hash !== block.hash || observed.number !== block.number)
-            fail('CONTEXT_CHANGED');
-          const index =
-            'transactionIndex' in block ? Number(block.transactionIndex) : NaN;
-          const transactions = object(raw).transactions;
-          return {
-            ...observed,
-            ...(Number.isSafeInteger(index) &&
-            index >= 0 &&
-            Array.isArray(transactions) &&
-            typeof transactions[index] === 'string' &&
-            transactions[index].toLowerCase() === expectedHash
-              ? { transactionIndex: index }
-              : {}),
-          };
-        };
         try {
           await checkChain();
           let [rawTransaction, rawReceipt] = await Promise.all([
@@ -828,7 +853,6 @@ export class ActivityReceiptReader {
               feeUnits: null,
             });
           }
-          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId);
           // A transaction can become mined between the two parallel reads.
           if (!transaction.block) {
             rawTransaction = await read('eth_getTransactionByHash', [
@@ -837,6 +861,7 @@ export class ActivityReceiptReader {
             if (rawTransaction === null) return fail('CONTEXT_CHANGED');
             transaction = readTransaction(rawTransaction, expectedHash);
           }
+          const receipt = readReceipt(rawReceipt, expectedHash, owner, registration.chainId, object(rawTransaction));
           assertPair(transaction, receipt);
           if (
             transaction.from !== owner &&
@@ -844,7 +869,10 @@ export class ActivityReceiptReader {
             receipt.events.length === 0
           )
             return fail('IRRELEVANT');
-          const included = await canonical(receipt.block);
+          const header = await read('eth_getBlockByNumber', [tag(receipt.block.number), false]);
+          const included = readBlock(header);
+          if (included.hash !== receipt.block.hash || included.number !== receipt.block.number)
+            fail('CONTEXT_CHANGED');
           await checkChain();
           check();
           return Object.freeze({
@@ -861,9 +889,7 @@ export class ActivityReceiptReader {
             status: receipt.succeeded === null ? 'unknown' : receipt.succeeded ? 'confirmed' : 'reverted',
             events: receipt.events,
             feeUnits: receipt.feeUnits,
-            ...(included.transactionIndex === undefined
-              ? {}
-              : { transactionIndex: included.transactionIndex }),
+            ...includedDetails(header, transaction, rawTransaction, rawReceipt, registration, receipt.partialFrame),
           });
         } catch (error) {
           check();

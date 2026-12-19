@@ -21,6 +21,8 @@ import type { ActivityHistorySnapshot } from './historyStore.ts';
 import {
   EVM_ACTIVITY_CURSOR_STALE,
   EVM_TRANSACTION_HISTORY_SOURCE,
+  isSuccessfulFramePayment,
+  isZkSysHistoryFrame,
   parseEvmInteger,
   selectEvmHistoryRepresentatives,
   mergeEvmExplorerTransactions,
@@ -186,6 +188,20 @@ type RetainedObservationWork = {
   workers: number;
   retry?: ReturnType<typeof setTimeout>;
 };
+const isIndexedFramePayment = (row?: IndexedActivityTransaction) =>
+  isZkSysHistoryFrame(row) && Boolean(row?.nativeTransfers?.length || row?.tokenTransfer);
+function matchesFrameCandidate(hint: IndexedActivityTransaction, receipt: ActivityTransactionObservation, scope: EvmActivityReadScope | null) {
+  const owner = hint.frameCandidateFor;
+  if (!scope || scope.network.chainId !== String(hint.chainId) || owner !== scope.address.toLowerCase()) return false;
+  const matchesStatus = isSuccessfulFramePayment(hint)
+    ? receipt.status === 'confirmed'
+    : scope.network.chainId === '5757' && receipt.status === 'reverted' && receipt.partialFrame;
+  return matchesStatus && receipt.transactionIndex !== undefined &&
+    receipt.hash === hint.hash.toLowerCase() && receipt.from.toLowerCase() === hint.from.toLowerCase() &&
+    receipt.block?.hash === hint.blockHash?.toLowerCase() && receipt.block?.number === String(hint.blockNumber) &&
+    receipt.events.some(event => event.contractAddress === null &&
+      (event.from.toLowerCase() === owner || event.to.toLowerCase() === owner));
+}
 const RECENT_SUBMISSION_MS = 5 * 60_000;
 const recentlySubmitted = (local: LocalActivityRecord, now = Date.now()) =>
   local.createdAt <= now && local.createdAt + RECENT_SUBMISSION_MS > now;
@@ -225,6 +241,7 @@ export class NativeActivity {
   private generation = 0;
   private visible = 20;
   private indexed = new Map<string, IndexedActivityTransaction>();
+  private partialFrames = new Set<string>();
   private pendingRows: readonly ActivityRow[] = [];
   private displays = new Map<string, EvmTransactionDisplayInfo>();
   private tokenEvents = new Map<string, Readonly<Record<string, unknown>>>();
@@ -360,6 +377,7 @@ export class NativeActivity {
     this.feeds = { txlist: this.feed(), tokentx: this.feed() };
     this.tokenEvents.clear();
     this.indexed.clear();
+    this.partialFrames.clear();
     this.displays.clear();
     this.retainedObservations.clear();
     this.orphanedPlacements.clear();
@@ -378,7 +396,7 @@ export class NativeActivity {
     const previousOrphans = previous ? [...this.orphanedPlacements] : [];
     this.reset();
     const previousTransactions = previous?.rows.filter(row =>
-      !row.authorizationOnly && row.indexed?.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
+      !row.authorizationOnly && !row.observation?.partialFrame && row.indexed?.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
     ) ?? [];
     this.refreshingRows = previous && new Map(previousTransactions.map(row => [row.hash, row]));
     const generation = this.generation;
@@ -577,6 +595,10 @@ export class NativeActivity {
           rows.map(async (row) => {
             const indexed = this.indexed.get(row.hash);
             if (!indexed) return;
+            if (indexed.frameCandidateFor) {
+              this.displays.delete(row.hash);
+              return;
+            }
             try {
               const display = await getEvmTransactionDisplayInfo(
                 indexed,
@@ -840,19 +862,30 @@ export class NativeActivity {
     );
     const observeRow = (row: ActivityRow, includeIndex = true): ActivityRow => {
       const previous = includeIndex ? this.refreshingRows?.get(row.hash) : undefined;
+      const checking = this.checking.has(row.hash);
       // Presentation only: a healthy same-scope refresh need not erase its last
       // display while hash-only cache hints load. Fresh facts always replace it.
-      if (previous && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
+      if (previous && !isIndexedFramePayment(previous.indexed) && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
           !this.retainedObservations.has(row.hash) && !this.orphanedPlacements.has(row.hash) && !this.unavailable.has(row.hash) &&
           JSON.stringify(row.local) === JSON.stringify(previous.local))
-        return { ...previous, ...(previous.smartAuthorizations ? { smartAuthorizations: undefined } : {}), checking: this.checking.has(row.hash) };
+        return { ...previous, ...(previous.smartAuthorizations ? { smartAuthorizations: undefined } : {}), checking };
       // An indexer describes the outer payer transaction; this row represents its verified inner operation.
       if (row.local?.smartAccount || this.pagedLocals.has(row.hash)) includeIndex = false;
-      const indexed = includeIndex ? this.indexed.get(row.hash) : undefined;
-      const display = includeIndex ? this.displays.get(row.hash) : undefined;
+      const hint = includeIndex ? this.indexed.get(row.hash) : undefined;
+      const detail = row.local?.smartAccount ? undefined : this.observations.get(row.hash);
+      // The explorer page can arrive after an inspection started from a cached hash.
+      const mismatch = Boolean(detail && hint?.frameCandidateFor && !matchesFrameCandidate(hint, detail, this.scope));
+      const observation = mismatch ? undefined : detail;
+      const unavailable = mismatch || this.unavailable.has(row.hash);
+      // A retry clears the last receipt before the next read. Do not revive an
+      // explorer payment while the new receipt is queued, loading or unavailable.
+      const verifying = !row.local && isIndexedFramePayment(hint) &&
+        (observation || unavailable || checking || this.hydration.some(request => request.hash === row.hash));
+      const indexed = verifying || hint?.frameCandidateFor || this.partialFrames.has(row.hash) ? undefined : hint;
+      const display = indexed ? this.displays.get(row.hash) : undefined;
       return {
         ...row,
-        observation: row.local?.smartAccount ? undefined : this.observations.get(row.hash),
+        observation,
         indexed,
         display,
         indexedStatus: indexed
@@ -865,8 +898,8 @@ export class NativeActivity {
           /^0(?:\.0*)?$/.test(String(display.displayValue)),
         retainedObservation: this.retainedObservations.get(row.hash),
         ...(this.orphanedPlacements.has(row.hash) ? { orphanedPlacement: true as const } : {}),
-        checking: this.checking.has(row.hash),
-        unavailable: this.unavailable.has(row.hash),
+        checking,
+        unavailable,
       };
     };
     const observedRows = [...records.values()].map((row) => observeRow(row));
@@ -874,7 +907,7 @@ export class NativeActivity {
     // fresh sibling proof. Use only observations owned by this generation.
     const replacements = this.scope ? nativeLocalReplacementStatuses(
       observedRows.map(row => ({ ...row,
-        observation: row.local?.smartAccount ? undefined : this.observations.get(row.hash),
+        observation: this.observations.has(row.hash) ? row.observation : undefined,
         retainedObservation: this.retainedObservations.get(row.hash),
       })), this.scope) : new Map<string, 'replaced'>();
     const withReplacement = (row: ActivityRow): ActivityRow => ({ ...row,
@@ -930,7 +963,12 @@ export class NativeActivity {
     // Pending explorer rows are presentation only. Keep them out of the
     // block frontier, persisted candidates and nonce/replacement projections.
     for (const row of this.pendingRows) {
-      if (records.has(row.hash) || this.indexed.has(row.hash) || byHash.has(row.hash)) continue;
+      // A cached hash locates a transaction but cannot attest to its placement.
+      // Keep stronger observations and rows filtered by nonce selection intact.
+      const current = byHash.get(row.hash);
+      const cachedOnly = current?.candidate && !current.indexed && !current.local &&
+        !current.observation && !current.retainedObservation && !current.orphanedPlacement;
+      if (this.indexed.has(row.hash) || (!cachedOnly && (records.has(row.hash) || current))) continue;
       byHash.set(row.hash, {
         ...row,
         observation: this.observations.get(row.hash),
@@ -1057,6 +1095,8 @@ export class NativeActivity {
         const observation = await this.receipts.read(hash, scope.address, signal, guard, scope.network, this.receiptScope(scope, generation));
         guard();
         if (observation) {
+          // A token-only hint must not reappear during a later receipt retry.
+          if (observation.partialFrame) this.partialFrames.add(hash);
           this.observations.set(hash, {
             ...observation,
             events: observation.events.map((event) => ({

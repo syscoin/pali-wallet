@@ -1,15 +1,14 @@
 import { Form, Input } from 'antd';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { WALLET_PASSWORD_PATTERN } from '../../shared/passwordPolicy';
+import {
+  isStrongWalletPassword,
+  WALLET_PASSWORD_PATTERN,
+} from '../../shared/passwordPolicy';
 import { Button } from 'components/index';
 import { OnboardingLayout } from 'components/Layout/OnboardingLayout';
 import { generateMemorablePassword } from 'utils/memorablePassword';
-
-type FormErrors = {
-  [key: string]: string;
-};
 
 interface IPasswordForm {
   onSubmit: (data: any) => any;
@@ -19,37 +18,20 @@ export const PasswordForm: React.FC<IPasswordForm> = ({ onSubmit }) => {
   const { t } = useTranslation();
 
   const [form] = Form.useForm();
-  const [formErrors, setFormErrors] = useState<FormErrors>({
-    password: '',
-    repassword: '',
-  });
+  const [canSubmit, setCanSubmit] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const submitting = useRef(false);
   const [submitFailed, setSubmitFailed] = useState(false);
   const [generationFailed, setGenerationFailed] = useState(false);
 
-  const buttonIsValidStyle = useMemo(
-    () =>
-      Object.keys(formErrors).length > 0 || !form.getFieldValue('password')
-        ? 'opacity-60'
-        : 'opacity-100',
-    [formErrors, form]
-  );
-
-  const onValuesChange = useCallback(() => {
+  const onValuesChange = () => {
     setGenerationFailed(false);
-    form
-      .validateFields()
-      .then(() => setFormErrors({}))
-      .catch((errors) => {
-        setFormErrors(
-          errors.errorFields.reduce((acc, current) => {
-            acc[current.name[0]] = current.errors[0];
-            return acc;
-          }, {})
-        );
-      });
-  }, []);
+    const password = form.getFieldValue('password');
+    setCanSubmit(
+      isStrongWalletPassword(password) &&
+        form.getFieldValue('repassword') === password
+    );
+  };
 
   const suggestPassword = () => {
     if (submitting.current) return;
@@ -178,9 +160,9 @@ export const PasswordForm: React.FC<IPasswordForm> = ({ onSubmit }) => {
           <Button
             type="submit"
             id="create-password-action"
-            disabled={Object.keys(formErrors).length > 0}
+            disabled={!canSubmit}
             useDefaultWidth={false}
-            className={`${buttonIsValidStyle} bg-brand-deepPink100 w-full h-10 text-bkg-1 text-base font-base font-medium rounded-2xl`}
+            className="bg-brand-deepPink100 w-full h-10 text-bkg-1 text-base font-base font-medium rounded-2xl"
             loading={isLoading}
           >
             {t('buttons.next')}

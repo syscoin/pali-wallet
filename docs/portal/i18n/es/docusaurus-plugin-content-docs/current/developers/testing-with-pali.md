@@ -12,8 +12,6 @@ La dapp de prueba de Syscoin está alojada en:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Incluye `wallet_prepareSmartAccount`, `wallet_sendCalls`, generación de lotes de allowance ERC-20 y solicitudes comunes de billetera.
-
 ## Dapp de prueba local
 
 Si necesitas probar cambios no publicados:
@@ -36,11 +34,10 @@ yarn dev:chrome
 
 Luego carga `build/chrome` mediante la página de desarrollo de extensiones del navegador.
 
-## Pruebas de cuentas inteligentes
+## Solicitudes EVM
 
-1. Conecta Pali mediante el selector de proveedor predeterminado.
-2. Crea una cuenta inteligente o recupera una existente.
-3. Despliega y financia la cuenta si la prueba lo requiere.
-4. Construye un approve ERC-20 más un lote `transferFrom`.
-5. Envía el lote con `wallet_sendCalls`.
-6. Revisa las llamadas decodificadas y confirma el lote completo una vez en Pali.
+En Ethereum (1) y NEVM (57 o 5700), un sitio conectado puede pedir a una cuenta normal que envíe una transacción o firme un mensaje. Revisa cada solicitud por separado. En zkSYS (5757 y 57057), Pali rechaza las solicitudes de las dapps para firmar mensajes o transacciones y para retransmitir transacciones firmadas.
+
+Usa `eth_sendTransaction` para una transacción, `personal_sign` para un mensaje y `eth_signTypedData_v4` para datos estructurados. Debes confirmar por separado la autorización del token y la transferencia a través del puente.
+
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

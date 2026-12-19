@@ -5,24 +5,20 @@ slug: /
 
 Pali es una billetera de extensión de navegador para personas y aplicaciones que necesitan acceso a blockchains basadas en cuentas y basadas en UTXO desde una sola capa de seguridad.
 
-Para dapps EVM, Pali expone un proveedor `window.ethereum` compatible con MetaMask, con solicitudes EIP-1193, descubrimiento EIP-6963, permisos de cuenta, cambio de cadena, firmas, transacciones y llamadas por lotes. Para aplicaciones Syscoin UTXO y de estilo Bitcoin, Pali expone `window.pali` con métodos de cuenta, xpub, dirección de cambio, firma PSBT, transacciones y activos.
-
-Las dapps pueden solicitar la creación de una cuenta inteligente con `wallet_prepareSmartAccount`.
-
-Lo que hace diferente a Pali es la combinación: una sola extensión para flujos EVM y Syscoin UTXO, rutas de lectura rápidas con fallbacks de Multicall3 y RPC por lotes, cuentas normales y cuentas inteligentes modulares, estándares compatibles con MetaMask para dapps, y un modelo de seguridad de autocustodia donde las firmas, la recuperación y la política de cuenta se aplican mediante aprobaciones del usuario y módulos on-chain en lugar de un servidor de Pali. Consulta [¿Qué es Pali?](./start-here/what-is-pali.md) para ver el panorama completo.
+Conecta un sitio, cambia de red y consulta saldos o recibos con `window.ethereum`.
 
 ## Elige tu camino
 
 - **Usuarios** deben comenzar con [Primeros pasos](./users/getting-started.md).
 - **Desarrolladores EVM** deben comenzar con [Descubrimiento de proveedor](./developers/provider-discovery.md) y [Resumen de la API EVM](./evm-api/overview.md).
 - **Desarrolladores UTXO y Syscoin** deben comenzar con [Resumen de la API UTXO y Syscoin](./utxo-syscoin-api/overview.md).
-- [Cuentas inteligentes](./passkeys-institutions/overview.md)
+- [Frames y avisos de guardianes](./users/frames-and-guardians.md)
 
 ## Superficies de proveedor
 
 | Proveedor | Familia de cadena | Uso principal |
 | --- | --- | --- |
-| `window.ethereum` | EVM | Integraciones de dapp compatibles con MetaMask, firmas, transacciones, permisos y lotes EIP-5792. |
+| `window.ethereum` | EVM | Acceso a cuentas, permisos y selección de red |
 | `window.pali` | UTXO / Syscoin | Cuentas Syscoin UTXO, firma PSBT, flujos de xpub/dirección de cambio y helpers de activos. |
 
 ## Modelo de seguridad importante

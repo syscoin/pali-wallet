@@ -1,24 +1,10 @@
-import {
-  expect,
-  test,
-  chromium,
-  type Request,
-  type Route,
-} from '@playwright/test';
-import { Interface, keccak256, parseEther, Transaction } from 'ethers';
+import { expect, test, type Request, type Route } from '@playwright/test';
+import { Interface, keccak256, Transaction } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 
-import en from '../../source/assets/locales/en.json';
-import { getSmartAccountUserOpRequiredPrefund } from '../../source/utils/smartAccount/account';
 import {
-  getPaliEntryPointAddress,
-  paliEntryPointInterface,
-} from '../../source/utils/smartAccount/contracts';
-import {
-  getPaliCanonicalEntryPointAddress,
   getPaliInfrastructureContracts,
-  getZkSysGasTankAddress,
   PALI_CREATE2_DEPLOYER_ADDRESS,
 } from '../../source/utils/smartAccount/deployment';
 import officialDeploymentContracts from '../../tests/fixtures/officialDeploymentContracts.json';
@@ -30,20 +16,14 @@ import {
   assertRpcTrafficBudget,
   countRpcTraffic,
 } from '../harness/rpcTrafficBudget';
-import { runSmartAccountCancellationJourney } from '../harness/smartAccountCancellationJourney';
-import { observeSmartAccountFeeDiagnostics } from '../harness/smartAccountFeeDiagnostics';
 import {
   startLocalChains,
   localRpc,
   LOCAL_CHAINS,
   TEST_DAPP_MNEMONIC,
   extensionEvidence,
-} from '../harness/testDappConformance';
-import {
   approve,
-  approveSmartAccountFeeReview,
   startRequest,
-  providerRequest,
 } from '../harness/testDappConformance';
 import { startUtxoFixtureServer } from '../harness/utxoFixture';
 
@@ -51,14 +31,9 @@ import { startUtxoFixtureServer } from '../harness/utxoFixture';
 // are disposable loopback fixtures. The launch proxy blocks other RPC traffic.
 // PALI_RPC_EXTENDED=1 adds ERC20/ERC721 and dapp approvals.
 // PALI_RPC_ERC1155=1 adds ERC1155 wallet/dapp transfers to the extended run.
-// PALI_RPC_CANCELLATION=1 adds nonce revocation, independent replay and restart controls after traffic checks.
-// PALI_RPC_GAS_TANK=1 adds synthetic creditOf coverage on local chain 57057.
-// PALI_RPC_PREFUND=1 registers an unfunded account through two real transactions.
 // PALI_RPC_NO_MULTICALL=1 and PALI_RPC_REJECT_BATCH=1 qualify fallback readers.
-// Deployed Smart-send limits allow one separately checked final estimate of signed execution.
-// PALI_RPC_REFERENCE=1 disables this cap for historical-artifact comparisons.
 test('RPC budget and receipts for local wallet transfers', async () => {
-  test.setTimeout(process.env.PALI_RPC_CANCELLATION === '1' ? 360000 : 240000);
+  test.setTimeout(240000);
   const responseDelayMs = Number(process.env.PALI_RPC_RESPONSE_DELAY_MS || 0);
   if (
     !Number.isSafeInteger(responseDelayMs) ||
@@ -67,8 +42,6 @@ test('RPC budget and receipts for local wallet transfers', async () => {
   )
     throw new Error('Invalid RPC response delay');
   const old = { ...E2E_CONFIG };
-  const gasTank = process.env.PALI_RPC_GAS_TANK === '1';
-  const prefund = process.env.PALI_RPC_PREFUND === '1';
   const includeErc1155 =
     process.env.PALI_RPC_EXTENDED === '1' &&
     process.env.PALI_RPC_ERC1155 === '1';
@@ -79,13 +52,9 @@ test('RPC budget and receipts for local wallet transfers', async () => {
     'function safeTransferFrom(address from,address to,uint256 id,uint256 amount,bytes data)',
   ]);
   let multiToken: string | undefined;
-  if (gasTank && prefund)
-    throw new Error('Prefund and gas-tank cases require separate runs');
-  const chain = gasTank
-    ? { ...LOCAL_CHAINS[0], chainId: 57057, hexId: '0xdee1' }
-    : LOCAL_CHAINS[0];
-  const networkLabel = gasTank ? 'zkTanenbaum' : `Pali Local ${chain.chainId}`;
-  const currency = gasTank ? 'TSYS' : 'ETH';
+  const chain = LOCAL_CHAINS[0];
+  const networkLabel = chain.label;
+  const currency = 'TSYS';
   const stop = await startLocalChains([chain]);
   const fence = await startUtxoFixtureServer();
   const dapp =
@@ -98,13 +67,8 @@ test('RPC budget and receipts for local wallet transfers', async () => {
     setup: [],
     diagnostics: [],
     responseDelayMs,
-    prefund,
-    gasTank: gasTank
-      ? 'Synthetic constant creditOf on Anvil. Native fee charging remains Anvil, without zkSYS bootloader debit.'
-      : false,
   };
   let wallet: PaliWallet | undefined;
-  const originalLaunch = chromium.launchPersistentContext;
   let phase = 'setup';
   const mark = (next: string) => {
     phase = next;
@@ -168,22 +132,14 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       seedPhrase: TEST_DAPP_MNEMONIC,
       password: 'DisposableRpcCount!2026',
       chainId: chain.chainId,
-      rpcUrl: chain.url,
+      rpcUrl: chain.origin,
       networkLabel,
     });
-    chromium.launchPersistentContext = (profile, options) =>
-      originalLaunch.call(chromium, profile, {
-        ...options,
-        ignoreHTTPSErrors: true,
-        args: [...(options?.args || []), '--ignore-certificate-errors'],
-      });
     wallet = await PaliWallet.launch('rpc-request-budget', {
       offlineHttpProxy: fence.url,
       recordVideo: false,
       viewport: { width: 400, height: 620 },
     });
-    await observeSmartAccountFeeDiagnostics(wallet.context);
-    chromium.launchPersistentContext = originalLaunch;
     const observations = new Map<Request, any>();
     const bodies: Promise<void>[] = [];
     const fixtureResponseBytes = new WeakMap<Request, number>();
@@ -196,8 +152,7 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       });
     };
     wallet.context.on('request', (request) => {
-      if (request.url() !== chain.url && request.url() !== chain.url + '/')
-        return;
+      if (new URL(request.url()).origin !== chain.origin) return;
       const text = request.postData();
       if (!text) return;
       try {
@@ -282,7 +237,7 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       if (url.origin === fence.url && request.method() === 'GET')
         return route.continue();
       if (
-        url.origin === chain.url &&
+        url.origin === chain.origin &&
         request.method() === 'POST' &&
         url.pathname === '/'
       ) {
@@ -315,42 +270,6 @@ test('RPC budget and receipts for local wallet transfers', async () => {
                 row.method,
                 row.params || []
               );
-              if (
-                phase === 'cancellation:payer-budget-refused' &&
-                row.method === 'eth_estimateGas' &&
-                row.params?.[0]?.to?.toLowerCase() ===
-                  getPaliEntryPointAddress(chain.chainId).toLowerCase() &&
-                row.params[0].data?.startsWith(
-                  paliEntryPointInterface.getFunction('handleOps')!.selector
-                )
-              ) {
-                const [operations] = paliEntryPointInterface.decodeFunctionData(
-                  'handleOps',
-                  row.params[0].data
-                );
-                if (
-                  operations.length === 1 &&
-                  operations[0].sender.toLowerCase() ===
-                    output.account.toLowerCase() &&
-                  operations[0].signature !== '0x'
-                )
-                  return { jsonrpc: '2.0', id: row.id, result: '0x2dc6c0' };
-              }
-              if (row.method === 'eth_simulateV1') {
-                // Anvil executes the supplied state but omits its canonical parent
-                // and returns the parent number. Normalize only these test metadata fields.
-                const parent = await localRpc(
-                  chain.url,
-                  'eth_getBlockByNumber',
-                  [row.params[1], false]
-                );
-                if (result.length === 1 && parent) {
-                  result[0].parentHash = parent.hash;
-                  result[0].number = `0x${(
-                    BigInt(parent.number) + BigInt(1)
-                  ).toString(16)}`;
-                }
-              }
               return { jsonrpc: '2.0', id: row.id, result };
             } catch (error) {
               let rpcError: any;
@@ -402,91 +321,47 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       return route.abort('blockedbyclient');
     };
     await wallet.context.route('**/*', routeLocalNetwork);
-    const [payer, recipient] = await wallet.step(
-      'deploy local infrastructure fixtures',
-      async () => {
-        const [payer, recipient] = await localRpc(chain.url, 'eth_accounts');
-        for (const item of getPaliInfrastructureContracts()) {
-          if (
-            !item.deployCalldata ||
-            (item.id === 'multicall3' &&
-              process.env.PALI_RPC_NO_MULTICALL === '1')
-          )
-            continue;
-          const hash = await localRpc(chain.url, 'eth_sendTransaction', [
-            {
-              from: payer,
-              to: PALI_CREATE2_DEPLOYER_ADDRESS,
-              data: item.deployCalldata,
-              gas: '0x1c9c380',
-            },
-          ]);
-          await receipt(hash);
-          output.setup.push({
-            id: item.id,
-            address: item.address,
-            runtimeHash: keccak256(
-              await localRpc(chain.url, 'eth_getCode', [item.address, 'latest'])
-            ),
-          });
-        }
-        if (gasTank) {
-          // Return the synthetic credit amount for creditOf. This qualifies
-          // Pali's coverage/read path, while Anvil charges the outer EOA gas.
-          const credit = BigInt('1000000000000000000000000000000');
-          const runtime =
-            '0x7f' + credit.toString(16).padStart(64, '0') + '60005260206000f3';
-          const address = getZkSysGasTankAddress(chain.chainId)!;
-          await localRpc(chain.url, 'anvil_setCode', [address, runtime]);
-          output.setup.push({
-            id: 'synthetic-gas-tank-credit',
-            address,
-            runtimeHash: keccak256(runtime),
-            credit: credit.toString(),
-          });
-        }
-        return [payer, recipient] as const;
-      }
+    const [account, recipient, payer] = await localRpc(
+      chain.url,
+      'eth_accounts'
     );
+    await wallet.step('deploy local Multicall3 fixture', async () => {
+      for (const item of getPaliInfrastructureContracts()) {
+        if (
+          item.id !== 'multicall3' ||
+          !item.deployCalldata ||
+          process.env.PALI_RPC_NO_MULTICALL === '1'
+        )
+          continue;
+        const hash = await localRpc(chain.url, 'eth_sendTransaction', [
+          {
+            from: payer,
+            to: PALI_CREATE2_DEPLOYER_ADDRESS,
+            data: item.deployCalldata,
+            gas: '0x1c9c380',
+          },
+        ]);
+        await receipt(hash);
+        output.setup.push({
+          id: item.id,
+          address: item.address,
+          runtimeHash: keccak256(
+            await localRpc(chain.url, 'eth_getCode', [item.address, 'latest'])
+          ),
+        });
+      }
+    });
     await wallet.step('import disposable wallet', () =>
       wallet!.importSeedAndCreatePassword()
     );
     const page = wallet.page;
     await wallet.step('configure local network', async () => {
-      if (gasTank) {
-        await wallet.gotoRoute('#/settings/networks/edit');
-        await page
-          .locator('li')
-          .filter({ hasText: `Chain ${chain.chainId}` })
-          .getByRole('button', { name: /^Edit:/ })
-          .click();
-      } else await wallet!.gotoRoute('#/settings/networks/custom-rpc');
-      if (!gasTank) {
-        await page
-          .getByRole('combobox', { name: 'Label', exact: true })
-          .fill(networkLabel);
-        await page.locator('#rpc_chainId').fill(String(chain.chainId));
-        await page.getByPlaceholder('Symbol', { exact: true }).fill(currency);
-      }
-      await page.locator('#rpc_url').fill(chain.url);
-      await page.locator('#rpc_apiUrl').fill('');
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(page).not.toHaveURL(/custom-rpc/);
-      await wallet.switchNetwork(networkLabel, 'EVM');
-    });
-    await wallet.step('create and fund smart account', async () => {
-      await wallet!.gotoRoute('#/settings/account/new');
-      await page.getByRole('button', { name: /create smart account/i }).click();
-      await expect(page.getByRole('button', { name: /^ok$/i })).toBeVisible();
-      await page.getByRole('button', { name: /^ok$/i }).click();
-      await wallet.ensureOnHome();
-      await page.locator('#general-settings-button').click();
-      await page.locator('[id^="account-SmartAccount"]').first().click();
-      const account = await wallet!.getActiveAccountAddress();
+      await wallet!.switchNetwork(chain.label, 'EVM');
+      expect((await wallet!.getActiveAccountAddress()).toLowerCase()).toBe(
+        account.toLowerCase()
+      );
       output.account = account;
       if (includeErc1155) {
-        // Fund the counterfactual address before deployment. The pinned
-        // account implementation does not install an ERC1155 receiver.
         const deployed = await receipt(
           await localRpc(chain.url, 'eth_sendTransaction', [
             { from: payer, data: erc1155.bytecode, gas: '0x989680' },
@@ -509,197 +384,7 @@ test('RPC budget and receipts for local wallet transfers', async () => {
           ])
         );
       }
-      if (prefund) {
-        expect(
-          BigInt(
-            await localRpc(chain.url, 'eth_getBalance', [account, 'latest'])
-          )
-        ).toBe(BigInt(0));
-        expect(
-          await localRpc(chain.url, 'eth_getCode', [account, 'latest'])
-        ).toBe('0x');
-        mark('prefund:review');
-        await wallet.gotoRoute('#/settings/account/smart-account-policy');
-        const register = page.getByRole('button', {
-          name: 'Register account',
-          exact: true,
-        });
-        await expect(register).toBeEnabled();
-        const before = output.broadcasts.length;
-        mark('prefund:confirm');
-        await register.click();
-        let reviewed:
-          | {
-              accountFee: bigint;
-              deposit: bigint;
-              depositFee: bigint;
-              payerFee: bigint;
-            }
-          | undefined;
-        if (process.env.PALI_RPC_REFERENCE) {
-          // Historical artifacts review each payer envelope after signing.
-          await approveSmartAccountFeeReview(page, {
-            kind: 'entry-point',
-            account,
-            payer: account,
-            chainId: chain.chainId,
-            symbol: currency,
-          });
-          for (let envelope = 0; envelope < 2; envelope++)
-            await approveSmartAccountFeeReview(page, {
-              kind: 'payer',
-              account,
-              payer,
-              chainId: chain.chainId,
-              symbol: currency,
-            });
-        } else {
-          const dialog = page.getByRole('dialog').filter({
-            has: page.getByRole('heading', {
-              name: en.settings.smartAccountFeeReviewTitle,
-              exact: true,
-            }),
-          });
-          await expect(dialog).toBeVisible({ timeout: 30000 });
-          const value = (label: string) =>
-            dialog
-              .getByText(label, { exact: true })
-              .locator('..')
-              .locator('dd');
-          const amount = async (label: string) => {
-            const text = (await value(label).innerText()).trim();
-            const [units, symbol] = text.split(' ');
-            expect(symbol).toBe(currency);
-            return parseEther(units);
-          };
-          await expect(
-            value(en.settings.smartAccountFeeReviewSelectedAccount)
-          ).toHaveText(account, { ignoreCase: true });
-          await expect(value(en.smartAccountHub.accountAddress)).toHaveText(
-            account,
-            { ignoreCase: true }
-          );
-          await expect(value(en.nftDetails.network)).toHaveText(
-            String(chain.chainId)
-          );
-          await expect(
-            dialog
-              .getByText(en.transactions.feePayer, { exact: true })
-              .locator('..')
-              .getByText(new RegExp('^' + payer + '$', 'i'))
-          ).toBeVisible();
-          reviewed = {
-            accountFee: await amount(en.send.smartAccountMaxFee),
-            payerFee: await amount(en.transactions.replay.maximumFee),
-            deposit: await amount(
-              en.transactions.smartAccountCancelMaximumDeposit
-            ),
-            depositFee: await amount(
-              en.transactions.smartAccountCancelMaximumDepositFee
-            ),
-          };
-          expect(output.broadcasts.length).toBe(before);
-          await dialog
-            .getByRole('button', { name: 'Confirm', exact: true })
-            .click();
-        }
-        await expect
-          .poll(() => output.broadcasts.length, { timeout: 45000 })
-          .toBe(before + 2);
-        const transactions = output.broadcasts.slice(before);
-        const fundingReceipt = await receipt(transactions[0].hash);
-        const operationReceipt = await receipt(transactions[1].hash);
-        const funding = await localRpc(chain.url, 'eth_getTransactionByHash', [
-          transactions[0].hash,
-        ]);
-        const operation = await localRpc(
-          chain.url,
-          'eth_getTransactionByHash',
-          [transactions[1].hash]
-        );
-        expect(funding.to.toLowerCase()).toBe(account.toLowerCase());
-        expect(funding.from.toLowerCase()).toBe(payer.toLowerCase());
-        expect(operation.from.toLowerCase()).toBe(payer.toLowerCase());
-        expect(BigInt(funding.value)).toBeGreaterThan(BigInt(0));
-        const [operations] = paliEntryPointInterface.decodeFunctionData(
-          'handleOps',
-          operation.input
-        );
-        expect(operations).toHaveLength(1);
-        expect(operations[0].sender.toLowerCase()).toBe(account.toLowerCase());
-        expect(BigInt(funding.value)).toBe(
-          BigInt(getSmartAccountUserOpRequiredPrefund(operations[0]).toString())
-        );
-        if (reviewed) {
-          expect(BigInt(funding.value)).toBe(reviewed.accountFee);
-          expect(BigInt(funding.value)).toBe(reviewed.deposit);
-          const maximumFee = (tx: typeof funding) =>
-            BigInt(tx.gas) * BigInt(tx.maxFeePerGas ?? tx.gasPrice);
-          expect(maximumFee(funding)).toBeLessThanOrEqual(reviewed.depositFee);
-          expect(maximumFee(operation)).toBeLessThanOrEqual(reviewed.payerFee);
-        }
-        expect(BigInt(operation.nonce)).toBe(BigInt(funding.nonce) + BigInt(1));
-        expect(
-          await localRpc(chain.url, 'eth_getCode', [account, 'latest'])
-        ).not.toBe('0x');
-        const userOperationEvents = operationReceipt.logs.flatMap(
-          (log: any) => {
-            try {
-              const event = paliEntryPointInterface.parseLog(log);
-              return event?.name === 'UserOperationEvent' ? [event] : [];
-            } catch {
-              return [];
-            }
-          }
-        );
-        expect(userOperationEvents).toHaveLength(1);
-        expect(userOperationEvents[0].args.sender.toLowerCase()).toBe(
-          account.toLowerCase()
-        );
-        expect(userOperationEvents[0].args.success).toBe(true);
-        output.prefund = {
-          funding,
-          fundingReceipt,
-          operation,
-          operationReceipt,
-        };
-        mark('prefund:complete');
-        await wallet.ensureOnHome();
-        if (!process.env.PALI_RPC_REFERENCE) {
-          // Reloading or switching accounts refreshes history and can hide a
-          // registration that remained pending after the wallet got its receipt.
-          await page.getByText('Activity', { exact: true }).click();
-          await expect(
-            page
-              .locator(`[data-transaction-hash="${operation.hash}"]`)
-              .getByText('Confirmed', { exact: true })
-          ).toBeVisible({ timeout: 15000 });
-        }
-      }
-      await localRpc(chain.url, 'anvil_setBalance', [
-        account,
-        '0xde0b6b3a7640000',
-      ]);
-      await page.reload();
-      await wallet.waitAppReady();
-      await page
-        .getByRole('button', { name: 'GENERAL OPTIONS', exact: true })
-        .click();
-      await page.locator('[id^="account-HDAccount"]').first().click();
-      await page.locator('#general-settings-button').click();
-      await page.locator('[id^="account-SmartAccount"]').first().click();
-      await expect(page.locator('#home-balance')).toHaveText('1');
-      if (prefund) {
-        const registration = page.locator(
-          `[data-transaction-hash="${output.prefund.operation.hash}"]`
-        );
-        await expect(
-          registration.getByText('Confirmed', { exact: true })
-        ).toBeVisible({ timeout: 15000 });
-        await waitForReadSettlement(true);
-      }
     });
-    const account: string = output.account;
     const send = async (
       label: string,
       asset?: { erc1155?: boolean; symbol: string; tokenId?: string }
@@ -749,14 +434,6 @@ test('RPC budget and receipts for local wallet transfers', async () => {
         await page
           .getByRole('button', { name: 'Confirm', exact: true })
           .click();
-        if (process.env.PALI_RPC_REFERENCE && !label.startsWith('eoa-'))
-          await approveSmartAccountFeeReview(page, {
-            kind: 'payer',
-            account,
-            payer,
-            chainId: chain.chainId,
-            symbol: currency,
-          });
         await expect
           .poll(() => output.broadcasts.length, { timeout: 45000 })
           .toBe(before + 1);
@@ -769,36 +446,8 @@ test('RPC budget and receipts for local wallet transfers', async () => {
               await localRpc(chain.url, 'eth_getBalance', [recipient, 'latest'])
             ) - recipientBalance
           ).toBe(BigInt('1000000000000000'));
-        if (gasTank && !label.startsWith('eoa-')) {
-          const transaction = await localRpc(
-            chain.url,
-            'eth_getTransactionByHash',
-            [output.broadcasts.at(-1).hash]
-          );
-          const [operations] = paliEntryPointInterface.decodeFunctionData(
-            'handleOps',
-            transaction.input
-          );
-          expect(operations).toHaveLength(1);
-          expect(operations[0].gasFees).toBe('0x' + '00'.repeat(32));
-          const userOperationEvent = result.logs
-            .map((log: any) => {
-              try {
-                return paliEntryPointInterface.parseLog(log);
-              } catch {
-                return null;
-              }
-            })
-            .find((event: any) => event?.name === 'UserOperationEvent');
-          expect(userOperationEvent?.args.success).toBe(true);
-        }
+        expect(result.from.toLowerCase()).toBe(account.toLowerCase());
         await expect(page).toHaveURL(/#\/home$/, { timeout: 20000 });
-        await expect(
-          page.getByRole('heading', {
-            name: en.settings.smartAccountFeeReviewTitle,
-            exact: true,
-          })
-        ).toHaveCount(0);
         mark(label + ':home');
         await expect(page.getByText('Pending', { exact: true })).toHaveCount(
           0,
@@ -809,20 +458,9 @@ test('RPC budget and receipts for local wallet transfers', async () => {
         await expect(
           page.getByText('Confirmed', { exact: true }).first()
         ).toBeVisible({ timeout: 15000 });
-        await waitForReadSettlement(true);
+        await waitForWalletReceipt(result.transactionHash);
       });
-    await send('deployment');
-    await wallet.step(
-      'observe completed deployment before warm send',
-      async () => {
-        // Let the normal receipt tracker settle the first operation, so its
-        // separate confirmation poll cannot inflate the warm-send budget.
-        await expect(
-          page.getByText('Confirmed', { exact: true }).first()
-        ).toBeVisible({ timeout: 15000 });
-        await waitForReadSettlement();
-      }
-    );
+    await send('native');
     await send('warm');
     if (process.env.PALI_RPC_EXTENDED === '1') {
       const erc20 = officialDeploymentContracts.contracts.erc20;
@@ -847,16 +485,16 @@ test('RPC budget and receipts for local wallet transfers', async () => {
         'deploy and fund token fixtures',
         async () => {
           mark('asset-fixture');
-          const token = await deployToken(
+          const fungible = await deployToken(
             erc20.bytecode +
               erc20Abi.encodeDeploy([1000, 'TST', 4, 'TST']).slice(2)
           );
-          const nft = await deployToken(erc721.bytecode);
+          const collection = await deployToken(erc721.bytecode);
           await receipt(
             await localRpc(chain.url, 'eth_sendTransaction', [
               {
                 from: payer,
-                to: token,
+                to: fungible,
                 data: erc20Abi.encodeFunctionData('transfer', [
                   account,
                   100000,
@@ -869,7 +507,7 @@ test('RPC budget and receipts for local wallet transfers', async () => {
             await localRpc(chain.url, 'eth_sendTransaction', [
               {
                 from: payer,
-                to: nft,
+                to: collection,
                 data: erc721Abi.encodeFunctionData('mintNFTs', [2]),
                 gas: '0xf4240',
               },
@@ -880,7 +518,7 @@ test('RPC budget and receipts for local wallet transfers', async () => {
               await localRpc(chain.url, 'eth_sendTransaction', [
                 {
                   from: payer,
-                  to: nft,
+                  to: collection,
                   data: erc721Abi.encodeFunctionData('transferFrom', [
                     payer,
                     account,
@@ -890,8 +528,8 @@ test('RPC budget and receipts for local wallet transfers', async () => {
                 },
               ])
             );
-          output.assets = { token, nft, multiToken };
-          return { token, nft };
+          output.assets = { token: fungible, nft: collection, multiToken };
+          return { token: fungible, nft: collection };
         }
       );
       const importAsset = async (
@@ -914,42 +552,36 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       await importAsset(token, 'TST');
       await importAsset(nft, 'TDN');
       await send('erc20', { symbol: 'TST' });
-      await wallet.step(
-        'verify smart-account ERC20 recipient balance',
-        async () => {
-          expect(
-            BigInt(
+      await wallet.step('verify ERC20 recipient balance', async () => {
+        expect(
+          BigInt(
+            await localRpc(chain.url, 'eth_call', [
+              {
+                to: token,
+                data: erc20Abi.encodeFunctionData('balanceOf', [recipient]),
+              },
+              'latest',
+            ])
+          )
+        ).toBe(BigInt(10000));
+      });
+      await send('erc721', { symbol: 'TDN', tokenId: '1' });
+      await wallet.step('verify NFT recipient ownership', async () => {
+        expect(
+          erc721Abi
+            .decodeFunctionResult(
+              'ownerOf',
               await localRpc(chain.url, 'eth_call', [
                 {
-                  to: token,
-                  data: erc20Abi.encodeFunctionData('balanceOf', [recipient]),
+                  to: nft,
+                  data: erc721Abi.encodeFunctionData('ownerOf', [1]),
                 },
                 'latest',
               ])
-            )
-          ).toBe(BigInt(10000));
-        }
-      );
-      await send('erc721', { symbol: 'TDN', tokenId: '1' });
-      await wallet.step(
-        'verify smart-account NFT recipient ownership',
-        async () => {
-          expect(
-            erc721Abi
-              .decodeFunctionResult(
-                'ownerOf',
-                await localRpc(chain.url, 'eth_call', [
-                  {
-                    to: nft,
-                    data: erc721Abi.encodeFunctionData('ownerOf', [1]),
-                  },
-                  'latest',
-                ])
-              )[0]
-              .toLowerCase()
-          ).toBe(recipient.toLowerCase());
-        }
-      );
+            )[0]
+            .toLowerCase()
+        ).toBe(recipient.toLowerCase());
+      });
       const assertErc1155Balance = async (expected: bigint) => {
         const raw = await localRpc(chain.url, 'eth_call', [
           {
@@ -997,24 +629,24 @@ test('RPC budget and receipts for local wallet transfers', async () => {
         });
       });
       const app = await wallet.step(
-        'connect smart account to dapp',
+        'connect wallet to dapp',
         async (capture) => {
           await page.goto('about:blank');
-          const app = await wallet.context.newPage();
-          await app.goto(dapp!.url);
-          await app.waitForFunction(() =>
+          const site = await wallet.context.newPage();
+          await site.goto(dapp!.url);
+          await site.waitForFunction(() =>
             Boolean((window as any).__paliConformanceProvider)
           );
           const connection = await approve(
             wallet.context,
-            app,
-            await startRequest(app, 'eth_requestAccounts'),
+            site,
+            await startRequest(site, 'eth_requestAccounts'),
             capture
           );
           expect(connection.result[0].toLowerCase()).toBe(
             account.toLowerCase()
           );
-          return app;
+          return site;
         }
       );
       await wallet.step(
@@ -1094,13 +726,25 @@ test('RPC budget and receipts for local wallet transfers', async () => {
             mark(label + ':confirm');
           });
           mark(label + ':acknowledged');
-          output[label + ':receipt'] = await receipt(sent.result);
+          expect(sent.result).toBe(output.broadcasts.at(-1).hash);
+          const result = await receipt(sent.result);
+          output[label + ':receipt'] = result;
+          expect(result.from.toLowerCase()).toBe(account.toLowerCase());
+          expect(result.to.toLowerCase()).toBe(request.to.toLowerCase());
           await waitForWalletReceipt(sent.result);
         });
+      const prior = BigInt(
+        await localRpc(chain.url, 'eth_getBalance', [recipient, 'latest'])
+      );
       await dappSend('dapp-native', {
         to: recipient,
         value: '0x38d7ea4c68000',
       });
+      expect(
+        BigInt(
+          await localRpc(chain.url, 'eth_getBalance', [recipient, 'latest'])
+        ) - prior
+      ).toBe(BigInt('1000000000000000'));
       await dappSend('dapp-erc20', {
         to: token,
         data: erc20Abi.encodeFunctionData('transfer', [recipient, 10000]),
@@ -1158,474 +802,164 @@ test('RPC budget and receipts for local wallet transfers', async () => {
           ).toBe(recipient.toLowerCase());
         }
       );
-      await wallet.step(
-        'return from dapp and select software account',
-        async () => {
-          mark('account-switch');
-          await app.close();
-          await wallet.gotoRoute('#/home');
-          const options = page.getByRole('button', {
-            name: 'GENERAL OPTIONS',
-            exact: true,
-          });
-          await options.click();
-          await page.locator('[id^="account-HDAccount"]').first().click();
-          if ((await options.getAttribute('aria-expanded')) === 'true')
-            await page.keyboard.press('Escape');
-          await expect(options).toHaveAttribute('aria-expanded', 'false');
-          expect((await wallet.getActiveAccountAddress()).toLowerCase()).toBe(
-            payer.toLowerCase()
-          );
-          await waitForReadSettlement();
-        }
-      );
-      await send('eoa-native');
-      await importAsset(token, 'TST');
-      await send('eoa-erc20', { symbol: 'TST' });
-      await wallet.step(
-        'verify software-account ERC20 recipient balance',
-        async () => {
-          expect(
-            BigInt(
-              await localRpc(chain.url, 'eth_call', [
-                {
-                  to: token,
-                  data: erc20Abi.encodeFunctionData('balanceOf', [recipient]),
-                },
-                'latest',
-              ])
-            )
-          ).toBe(BigInt(30000));
-        }
-      );
-      const eoaApp = await wallet.step(
-        'replace dapp connection with software account',
-        async (capture) => {
-          await page.goto('about:blank');
-          const eoaApp = await wallet.context.newPage();
-          await eoaApp.goto(dapp!.url);
-          await eoaApp.waitForFunction(() =>
-            Boolean((window as any).__paliConformanceProvider)
-          );
-          await providerRequest(eoaApp, 'wallet_revokePermissions', [
-            { ['eth_accounts']: {} },
-          ]);
-          const eoaConnection = await approve(
-            wallet.context,
-            eoaApp,
-            await startRequest(eoaApp, 'eth_requestAccounts'),
-            capture
-          );
-          expect(eoaConnection.result[0].toLowerCase()).toBe(
-            payer.toLowerCase()
-          );
-          return eoaApp;
-        }
-      );
-      for (const [label, request] of [
-        ['eoa-dapp-native', { to: recipient, value: '0x38d7ea4c68000' }],
-        [
-          'eoa-dapp-erc20',
-          {
-            to: token,
-            data: erc20Abi.encodeFunctionData('transfer', [recipient, 10000]),
-          },
-        ],
-      ] as const) {
-        await wallet.step(label + ' approval', async (capture) => {
-          mark(label + ':review');
-          const id = await startRequest(eoaApp, 'eth_sendTransaction', [
-            { from: payer, ...request },
-          ]);
-          const sent = await approve(
-            wallet.context,
-            eoaApp,
-            id,
-            async (popup) => {
-              await capture(popup);
-              mark(label + ':confirm');
-            }
-          );
-          mark(label + ':acknowledged');
-          output[label + ':receipt'] = await receipt(sent.result);
-          await waitForWalletReceipt(sent.result);
-        });
-      }
-      await wallet.step(
-        'return home and verify final recipient token balance',
-        async () => {
-          await eoaApp.close();
-          await wallet.gotoRoute('#/home');
-          expect(
-            BigInt(
-              await localRpc(chain.url, 'eth_call', [
-                {
-                  to: token,
-                  data: erc20Abi.encodeFunctionData('balanceOf', [recipient]),
-                },
-                'latest',
-              ])
-            )
-          ).toBe(BigInt(40000));
-        }
-      );
+      await app.close();
+      await wallet.gotoRoute('#/home');
     }
-    if (!process.env.PALI_RPC_REFERENCE) {
-      await wallet.step(
-        'verify RPC methods, HTTP requests and byte budgets',
-        async () => {
-          await Promise.all(bodies);
-          const fallback = Boolean(
-            process.env.PALI_RPC_NO_MULTICALL ||
-              process.env.PALI_RPC_REJECT_BATCH
-          );
-          const limits: Record<string, readonly [number, number]> = fallback
-            ? {
-                deployment: [46, 44],
-                warm: [35, 35],
-                erc20: [41, 41],
-                erc721: [46, 46],
-                'dapp-native': [35, 35],
-                'dapp-erc20': [41, 41],
-                'dapp-erc721': [46, 46],
-                'eoa-native': [22, 22],
-                'eoa-erc20': [28, 28],
-                'eoa-dapp-native': [24, 24],
-                'eoa-dapp-erc20': [24, 24],
-              }
-            : {
-                deployment: [43, 30],
-                warm: [33, 22],
-                erc20: [41, 32],
-                erc721: [46, 40],
-                'dapp-native': [33, 22],
-                'dapp-erc20': [41, 32],
-                'dapp-erc721': [46, 40],
-                'eoa-native': [20, 16],
-                'eoa-erc20': [26, 23],
-                'eoa-dapp-native': [22, 17],
-                'eoa-dapp-erc20': [22, 17],
-              };
-          const reviewLimits: Record<string, readonly [number, number]> =
-            fallback
-              ? {
-                  deployment: [16, 16],
-                  warm: [22, 22],
-                  erc20: [24, 24],
-                  erc721: [25, 25],
-                  'dapp-native': [36, 36],
-                  'dapp-erc20': [40, 40],
-                  'dapp-erc721': [38, 38],
-                  'eoa-native': [12, 12],
-                  'eoa-erc20': [12, 12],
-                  'eoa-dapp-native': [33, 33],
-                  'eoa-dapp-erc20': [40, 39],
-                }
-              : {
-                  deployment: [16, 14],
-                  warm: [12, 11],
-                  erc20: [14, 13],
-                  erc721: [15, 15],
-                  'dapp-native': [26, 25],
-                  'dapp-erc20': [30, 29],
-                  'dapp-erc721': [28, 28],
-                  'eoa-native': [12, 11],
-                  'eoa-erc20': [12, 11],
-                  'eoa-dapp-native': [33, 28],
-                  'eoa-dapp-erc20': [40, 36],
-                };
-          const formLimits: Record<string, readonly [number, number]> = {
-            deployment: [7, 7],
-            warm: [6, 6],
-            erc20: [10, 10],
-            erc721: [20, 20],
-            'eoa-native': [12, 12],
-            'eoa-erc20': [10, 10],
-          };
-          // New families retain their separately measured work envelopes.
-          // Two reads accommodate a receipt/head poll overlapping a phase.
-          if (gasTank) {
-            limits.deployment = fallback ? [38, 38] : [36, 25];
-            limits.warm = fallback ? [38, 38] : [36, 25];
-            reviewLimits.warm = fallback ? [23, 23] : [13, 12];
-          }
-          if (includeErc1155 || prefund)
-            reviewLimits.deployment = prefund
-              ? fallback
-                ? [29, 29]
-                : [29, 18]
-              : fallback
-              ? [24, 24]
-              : [24, 13];
-          if (includeErc1155) {
-            limits.erc1155 = fallback ? [46, 46] : [46, 40];
-            limits['dapp-erc1155'] = limits.erc1155;
-            reviewLimits.erc1155 = fallback ? [25, 25] : [15, 15];
-            reviewLimits['dapp-erc1155'] = fallback ? [43, 43] : [33, 33];
-            formLimits.erc1155 = [8, 8];
-            if (fallback) formLimits['eoa-native'] = [28, 28];
-          }
-          if (prefund) {
-            formLimits.deployment = [10, 10];
-            const finalBroadcast = Math.max(
-              ...output.broadcasts
-                .filter((row: any) => row.phase === 'prefund:confirm')
-                .map((row: any) => row.requestIndex)
-            );
-            const rows = output.requests.filter(
-              (row: any, index: number) =>
-                row.phase === 'prefund:confirm' && index <= finalBroadcast
-            );
-            expect(
-              rows.reduce(
-                (sum: number, row: any) => sum + row.methods.length,
-                0
-              ),
-              'two-transaction prefund RPC methods'
-            ).toBeLessThanOrEqual(80);
-            expect(
-              rows.length,
-              'two-transaction prefund HTTP requests'
-            ).toBeLessThanOrEqual(fallback ? 80 : 68);
-            expect(
-              rows.reduce((sum: number, row: any) => sum + row.requestBytes, 0),
-              'two-transaction prefund request bytes'
-            ).toBeLessThanOrEqual(40 * 1024);
-            expect(
-              rows.reduce(
-                (sum: number, row: any) => sum + row.responseBytes,
-                0
-              ),
-              'two-transaction prefund response bytes'
-            ).toBeLessThanOrEqual(64 * 1024);
-          }
-          if (responseDelayMs > 0) {
-            // At 80 ms per response the real receipt/history poll can overlap
-            // the next action. Keep these measured slow-link envelopes local.
-            formLimits.deployment = [16, 7];
-            formLimits['eoa-native'] = [14, 6];
-            formLimits.erc20 = [18, 18];
-            reviewLimits.deployment = [20, 19];
-            reviewLimits.erc20 = [20, 19];
-            reviewLimits.erc721 = [20, 20];
-            reviewLimits['dapp-native'] = [46, 36];
-            reviewLimits['dapp-erc20'] = [39, 38];
-            reviewLimits['dapp-erc721'] = [42, 42];
-            reviewLimits['eoa-native'] = [41, 33];
-            reviewLimits['eoa-dapp-native'] = [35, 30];
-            reviewLimits['eoa-dapp-erc20'] = [45, 41];
-            limits.erc721 = [56, 50];
-            limits['dapp-erc20'] = [45, 36];
-            limits['eoa-erc20'] = [34, 31];
-            limits['eoa-dapp-erc20'] = [30, 25];
-          }
-          // Pre-authorization payer availability uses two nonce reads in the
-          // existing phase. Scalar-only endpoints need two envelopes.
-          for (const label of Object.keys(reviewLimits)) {
-            if (label.startsWith('eoa-')) continue;
-            const [methods, posts] = reviewLimits[label];
-            reviewLimits[label] = [methods + 2, posts + (fallback ? 2 : 1)];
-          }
-          const labels =
-            process.env.PALI_RPC_EXTENDED === '1'
-              ? Object.keys(limits)
-              : ['deployment', 'warm'];
-          for (const label of labels) {
-            const marker = label + ':confirm';
-            const broadcast = output.broadcasts.find(
-              (entry: any) => entry.phase === marker
-            );
-            expect(broadcast, marker + ' broadcast').toBeDefined();
-            for (const stage of ['form', 'review', 'confirm']) {
-              const phaseName = label + ':' + stage;
-              const rows = output.requests.filter(
-                (request: any, index: number) =>
-                  request.phase === phaseName &&
-                  (stage !== 'confirm' || index <= broadcast.requestIndex)
-              );
-              if (!rows.length && stage !== 'confirm') continue;
-              const [baselineMethods, baselinePosts] =
-                stage === 'confirm'
-                  ? limits[label]!
-                  : stage === 'form'
-                  ? formLimits[label]!
-                  : reviewLimits[label]!;
-              const finalExecutionCheck =
-                stage === 'confirm' &&
-                label !== 'deployment' &&
-                !label.startsWith('eoa-');
-              if (finalExecutionCheck) {
-                const entryPoint = getPaliCanonicalEntryPointAddress(
-                  chain.chainId
-                ).toLowerCase();
-                const simulations = rows.flatMap((row: any) =>
-                  row.methods.flatMap((method: string, index: number) => {
-                    const calls =
-                      row.params[index]?.[0]?.blockStateCalls?.[0]?.calls;
-                    return method === 'eth_simulateV1' &&
-                      calls?.some(
-                        (tx: any) => tx.to?.toLowerCase() === entryPoint
-                      )
-                      ? [row]
-                      : [];
-                  })
-                );
-                expect(
-                  simulations,
-                  phaseName + ' exact signed outer simulation'
-                ).toHaveLength(1);
-                expect(simulations[0].methods).toEqual(['eth_simulateV1']);
-              }
-              // Dapp metadata reads can precede fee preparation by more
-              // than ethers' 250ms cache window on CI. Its fresh fee header is
-              // one extra read, without allowing unrelated RPC work to grow.
-              const freshFeeHeaders =
-                label.startsWith('dapp-') && stage === 'review'
-                  ? rows.filter(
-                      (row: any) =>
-                        row.methods.length === 1 &&
-                        row.methods[0] === 'eth_getBlockByNumber' &&
-                        row.params[0]?.[0] === 'latest' &&
-                        row.params[0]?.[1] === false
-                    )
-                  : [];
-              const feeHeaderAllowance = freshFeeHeaders.length > 1 ? 1 : 0;
-              expect(freshFeeHeaders.length).toBeLessThanOrEqual(2);
-              const methods =
-                baselineMethods +
-                Number(finalExecutionCheck) +
-                feeHeaderAllowance;
-              const posts =
-                baselinePosts +
-                Number(finalExecutionCheck) +
-                feeHeaderAllowance;
-              // The endpoint's 30-second capability expires independently of
-              // the UI stage. Concurrent probes can precede the first refusal.
-              // Keep every refused probe in total traffic.
-              assertRpcCapabilityProbes(rows, phaseName);
-              assertRpcTrafficBudget(
-                rows,
-                {
-                  methods: methods + 4 * 40,
-                  posts: posts + 4,
-                  requestBytes: 32 * 1024,
-                  responseBytes: (stage === 'confirm' ? 128 : 256) * 1024,
-                },
-                phaseName
-              );
-              const work = rows.filter((row: any) => !row.batchCapabilityProbe);
-              expect(
-                work.reduce(
-                  (total: number, row: any) => total + row.methods.length,
-                  0
-                ),
-                phaseName + ' methods'
-              ).toBeLessThanOrEqual(methods);
-              expect(
-                work.length,
-                phaseName + ' HTTP requests'
-              ).toBeLessThanOrEqual(posts);
-              expect(
-                rows.reduce(
-                  (total: number, row: any) => total + row.requestBytes,
-                  0
-                ),
-                phaseName + ' request bytes'
-              ).toBeLessThanOrEqual(32 * 1024);
-              expect(
-                rows.reduce(
-                  (total: number, row: any) => total + row.responseBytes,
-                  0
-                ),
-                phaseName + ' response bytes'
-              ).toBeLessThanOrEqual((stage === 'confirm' ? 128 : 256) * 1024);
-            }
-          }
-        }
-      );
-    }
-    if (!process.env.PALI_RPC_REFERENCE) {
-      await wallet.step('verify whole-journey RPC traffic', async () => {
-        await expect
-          .poll(
-            () =>
-              output.requests.every((row: any) => row.finished !== undefined),
-            { timeout: 10000 }
-          )
-          .toBe(true);
+    await wallet.step(
+      'verify RPC methods, HTTP requests and byte budgets',
+      async () => {
         await Promise.all(bodies);
-        const extended = process.env.PALI_RPC_EXTENDED === '1';
-        const large = extended && includeErc1155;
         const fallback = Boolean(
           process.env.PALI_RPC_NO_MULTICALL || process.env.PALI_RPC_REJECT_BATCH
         );
-        const maximum = prefund
-          ? {
-              methods: 400,
-              posts: 300,
-              requestBytes: 128 * 1024,
-              responseBytes: 1536 * 1024,
-            }
-          : gasTank
-          ? {
-              methods: 320,
-              posts: 260,
-              requestBytes: 96 * 1024,
-              responseBytes: 1536 * 1024,
-            }
-          : large
-          ? {
-              methods: fallback ? 1320 : 1220,
-              posts: fallback ? 1320 : 1000,
-              requestBytes: 384 * 1024,
-              responseBytes: 4 * 1024 * 1024,
-            }
-          : extended
-          ? {
-              methods: 1250,
-              posts: 1250,
-              requestBytes: 384 * 1024,
-              responseBytes: 4 * 1024 * 1024,
-            }
-          : {
-              methods: 350,
-              posts: 310,
-              requestBytes: 96 * 1024,
-              responseBytes: 1536 * 1024,
-            };
-        assertRpcTrafficBudget(output.requests, maximum, 'whole journey');
-        const probes = output.requests.filter(
-          (row: any) => row.batchCapabilityProbe
-        );
-        expect(
-          probes.length,
-          'whole journey capability probes'
-        ).toBeLessThanOrEqual(32);
-        expect(
-          probes.reduce((sum: number, row: any) => sum + row.methods.length, 0),
-          'whole journey capability methods'
-        ).toBeLessThanOrEqual(256);
-        output.totalTraffic = countRpcTraffic(output.requests);
-        output.capabilityProbeTraffic = countRpcTraffic(probes);
-      });
-    }
-    if (process.env.PALI_RPC_CANCELLATION === '1') {
-      const result = await runSmartAccountCancellationJourney({
-        wallet,
-        account,
-        chain,
-        currency,
-        fenceUrl: fence.url,
-        payer,
-        recipient,
-        mark,
-        installRoutes: async (context) => {
-          await context.route('**/*', routeLocalNetwork);
-        },
-      });
-      wallet = result.wallet;
-      output.cancellation = result.evidence;
-    }
+        const limits: Record<string, readonly [number, number]> = {
+          native: fallback ? [22, 22] : [20, 16],
+          warm: fallback ? [22, 22] : [20, 16],
+          erc20: fallback ? [28, 28] : [26, 23],
+          erc721: fallback ? [46, 46] : [46, 40],
+          'dapp-native': fallback ? [24, 24] : [22, 17],
+          'dapp-erc20': fallback ? [24, 24] : [22, 17],
+          'dapp-erc721': fallback ? [46, 46] : [46, 40],
+        };
+        const reviewLimits: typeof limits = {
+          native: fallback ? [12, 12] : [12, 11],
+          warm: fallback ? [12, 12] : [12, 11],
+          erc20: fallback ? [12, 12] : [12, 11],
+          erc721: fallback ? [25, 25] : [15, 15],
+          'dapp-native': fallback ? [33, 33] : [33, 28],
+          'dapp-erc20': fallback ? [40, 39] : [40, 36],
+          'dapp-erc721': fallback ? [38, 38] : [28, 28],
+        };
+        const formLimits: typeof limits = {
+          native: [12, 12],
+          warm: [12, 12],
+          erc20: [10, 10],
+          erc721: [20, 20],
+        };
+        if (includeErc1155) {
+          limits.erc1155 = fallback ? [46, 46] : [46, 40];
+          limits['dapp-erc1155'] = limits.erc1155;
+          reviewLimits.erc1155 = fallback ? [25, 25] : [15, 15];
+          reviewLimits['dapp-erc1155'] = fallback ? [43, 43] : [33, 33];
+          formLimits.erc1155 = [8, 8];
+        }
+        const labels =
+          process.env.PALI_RPC_EXTENDED === '1'
+            ? Object.keys(limits)
+            : ['native', 'warm'];
+        expect(output.broadcasts).toHaveLength(labels.length);
+        for (const label of labels) {
+          const marker = label + ':confirm';
+          const broadcast = output.broadcasts.find(
+            (entry: any) => entry.phase === marker
+          );
+          expect(broadcast, marker + ' broadcast').toBeDefined();
+          for (const stage of ['form', 'review', 'confirm']) {
+            const phaseName = label + ':' + stage;
+            const rows = output.requests.filter(
+              (request: any, index: number) =>
+                request.phase === phaseName &&
+                (stage !== 'confirm' || index <= broadcast.requestIndex)
+            );
+            if (!rows.length && stage !== 'confirm') continue;
+            const [baselineMethods, baselinePosts] =
+              stage === 'confirm'
+                ? limits[label]!
+                : stage === 'form'
+                ? formLimits[label]!
+                : reviewLimits[label]!;
+            // Dapp metadata reads can precede fee preparation by more
+            // than ethers' 250ms cache window on CI. Its fresh fee header is
+            // one extra read, without allowing unrelated RPC work to grow.
+            const freshFeeHeaders =
+              label.startsWith('dapp-') && stage === 'review'
+                ? rows.filter(
+                    (row: any) =>
+                      row.methods.length === 1 &&
+                      row.methods[0] === 'eth_getBlockByNumber' &&
+                      row.params[0]?.[0] === 'latest' &&
+                      row.params[0]?.[1] === false
+                  )
+                : [];
+            const feeHeaderAllowance = freshFeeHeaders.length > 1 ? 1 : 0;
+            expect(freshFeeHeaders.length).toBeLessThanOrEqual(2);
+            const methods = baselineMethods + feeHeaderAllowance;
+            const posts = baselinePosts + feeHeaderAllowance;
+            // The endpoint's 30-second capability expires independently of
+            // the UI stage. Concurrent probes can precede the first refusal.
+            // Keep every refused probe in total traffic.
+            assertRpcCapabilityProbes(rows, phaseName);
+            assertRpcTrafficBudget(
+              rows,
+              {
+                methods: methods + 4 * 40,
+                posts: posts + 4,
+                requestBytes: 32 * 1024,
+                responseBytes: (stage === 'confirm' ? 128 : 256) * 1024,
+              },
+              phaseName
+            );
+            const work = rows.filter((row: any) => !row.batchCapabilityProbe);
+            expect(
+              work.reduce(
+                (total: number, row: any) => total + row.methods.length,
+                0
+              ),
+              phaseName + ' methods'
+            ).toBeLessThanOrEqual(methods);
+            expect(
+              work.length,
+              phaseName + ' HTTP requests'
+            ).toBeLessThanOrEqual(posts);
+            expect(
+              rows.reduce(
+                (total: number, row: any) => total + row.requestBytes,
+                0
+              ),
+              phaseName + ' request bytes'
+            ).toBeLessThanOrEqual(32 * 1024);
+            expect(
+              rows.reduce(
+                (total: number, row: any) => total + row.responseBytes,
+                0
+              ),
+              phaseName + ' response bytes'
+            ).toBeLessThanOrEqual((stage === 'confirm' ? 128 : 256) * 1024);
+          }
+        }
+      }
+    );
+    await wallet.step('verify whole-journey RPC traffic', async () => {
+      await expect
+        .poll(
+          () => output.requests.every((row: any) => row.finished !== undefined),
+          { timeout: 10000 }
+        )
+        .toBe(true);
+      await Promise.all(bodies);
+      const extended = process.env.PALI_RPC_EXTENDED === '1';
+      const expanded = includeErc1155 ? 560 : 450;
+      const maximum = {
+        methods: extended ? expanded : 200,
+        posts: extended ? expanded : 180,
+        requestBytes: 96 * 1024,
+        responseBytes: 1024 * 1024,
+      };
+      assertRpcTrafficBudget(output.requests, maximum, 'whole journey');
+      const probes = output.requests.filter(
+        (row: any) => row.batchCapabilityProbe
+      );
+      expect(
+        probes.length,
+        'whole journey capability probes'
+      ).toBeLessThanOrEqual(32);
+      expect(
+        probes.reduce((sum: number, row: any) => sum + row.methods.length, 0),
+        'whole journey capability methods'
+      ).toBeLessThanOrEqual(256);
+      output.totalTraffic = countRpcTraffic(output.requests);
+      output.capabilityProbeTraffic = countRpcTraffic(probes);
+    });
     await wallet.step('capture final wallet state', async () => {
       await wallet!.page.screenshot({
         path: path.join(E2E_CONFIG.artifactsDir, 'warm-send.png'),
@@ -1633,7 +967,6 @@ test('RPC budget and receipts for local wallet transfers', async () => {
     });
     output.result = 'passed';
   } finally {
-    chromium.launchPersistentContext = originalLaunch;
     output.result ??= 'failed';
     output.phaseCounts = Array.from(
       new Set(output.requests.map((request: any) => request.phase))
@@ -1698,9 +1031,6 @@ test('RPC budget and receipts for local wallet transfers', async () => {
       };
     });
     if (wallet) {
-      output.controllerFees = await wallet.page
-        .evaluate(() => (window as any).__paliSmartAccountFeeDiagnostics ?? [])
-        .catch(() => []);
       output.finalUrl = wallet.page.url();
       output.finalText = await wallet.page
         .locator('body')

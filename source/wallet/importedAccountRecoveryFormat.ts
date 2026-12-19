@@ -69,7 +69,12 @@ export function snapshotImportedRecoveryIdentity(
     slip44: raw.slip44 as number,
     id: raw.id as number,
     address: string(raw.address),
-    xpub: string(raw.xpub),
+    xpub: string(
+      raw.xpub,
+      typeof raw.xpub === 'string' && raw.xpub.startsWith('p2mrw1:')
+        ? 2700
+        : 2048
+    ),
   });
 }
 export const recordId = (identity: ImportedRecoveryIdentity) =>

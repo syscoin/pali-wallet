@@ -20,7 +20,7 @@ test('extension defaults and all eight mobile read identities share one pure reg
     assert.equal(native.symbol, definition.network.currency.toUpperCase());
     assert.match(native.registrationHash, /^0x[0-9a-f]{64}$/);
     if (definition.testnet) assert.match(publicNetwork.name, /testnet/i);
-    assert.equal(nativeSigningEnabled(native.id), true);
+    assert.equal(nativeSigningEnabled(native.id), false);
   }
   assert.equal(new Set(NATIVE_NETWORKS.map((network) => network.registrationHash)).size, 8);
   assert.equal(NATIVE_NETWORKS.some(({ chainId }) => chainId === '57570'), false);

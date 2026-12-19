@@ -13,7 +13,7 @@ never be used with real money.
 ## Quick start
 
 ```bash
-# 1. Build the extension (use the security-patched Node 26.12.1 pinned in .nvmrc)
+# 1. Build the extension (use the security-patched Node 26.15.1 pinned in .nvmrc)
 yarn build:chrome
 
 # 2. Run all journeys (headless)
@@ -138,9 +138,11 @@ Three workflows:
 The visual job runs all 13 committed core-screen golden comparisons against
 `harness/visualFixture.ts`, behind the launch-time deny proxy. It preserves the
 original QA account identity and funded-state layouts, including a confirmed
-synthetic activity row, ordinary UI smart-account creation, fee estimation and
-both infrastructure-readiness states. It never needs a funded public account or
-a healthy public RPC. Network and market values are synthetic; these comparisons
+synthetic activity row and fee estimation. With smart account creation and
+deployment readiness retired, the suite checks the HD account list, the new
+account screen and both valid and invalid drafts in advanced settings. It
+never needs a funded public account or a healthy public RPC. Network and market
+values are synthetic. These comparisons
 are not evidence of live-chain balances, deployed infrastructure or confirmations.
 The existing masks, screenshot thresholds and baseline PNGs remain the visual
 contract. Unknown requests fail closed, writes are refused and asserted absent,
@@ -172,7 +174,7 @@ acknowledgement, atomic multi-key import, encrypted persistence, and recovery
 from a rejected batch using only synthetic keys in the fenced wallet.
 `sentry-management-fees.journey.spec.ts` is a required PR conformance case.
 It uses the pinned Sysnode backend adapter at
-`4312e660cfa9a06a03a398cecf40a87c904bb095` (set `SENTRY_BACKEND_ROOT` to its
+`48d83de0aada29870b15bfda862c34f9271ece4f` (set `SENTRY_BACKEND_ROOT` to its
 absolute checkout path for a local run), real BLS operation signatures from
 Pali, and real Pali fee-input signatures. It verifies those signatures and
 the final serialized transaction through the backend for NEVM add/update/remove.

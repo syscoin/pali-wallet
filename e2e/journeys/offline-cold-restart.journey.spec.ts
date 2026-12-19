@@ -77,7 +77,7 @@ test('offline cold browser restart stays locked and unlocks the same synthetic a
       'import the public synthetic fixture and verify its account',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await sameAccount();
       }
     );

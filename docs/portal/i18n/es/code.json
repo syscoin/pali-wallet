@@ -3,7 +3,7 @@
     "message": "Dapps EVM compatibles con MetaMask"
   },
   "homepage.feature.evm.description": {
-    "message": "Usa las API conocidas EIP-1193, EIP-6963, permisos, firmas, gestión de redes, activos y llamadas por lote mediante window.ethereum."
+    "message": "Conecta un sitio, cambia de red y consulta saldos o recibos con window.ethereum."
   },
   "homepage.feature.utxo.title": {
     "message": "Dapps UTXO y Syscoin"
@@ -11,17 +11,11 @@
   "homepage.feature.utxo.description": {
     "message": "Usa window.pali para cuentas UTXO de Syscoin, firma PSBT, direcciones de cambio, estado con xpub, activos SPT e integraciones estilo Bitcoin."
   },
-  "homepage.feature.smartAccounts.title": {
-    "message": "Cuentas inteligentes"
-  },
-  "homepage.feature.smartAccounts.description": {
-    "message": "Crea cuentas modulares, elige validadores, configura recuperación con guardianes, gestiona módulos y envía lotes atómicos."
-  },
   "homepage.hero.eyebrow": {
     "message": "Documentación de Pali"
   },
   "homepage.hero.title": {
-    "message": "Una sola superficie de wallet para EVM, Syscoin UTXO, apps estilo Bitcoin y cuentas inteligentes."
+    "message": "Pali para EVM, Syscoin y Bitcoin"
   },
   "homepage.hero.subtitle": {
     "message": "Pali es una extensión de wallet segura para usuarios, desarrolladores e instituciones que construyen entre cadenas basadas en cuentas y UTXO."
@@ -57,7 +51,7 @@
     "message": "Solicitar una acción"
   },
   "homepage.flow.request.description": {
-    "message": "Envía transacciones EVM, firma datos tipados, firma PSBTs UTXO o crea cuentas inteligentes de Pali con validadores configurables."
+    "message": "Consulta un recibo o solicita una firma UTXO"
   },
   "theme.ErrorPageContent.title": {
     "message": "Esta página ha fallado.",
@@ -420,5 +414,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "Etiquetas",
     "description": "The title of the tag list page"
+  },
+  "homepage.feature.frames.title": {
+    "message": "Frames y avisos de guardianes"
+  },
+  "homepage.feature.frames.description": {
+    "message": "Consulta las funciones de Frame disponibles y cómo comprobar un aviso de guardianes."
   }
 }

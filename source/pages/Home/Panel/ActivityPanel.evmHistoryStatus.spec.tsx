@@ -44,10 +44,12 @@ import {
 import { AbstractProvider } from 'ethers/providers';
 import React from 'react';
 import { Provider } from 'react-redux';
+import { MemoryRouter } from 'react-router-dom';
 
 import MainController from 'scripts/Background/controllers/MainController';
 import { CancellablePromises } from 'scripts/Background/controllers/promises/cancellablesPromises';
 import TransactionsManager from 'scripts/Background/controllers/transactions';
+import EvmTransactionsController from 'scripts/Background/controllers/transactions/evm';
 import vaultReducer, {
   setActiveAccountProperty,
   setActiveNetwork,
@@ -96,19 +98,46 @@ jest.mock('hooks/useUtils', () => ({
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-jest.mock('components/Icon/Icon', () => ({ ExternalLinkSvg: () => null }));
+jest.mock('components/Icon/Icon', () => ({
+  ExternalLinkSvg: () => null,
+  DetailArrowSvg: () => null,
+  ArrowUpSvg: () => null,
+  ReceivedArrowSvg: () => null,
+}));
 jest.mock('scripts/Background/controllers/controllerEmitter', () => ({
   controllerEmitter: ([, method]: string[], args: any[]) =>
     mockWallet[method](...args),
 }));
-// The real panel and complete history producer/persistence path are under test.
-// Row formatting has independent suites; display its exact committed hashes.
+
+jest.mock('hooks/usePrice', () => ({
+  usePrice: () => ({ getFiatAmount: () => '0 USD' }),
+}));
+jest.mock('components/Modal', () => ({ ConfirmationModal: () => null }));
+jest.mock('components/Tooltip', () => ({
+  Tooltip: ({ children }: any) => children,
+}));
+jest.mock('components/TokenIcon', () => ({ TokenIcon: () => null }));
+jest.mock('components/TransactionOptions', () => ({
+  SmartAccountSignedOperationOptions: () => null,
+  TransactionOptions: () => null,
+}));
+// History status tests inspect committed rows. Paging exercises the mounted
+// list, router, cache and request scopes using those same controller reads.
+let mockPaging = false;
 jest.mock('pages/Home/Panel/components/Transactions/EVM/EvmList', () => ({
-  EvmTransactionsList: ({ explorerHasMore, userTransactions }: any) => (
-    <div data-explorer-has-more={String(explorerHasMore)}>
-      {userTransactions.map((tx: any) => tx.hash).join(',')}
-    </div>
-  ),
+  EvmTransactionsList: (props: any) => {
+    if (mockPaging) {
+      const { EvmTransactionsList } = jest.requireActual(
+        'pages/Home/Panel/components/Transactions/EVM/EvmList'
+      );
+      return <EvmTransactionsList {...props} />;
+    }
+    return (
+      <div data-explorer-has-more={String(props.explorerHasMore)}>
+        {props.userTransactions.map((tx: any) => tx.hash).join(',')}
+      </div>
+    );
+  },
 }));
 jest.mock('pages/Home/Panel/components/Transactions/UTXO/UtxoList', () => ({
   UtxoTransactionsList: () => null,
@@ -135,6 +164,7 @@ let originalFetch: typeof fetch;
 let manager: ReturnType<typeof TransactionsManager>;
 let mode: 'empty' | 'failed' | 'unavailable';
 let explorerRows: (typeof transaction)[];
+let pendingRows: unknown[];
 let reads: string[];
 let provider: any;
 let hold: Promise<void> | undefined;
@@ -187,6 +217,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mode = 'empty';
   explorerRows = [];
+  pendingRows = [];
+  mockPaging = false;
   hold = undefined;
   reads = [];
   const initial = vaultReducer(undefined, { type: 'test/init' });
@@ -323,7 +355,11 @@ beforeEach(() => {
         : responseMode === 'unavailable'
         ? 503
         : 200,
-      action === 'txlist' ? explorerRows : []
+      action === 'txlist' && url.searchParams.get('page') !== '2'
+        ? explorerRows
+        : action === 'pendingtxlist'
+        ? pendingRows
+        : []
     );
   });
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -431,6 +467,84 @@ it.each([1, 30])(
     );
   }
 );
+
+it('reopens exhausted pages only when the displaced mined credits change', async () => {
+  jest.useFakeTimers();
+  jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  mockPaging = true;
+  mockWallet.evmTransactionsController = EvmTransactionsController();
+  explorerRows = [transaction];
+  pendingRows = Array.from({ length: 30 }, (_, i) => ({
+    ...transaction,
+    nonce: 100 + i,
+    hash: '0x' + (0x1234 + i).toString(16).padStart(64, '0'),
+    blockNumber: null,
+    blockHash: null,
+    confirmations: 0,
+    timeStamp: String(1700000300 + i),
+  }));
+  const tick = async (ms: number) =>
+    act(async () => jest.advanceTimersByTimeAsync(ms));
+  const row = (hash: string) =>
+    document.querySelector(`[data-transaction-hash="${hash}"]`);
+  const loadMore = () => screen.queryByText('buttons.loadMore');
+  const loadToEnd = async () => {
+    fireEvent.click(screen.getByText('buttons.loadMore'));
+    await tick(10);
+    expect(row(HASH)).toBeVisible();
+    expect(loadMore()).toBeNull();
+  };
+  const poll = async () => {
+    reads = [];
+    await tick(15000);
+    expect(reads).toEqual(['txlist', 'pendingtxlist', 'tokentx']);
+    expect(currentRows()).toHaveLength(30);
+    expect(
+      mockStore.getState().vaultGlobal.transactionHistoryStatus
+    ).toMatchObject({ state: 'ready', explorerHasMore: true });
+  };
+  await fetchInitial();
+  const panel = (open: boolean) => (
+    <Provider store={mockStore}>
+      <MemoryRouter>{open && <TransactionsPanel />}</MemoryRouter>
+    </Provider>
+  );
+  const view = render(panel(true));
+  await tick(1201);
+  expect(row(HASH)).toBeNull();
+  await loadToEnd();
+  const newHash = '0x' + 'ac'.repeat(32);
+  explorerRows = [
+    {
+      ...transaction,
+      hash: newHash,
+      nonce: 2,
+      blockNumber: 51,
+      blockHash: '0x' + 'ce'.repeat(32),
+      timestamp: 1700000200,
+    },
+    transaction,
+  ];
+  await poll();
+  expect(row(newHash)).toBeNull();
+  expect(loadMore()).toBeVisible();
+  await loadToEnd();
+  expect(row(newHash)).toBeVisible();
+
+  explorerRows = explorerRows
+    .reverse()
+    .map((tx) => ({ ...tx, confirmations: tx.confirmations + 1 }));
+  await poll();
+  expect(loadMore()).toBeNull();
+  view.rerender(panel(false));
+  reads = [];
+  view.rerender(panel(true));
+  await tick(1201);
+  expect(reads).toEqual([]);
+  expect(row(HASH)).toBeVisible();
+  expect(row(newHash)).toBeVisible();
+  expect(loadMore()).toBeNull();
+});
 
 it('shows incomplete history after a no-API RPC fallback returns no rows', async () => {
   mockStore.dispatch(setActiveNetwork({ ...network, apiUrl: undefined }));

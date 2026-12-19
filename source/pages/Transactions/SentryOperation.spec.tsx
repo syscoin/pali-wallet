@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import '@testing-library/jest-dom';
 import {
   act,
   fireEvent,
@@ -27,7 +28,7 @@ jest.mock('hooks/index', () => ({
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
-      key.startsWith('sentry.')
+      key.startsWith('sentry.') || key.startsWith('buttons.')
         ? key
             .split('.')
             .reduce((value: any, part: string) => value?.[part], mockEnglish) ||
@@ -53,11 +54,7 @@ jest.mock('components/index', () => ({
       {children}
     </div>
   ),
-  Button: ({ children, loading, ...props }: any) => (
-    <button {...props} aria-busy={loading}>
-      {children}
-    </button>
-  ),
+  Button: jest.requireActual('components/Button').Button,
 }));
 const approval = {
   request: { operation: 'updateService', chain: { era: 'legacy-v3' } },
@@ -100,6 +97,12 @@ it('does not forward an error-only or malformed authorization result to the dapp
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-password' },
   });
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass(
+    'bg-button-secondary'
+  );
+  expect(screen.getByRole('button', { name: 'Authorize update' })).toHaveClass(
+    'bg-button-primary'
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Authorize update' }));
   await waitFor(() =>
     expect(mockAlertError).toHaveBeenCalledWith(

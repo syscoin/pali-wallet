@@ -14,7 +14,7 @@ const translation = (key: string, args: Record<string, unknown> = {}) => {
   assert.equal(typeof value, 'string', `Missing canonical message ${key}`);
   return value.replace(/{{(.*?)}}/g, (_: string, field: string) => String(args[field]));
 };
-function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign') {
+function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign', p2mrAccount = false) {
   let clock = 100, serial = 0, back: (() => boolean) | undefined;
   const appListeners = new Map<string, (state: string) => void>();
   const timers = new Map<number, () => void>(), approvals: unknown[][] = [], rejections: string[] = [];
@@ -38,11 +38,12 @@ function fixture(method: 'sys_sign' | 'sys_signAndSend' = 'sys_sign') {
     'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} },
     './useDappLedgerConnection': { useDappLedgerConnection: () => ({ blocked: false, canApprove: () => true, showConnect: false, modal: null }) },
+    './NativeP2MRSigningProgress': { NativeP2MRSigningProgress: 'P2MRSigningProgress' },
     './DappSiteStatus': { DappSiteStatus: 'Site' }, '../core/amounts': { formatBaseUnits },
     '../platform/localization': { useNativeTranslation: () => ({ t: translation }) },
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
   }, { Date: { now: () => clock }, setTimeout: (fn: () => void) => { timers.set(++serial, fn); return serial; }, clearTimeout: (id: number) => timers.delete(id) });
-  const render = () => screenElements(screen.render({ review, controller }));
+  const render = () => screenElements(screen.render({ review, controller, p2mrAccount }));
   const button = () => render().find(element => element.props.testID === 'native-psbt-approve')!;
   return { review, controller, authentication, render, button, approvals, rejections, close: screen.close,
     hold: (wait: Promise<void>) => { approveWait = wait; }, back: () => back?.(),
@@ -85,11 +86,33 @@ for (const method of ['sys_sign', 'sys_signAndSend'] as const) test(`${method} d
   } finally { f.close(); }
 });
 
+test('SYS conversion separates new SYSX from retained SYSX and the miner fee', () => {
+  const f = fixture('sys_signAndSend');
+  Object.assign(f.review, { symbol: 'TSYS', networkLabel: 'Syscoin Testnet' });
+  Object.assign(f.review.details!, {
+    transactionType: 'syscoinburn_to_allocation', sysxConversionSatoshis: '10042001', feeSatoshis: '21190',
+    outputs: [
+      { index: 0, valueSatoshis: '10042001', scriptHex: '6a', assets: [] },
+      { index: 1, valueSatoshis: '9936809', scriptHex: '5220' + '23'.repeat(32),
+        assets: [{ assetGuid: '123456', amount: '0.20042004', rawAmount: '20042004', symbol: 'SYSX', isBurn: false }] },
+    ],
+  });
+  try {
+    const output = text(f.render());
+    assert(output.includes('0.10042001 TSYS → 0.10042001 SYSX'));
+    assert(output.includes(translation('transactions.sysxOutputTotal')));
+    assert(output.includes('0.20042004')); assert(output.includes('0.0002119'));
+    assert(!output.includes('→ 0.20042004 SYSX'));
+  } finally { f.close(); }
+});
+
 test('ordinary reviews do not acquire a bridge destination label', () => {
   const f = fixture();
   try {
     assert(!f.render().some(element => element.props.testID === 'native-psbt-burn'));
     assert(!text(f.render()).includes(translation('transactions.nevmAddress')));
+    assert(!text(f.render()).includes(translation('transactions.sysxConversion')));
+    assert(!text(f.render()).includes(translation('transactions.sysxOutputTotal')));
   } finally { f.close(); }
 });
 
@@ -214,4 +237,42 @@ for (const boundary of ['foreign-prompt', 'foreign-prompt-blur', 'foreign-signal
     f.event('active'); held.resolve(); await proof; await pending; press();
     assert.deepEqual(f.approvals, [['psbt-1', 7]]);
   } finally { held.resolve(); await proof.catch(() => undefined); scope.retire(); f.close(); }
+});
+
+
+for (const method of ['sys_sign', 'sys_signAndSend'] as const) test(`${method} displays P2MR consent and progress only after explicit approval`, async () => {
+  const f = fixture(method, true);
+  Object.assign(f.review.details!, { inputs: [{ scriptHex: '5220' + 'ab'.repeat(32) }] });
+  let finish!: () => void;
+  f.hold(new Promise(resolve => { finish = resolve; }));
+  try {
+    assert(text(f.render()).includes(translation('settings.p2mrSigningConsent')));
+    assert(!f.render().some(element => element.type === 'P2MRSigningProgress'));
+    const signing = f.button().props.onPress();
+    assert(f.render().some(element => element.type === 'P2MRSigningProgress'));
+    finish(); await signing;
+    assert(!f.render().some(element => element.type === 'P2MRSigningProgress'));
+  } finally { f.close(); }
+});
+
+for (const burn of [false, true]) test(`SYSX ${burn ? 'conversion' : 'mint'} shows the local payout, asset amount and miner fee`, () => {
+  const f = fixture('sys_sign', true);
+  const address = 'sys1z-reviewed-payout';
+  Object.assign(f.review, { symbol: 'SYS', address, networkLabel: 'Syscoin' });
+  const [output] = f.review.details!.outputs;
+  Object.assign(f.review.details!, {
+    transactionType: burn ? 'assetallocationburn_to_syscoin' : 'assetallocation_mint',
+    outputs: [
+      { ...output, address, valueSatoshis: burn ? '125000000' : '1000', assets: burn ? [] : output!.assets },
+      { index: 1, address: null, valueSatoshis: '0', scriptHex: '6a', assets: burn ? [{ ...output!.assets[0], isBurn: true }] : [] },
+    ],
+  });
+  try {
+    const elements = f.render(), copy = text(elements);
+    assert.equal(elements.filter(e => e.props.selectable && e.children.includes(address)).length, 2);
+    assert(copy.includes('0.00000123') && copy.includes('1.25') && copy.includes('SYSX'));
+    assert(copy.includes(translation(burn ? 'transactions.burnAmount' : 'send.amount')));
+    assert(!copy.includes(translation('transactions.nevmAddress')));
+    assert.equal(f.button().props.disabled, false);
+  } finally { f.close(); }
 });

@@ -58,7 +58,6 @@ import { getSmartAccountUserOpHash } from 'utils/smartAccount/userOperationHash'
 import { ReceiptBalanceRefresh } from './balances/ReceiptBalanceRefresh';
 import MainController from './MainController';
 import { CancellablePromises } from './promises/cancellablesPromises';
-import SmartAccountController from './smartAccount';
 
 const smart = '0x' + '11'.repeat(20),
   recipient = '0x' + '22'.repeat(20);
@@ -795,11 +794,8 @@ async function saveNativeRecipientCopies(
     address: target,
     isSmartAccount: recipientType === 'SmartAccount',
   };
-  const controller = Object.create(SmartAccountController.prototype);
-  const recipients = controller.getLocalNativeExecutionRecipients([
-    { target, value: '9', data: '0x' },
-  ]);
-  expect(recipients).toEqual([{ id, type: recipientType }]);
+  // Existing records can predate retirement of the Smart account sender.
+  const recipients = [{ id, type: recipientType }];
   const tx = Transaction.from(f.rawTransaction);
   await f.wallet.sendAndSaveTransaction(
     {

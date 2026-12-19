@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 
+import { isSupportedSyscoinNetwork } from '../../../shared/syscoinNetworkPolicy';
 import { ChainIcon } from 'components/ChainIcon';
 import {
   DropdownArrowSvg,
@@ -50,10 +51,8 @@ interface INetworkComponent {
   disabled?: boolean;
 }
 
-const customSort = (a: INetwork, b: INetwork) => {
-  const order = { 570: 2, 57: 1 };
-  return (order[b.chainId] || 0) - (order[a.chainId] || 0);
-};
+const customSort = (a: INetwork, b: INetwork) =>
+  Number(b.chainId === 57) - Number(a.chainId === 57);
 
 const networkConfigurationFields: Array<keyof INetwork> = [
   'kind',
@@ -408,7 +407,9 @@ export const NetworkMenu: React.FC<INetworkComponent> = (
       isUtxo ? 'networkMenu.utxoNetworks' : 'networkMenu.evmNetworks'
     );
     const panelId = `${groupId}-${kind}`;
-    const choices = Object.values(networks[kind]) as INetwork[];
+    const choices = Object.values(networks[kind]).filter(
+      isSupportedSyscoinNetwork
+    );
     if (!isUtxo) choices.sort(customSort);
     const labelCounts = new Map<string, number>();
     for (const choice of choices)

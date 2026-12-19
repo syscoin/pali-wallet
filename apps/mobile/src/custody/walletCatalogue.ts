@@ -1,6 +1,9 @@
+import { isLegacyEvmWalletKey } from '../../../../source/wallet/legacyEvmWalletKey.ts';
+import { isP2MRPaymentRegistration, p2mrPaymentNetwork } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { assertSupportedSyscoinNetwork } from '../../../../source/shared/syscoinNetworkPolicy.ts';
 import { getAddress } from 'ethers/address';
 import { computeAddress } from 'ethers/transaction';
-import { parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
+import { matchesUtxoHistoryAccount, parseUtxoPublicIdentifier } from '../core/utxoIdentifier.ts';
 import { normalizeUtxoAddress } from '../core/utxoAddresses.ts';
 import { findUtxoNetwork, getUtxoSdkNetwork, isCustomUtxoNetworkId, mergeUtxoNetworks, projectUtxoRegistration, supportsUtxoSoftwareCustody, UTXO_NETWORKS, utxoRegistrationData,
   type UtxoNetwork, type UtxoRegistration } from '../core/utxoNetworks.ts';
@@ -30,6 +33,8 @@ import {
   assertCompleteHDAccountData,
   assertAccountCreationAvailable,
   createAccountRecord,
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
   removeAccountRecord,
   setAccountRecordLabel,
   setActiveAccountRecord,
@@ -60,6 +65,9 @@ export type NativeCatalogueAccount = Readonly<{
   address: string;
   label: string;
   utxoExtended?: true;
+  legacyEvmWalletKey?: true;
+  paymentProfile?: IKeyringAccountState['paymentProfile'];
+  paymentDerivationIndex?: number;
 }>;
 /** Public projection. Complete encrypted SDK records remain inside custody. */
 export type NativeWalletCatalogueSnapshot = Readonly<{
@@ -72,7 +80,8 @@ export type NativeWalletCatalogueSnapshot = Readonly<{
 /** Public identifiers for explicitly enrolled activity monitoring; never key material. */
 export type NativeMonitoringSnapshot = Readonly<{
   revision: number;
-  accounts: readonly Readonly<{ account: NativeCatalogueAccount; identifier: string; isAccount: boolean; kind: 'evm' | 'utxo'; chainId: number }>[];
+  accounts: readonly Readonly<{ account: NativeCatalogueAccount; identifier: string; isAccount: boolean;
+    paymentWatchPages?: readonly string[]; kind: 'evm' | 'utxo'; chainId: number }>[];
   networks: readonly NativeNetworkRegistration[];
   utxoNetworks: readonly UtxoNetwork[];
 }>;
@@ -138,9 +147,12 @@ export type NativeAccountRecord = Readonly<{
   infrastructurePending?: readonly NativeInfrastructurePending[];
 }>;
 export type CatalogueMutation =
+  | Readonly<{ kind: 'cache-payment-page'; id: string; descriptor: string; xpub: string }>
+  | Readonly<{ kind: 'refresh-payment'; id: string; account: IKeyringAccountState }>
   | Readonly<{ kind: 'create'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'import-ledger'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'import-trezor'; account: IKeyringAccountState }>
+  | Readonly<{ kind: 'restore-legacy-syscoin'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'create-smart'; account: IKeyringAccountState }>
   | Readonly<{ kind: 'mark-smart-deployed'; id: string }>
   | Readonly<{ kind: 'set-smart-module-record'; id: string; address: string; record: SmartAccountCustomModuleRecord | null }>
@@ -437,21 +449,24 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
           (utxo && type !== 'HDAccount' && type !== 'Imported' && type !== 'Ledger' && type !== 'Trezor' && Object.keys(accounts).length))
         return invalid();
       for (const [id, account] of Object.entries(accounts)) {
+        if ((account.paymentProfile || account.paymentSuite) &&
+            (!utxo || !isP2MRPaymentRegistration(utxo))) return invalid();
+        const pending = utxo && type === 'HDAccount' && isPendingShrincsAccount(account);
         if (
           !Number.isSafeInteger(account.id) ||
           account.id < 0 ||
           String(account.id) !== id ||
           typeof account.address !== 'string' ||
-          !account.address ||
+          (!pending && !account.address) ||
           typeof account.xpub !== 'string' ||
-          !account.xpub ||
+          (!pending && !account.xpub) ||
           typeof account.xprv !== 'string' ||
           typeof account.label !== 'string'
         )
           return invalid();
         if (
           type === 'HDAccount' &&
-          (!account.xprv ||
+          ((!pending && !account.xprv && !isMnemonicPaymentAccount(account)) ||
             account.isImported ||
             account.isLedgerWallet ||
             account.isTrezorWallet ||
@@ -478,7 +493,20 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
           account.xprv
         )
           publicIdentity({ address: account.address, publicKey: account.xpub });
-        if (utxo) {
+        if (utxo && !pending) {
+          if (account.paymentProfile === 'p2mr-hd-v1') {
+            const paymentNetwork = p2mrPaymentNetwork(utxo);
+            const regtestPayment = paymentNetwork === 'regtest' && utxo.backendChain === 'regtest' &&
+              account.paymentSuite === 'regtest-shrincs';
+            const publicPayment = (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+              type === 'HDAccount' && account.paymentSuite === undefined && isMnemonicPaymentAccount(account);
+            if ((type !== 'HDAccount' && type !== 'Imported') || (type === 'Imported') !== !!account.isImported ||
+                account.isLedgerWallet || account.isTrezorWallet || account.isSmartAccount || (!account.xprv && !isMnemonicPaymentAccount(account)) ||
+                (!regtestPayment && !publicPayment) ||
+                !account.xpub.startsWith('p2mrw1:') ||
+                parseUtxoPublicIdentifier(account.xpub, utxo).address !== account.address) return invalid();
+            continue;
+          }
           if (normalizeUtxoAddress(account.address, utxo) !== account.address)
             return invalid();
           const bip84 = /^(?:zpub|vpub)[1-9A-HJ-NP-Za-km-z]{107}$/.test(account.xpub);
@@ -518,15 +546,20 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
       id: account.id,
       address: account.address,
       xpub: account.xpub,
-    });
+    }, account.paymentWatchPages);
   }
   for (const group of groups) {
-    for (const account of Object.values(group.accounts.Imported))
-      if (
-        account.xprv &&
-        !identities.has(`${group.activeNetwork.slip44}:${account.id}`)
-      )
-        return invalid();
+    for (const account of Object.values(group.accounts.Imported)) {
+      const hasBackup = identities.has(`${group.activeNetwork.slip44}:${account.id}`);
+      const index = account.legacySyscoinDerivationIndex;
+      if (index === undefined) {
+        if (account.xprv && !hasBackup) return invalid();
+      } else {
+        const chain = p2mrPaymentNetwork(group.activeNetwork);
+        if ((chain !== 'mainnet' && chain !== 'testnet') || hasBackup || !Number.isSafeInteger(index) ||
+            index < 0 || index >= 0x80000000 || !/^(?:zpub|vpub)/.test(account.xpub)) return invalid();
+      }
+    }
   }
   const record = { ...(raw as NativeAccountRecord), groups, networks };
   if (!softwareGroup(record).accounts.HDAccount[0])
@@ -564,7 +597,7 @@ function decode(value: unknown, binding: string): NativeAccountRecord {
   )
     return invalid();
   if (selected.type === 'SmartAccount' && account.smartAccount?.chainId !== Number(getNativeNetwork(active.networkId, catalogueEvmNetworks(record)).chainId)) return invalid();
-  if (utxo) {
+  if (utxo && !isPendingShrincsAccount(account)) {
     const identity = parseUtxoPublicIdentifier(account.xpub, utxo);
     if (identity.kind !== (account.xpub === account.address ? 'address' : 'account') ||
         identity.identifier !== account.xpub || identity.address !== account.address)
@@ -582,6 +615,9 @@ function publicAccounts(group: RecoveryAccountGroup, chainId?: number): NativeCa
     Object.values(group.accounts[type]).map((account) => Object.freeze({
       id: nativeAccountId(type, account.id, slip44), type, index: account.id, slip44,
       address: account.address, label: account.label,
+      ...(group.activeNetwork.kind === 'ethereum' && isLegacyEvmWalletKey(type, account) && { legacyEvmWalletKey: true as const }),
+      ...(account.paymentProfile && { paymentProfile: account.paymentProfile }),
+      ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && Number.isSafeInteger(account.paymentDerivationIndex) && { paymentDerivationIndex: account.paymentDerivationIndex }),
       ...(group.activeNetwork.kind === 'syscoin' && type === 'Imported' && account.xpub !== account.address ? { utxoExtended: true as const } : {}),
     }))
   );
@@ -653,8 +689,9 @@ export function sentryRootPublicIdentity(
   );
   if (!registration) return invalid();
   const root = catalogueAccountGroup(record, registration.id)?.accounts.HDAccount[0];
-  if (!root?.xpub) return invalid();
-  return root.xpub;
+  const identity = root?.paymentIdentity ?? root?.xpub;
+  if (!identity) return invalid();
+  return identity;
 }
 export function inspectRecoveryCatalogue(value: unknown, binding: string) {
   const record = decode(value, binding),
@@ -684,6 +721,7 @@ function guardFor(assertCurrent: () => void): () => void {
 
 /** One private persisted SDK map; unknown records remain intact and fail closed. */
 export class NativeWalletCatalogue {
+  private readonly paymentPageListeners = new Set<() => void>();
   private busy = false;
   private uncertain = false;
   private record: NativeAccountRecord | null = null;
@@ -711,15 +749,26 @@ export class NativeWalletCatalogue {
     }
     return this.controlSnapshot;
   }
+  // Cached public pages change monitoring without invalidating account approvals.
+  subscribePaymentPages(listener: () => void) {
+    this.paymentPageListeners.add(listener);
+    return () => { this.paymentPageListeners.delete(listener); };
+  }
   getMonitoringSnapshot(): NativeMonitoringSnapshot | null {
     if (!this.record || this.uncertain) return null;
+    const utxoNetworks = catalogueUtxoNetworks(this.record.networks);
     return Object.freeze({ revision: this.record.revision,
-      networks: Object.freeze(catalogueEvmNetworks(this.record)),
-      utxoNetworks: catalogueUtxoNetworks(this.record.networks),
+      networks: Object.freeze(catalogueEvmNetworks(this.record)), utxoNetworks,
       accounts: Object.freeze(this.record.groups.flatMap(group => publicAccounts(group).map(account => {
         const original = group.accounts[account.type][account.index]!;
         const utxo = group.activeNetwork.kind === 'syscoin';
+        const pages = utxo && original.paymentProfile === 'p2mr-hd-v1' ? original.paymentWatchPages : undefined;
+        if (pages?.length) {
+          const network = utxoNetworks.find(item => item.chainId === group.activeNetwork.chainId && item.slip44 === account.slip44);
+          if (!network || !Array.isArray(pages) || !matchesUtxoHistoryAccount(original.xpub, network, account.address, pages)) return invalid();
+        }
         return Object.freeze({ account, identifier: utxo ? original.xpub : account.address,
+          ...(pages?.length && { paymentWatchPages: Object.freeze([...pages]) }),
           isAccount: utxo && original.xpub !== original.address,
           kind: utxo ? 'utxo' as const : 'evm' as const, chainId: group.activeNetwork.chainId });
       }))),
@@ -799,6 +848,7 @@ export class NativeWalletCatalogue {
       const next = snapshot(record) as NativeAccountRecord;
       const group = catalogueAccountGroup(next) ?? invalid();
       const mutation = snapshot(input);
+      let addedPaymentPage = false;
       let active = next.active,
         networks = [...next.networks],
         recovery = [...next.recovery],
@@ -825,7 +875,7 @@ export class NativeWalletCatalogue {
             infrastructurePending = infrastructurePending!.map(entry => entry === previous ? pending : entry);
           } else infrastructurePending = [...(infrastructurePending ?? []), pending];
         }
-      } else if (mutation.kind === 'create' || mutation.kind === 'create-smart' || mutation.kind === 'import' || mutation.kind === 'import-ledger' || mutation.kind === 'import-trezor') {
+      } else if (mutation.kind === 'create' || mutation.kind === 'create-smart' || mutation.kind === 'restore-legacy-syscoin' || mutation.kind === 'import' || mutation.kind === 'import-ledger' || mutation.kind === 'import-trezor') {
         const type =
           mutation.kind === 'create' ? KeyringAccountType.HDAccount
             : mutation.kind === 'create-smart' ? KeyringAccountType.SmartAccount : mutation.kind === 'import-ledger' ? KeyringAccountType.Ledger : mutation.kind === 'import-trezor' ? KeyringAccountType.Trezor : KeyringAccountType.Imported;
@@ -854,6 +904,7 @@ export class NativeWalletCatalogue {
       } else if (mutation.kind === 'save-network') {
         const registration = snapshotNativeNetwork(mutation.registration),
           same = networks.find((network) => network.id === registration.id);
+        assertSupportedSyscoinNetwork(registration);
         if (
           (same && (same.kind !== 'evm' || same.chainId !== registration.chainId)) ||
           networks.some(
@@ -871,6 +922,7 @@ export class NativeWalletCatalogue {
         ];
       } else if (mutation.kind === 'add-utxo-network') {
         const network = projectUtxoRegistration(mutation.registration);
+        assertSupportedSyscoinNetwork(network);
         const existing = catalogueUtxoNetworks(networks);
         if (!isCustomUtxoNetworkId(network.id) || !supportsUtxoSoftwareCustody(network) ||
             networks.length >= 256 || networks.some(({ id }) => id === network.id) ||
@@ -879,6 +931,7 @@ export class NativeWalletCatalogue {
         networks.push(Object.freeze({ kind: 'utxo', ...utxoRegistrationData(network) }));
       } else if (mutation.kind === 'edit-utxo-network') {
         const network = projectUtxoRegistration(mutation.registration);
+        assertSupportedSyscoinNetwork(network);
         const index = networks.findIndex(({ id }) => id === network.id);
         const saved = findUtxoNetwork(network.id, catalogueUtxoNetworks(networks));
         if (!saved || (index >= 0 && networks[index]?.kind !== 'utxo') ||
@@ -900,7 +953,7 @@ export class NativeWalletCatalogue {
         networks = networks.filter((network) => network.id !== mutation.id);
       } else if (mutation.kind === 'select-network') {
         const utxo = findUtxoNetwork(mutation.id, catalogueUtxoNetworks(networks));
-        if (!utxo) getNativeNetwork(mutation.id, catalogueEvmNetworks(next));
+        assertSupportedSyscoinNetwork(utxo ?? getNativeNetwork(mutation.id, catalogueEvmNetworks(next)));
         let target = catalogueAccountGroup(next, mutation.id);
         if (mutation.initialGroup) {
           if (target || !utxo || mutation.initialGroup.key !== String(utxo.slip44) ||
@@ -917,7 +970,37 @@ export class NativeWalletCatalogue {
         const selected = parseNativeAccountId(mutation.id),
           account = group.accounts[selected.type]?.[selected.index];
         if (!account || selected.slip44 !== group.activeNetwork.slip44) return changed();
-        if (mutation.kind === 'select') {
+        if (mutation.kind === 'cache-payment-page') {
+          if (mutation.id !== active.accountId || account.paymentProfile !== 'p2mr-hd-v1' ||
+              account.xpub !== mutation.xpub || group.activeNetwork.kind !== 'syscoin') return changed();
+          const pages = new Set(account.paymentWatchPages ?? []);
+          addedPaymentPage = !pages.has(mutation.descriptor);
+          pages.add(mutation.descriptor);
+          account.paymentWatchPages = [...pages];
+        } else if (mutation.kind === 'refresh-payment') {
+          const updated = mutation.account;
+          const utxo = findUtxoNetwork(active.networkId, catalogueUtxoNetworks(networks));
+          const paymentNetwork = p2mrPaymentNetwork(utxo);
+          const regtestPayment = paymentNetwork === 'regtest' && utxo?.backendChain === 'regtest' &&
+            account.paymentSuite === 'regtest-shrincs';
+          const publicPayment = (paymentNetwork === 'mainnet' || paymentNetwork === 'testnet') &&
+            selected.type === 'HDAccount' && account.paymentSuite === undefined &&
+            isMnemonicPaymentAccount(account) && isMnemonicPaymentAccount(updated);
+          // A public pending mnemonic has no descriptor yet. Once assigned, its
+          // account root is immutable; existing imported regtest migration stays separate.
+          const assignPublicRoot = publicPayment && isPendingShrincsAccount(account);
+          if (!utxo || active.accountId !== mutation.id || group.activeNetwork.kind !== 'syscoin' ||
+              (selected.type !== 'HDAccount' && selected.type !== 'Imported') || updated.id !== account.id ||
+              updated.xprv !== account.xprv || updated.paymentProfile !== 'p2mr-hd-v1' ||
+              updated.paymentIdentity !== account.paymentIdentity || updated.paymentSuite !== account.paymentSuite ||
+              (!regtestPayment && !publicPayment) ||
+              (account.paymentProfile && !assignPublicRoot && updated.xpub !== account.xpub) ||
+              (account.address && updated.address !== account.address) ||
+              parseUtxoPublicIdentifier(updated.xpub, utxo).address !== updated.address) return invalid();
+          group.accounts[selected.type][selected.index] = { ...account, paymentProfile: updated.paymentProfile,
+            ...(assignPublicRoot && updated.paymentCommitment && { paymentCommitment: updated.paymentCommitment }),
+            xpub: updated.xpub, address: updated.address, paymentWatchPages: updated.paymentWatchPages ?? [] };
+        } else if (mutation.kind === 'select') {
           active = { ...active, accountId: mutation.id };
           setActiveAccountRecord(
             group as { activeAccount: typeof group.activeAccount },
@@ -1016,7 +1099,7 @@ export class NativeWalletCatalogue {
         } else return invalid();
       }
       const validated = decode(
-        { ...next, revision: next.revision + 1, active, networks, recovery, groups,
+        { ...next, revision: mutation.kind === 'cache-payment-page' ? next.revision : next.revision + 1, active, networks, recovery, groups,
           ...(guardianRecoveryIntents === undefined ? {} : { guardianRecoveryIntents }),
           ...(infrastructurePending === undefined ? {} : { infrastructurePending }) },
         this.root.walletFingerprint
@@ -1046,6 +1129,9 @@ export class NativeWalletCatalogue {
         return invalid();
       this.record = validated;
       this.stored = snapshot(raw);
+      if (addedPaymentPage) for (const listener of this.paymentPageListeners) {
+        try { listener(); } catch { /* Monitoring cannot invalidate a verified commit. */ }
+      }
       return projection(validated);
     } catch (error) {
       if (writing) this.uncertain = true;

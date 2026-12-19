@@ -14,14 +14,6 @@ The standard JavaScript provider interface used by Ethereum wallets through `pro
 
 A multi-wallet discovery standard that lets dapps discover providers without relying only on `window.ethereum`.
 
-## Guardian recovery
-
-A delayed smart-account recovery module. Guardians sign a recovery intent, the module schedules it with a timelock, and finalization replaces the account's validator after the delay. Guardian approvals are verified with ECDSA or ERC-1271, so a guardian can be a normal address or a deployed contract account (including another smart account with a composite, custom, or post-quantum validator).
-
-## Pali smart account
-
-An EVM contract account created by Pali. It uses modules to decide who can authorize actions and which recovery features are available.
-
 ## Passkey unlock
 
 Optional local unlock of an enrolled Pali extension installation using a supported authenticator.
@@ -29,10 +21,6 @@ Optional local unlock of an enrolled Pali extension installation using a support
 ## PSBT
 
 Partially Signed Bitcoin Transaction. A common format for coordinating UTXO transaction signing.
-
-## Smart-account validator
-
-A module that decides whether a smart-account action is authorized. On configured networks, Pali supports ECDSA, SLH-DSA and composite validators when the required modules and local keys or credentials are available.
 
 ## SPT
 
@@ -45,3 +33,9 @@ Unspent Transaction Output. The account model used by Bitcoin-like chains and Sy
 ## WebAuthn
 
 The browser standard behind passkeys. It lets users approve cryptographic actions through platform authenticators, hardware keys, or synced passkey providers.
+
+## Frame transactions
+
+A Frame separates account authorization, fee payment and execution. Pali can read a receipt on a supported network. This release does not offer public Frame signing in Send, injected dapps or WalletConnect.
+
+[Frames and guardian alerts](../users/frames-and-guardians.md)

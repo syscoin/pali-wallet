@@ -1,6 +1,6 @@
 import { IKeyringAccountState } from '@sidhujag/sysweb3-keyring';
-// Removed unused import: INetworkType
 
+import { readPaymentWindowBalance } from '../../../../shared/p2mrPaymentAddress';
 import { fetchBackendAccountCached } from '../utils/fetchBackendAccountWrapper';
 import { BigNumber } from 'utils/ethersV6Compat';
 import { formatSyscoinValue } from 'utils/formatSyscoinValue';
@@ -16,6 +16,33 @@ const SyscoinBalanceController = (): ISysBalanceController => {
   ) => {
     // Blockbook basic summaries intentionally skip mempool aggregation.
     // Share the full used-token summary with SPT reads, including signed pending deltas.
+    if (currentAccount.paymentProfile === 'shrincs-pending')
+      throw new Error('Payment address is not active');
+    if (currentAccount.paymentProfile === 'p2mr-hd-v1') {
+      if (!owner?.utxoPaymentNetwork)
+        throw new Error('Payment balance requires the selected UTXO network');
+      const result = await readPaymentWindowBalance(
+        [currentAccount.xpub, ...(currentAccount.paymentWatchPages ?? [])],
+        (descriptor) =>
+          fetchBackendAccountCached(
+            networkUrl,
+            descriptor,
+            'details=txids&page=1&pageSize=100',
+            true,
+            owner?.signal
+          ),
+        owner.assertCurrent,
+        owner.utxoPaymentNetwork,
+        currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1'
+          ? owner.readCompactBalance
+          : undefined
+      );
+      owner.assertCurrent();
+      const total = BigNumber.from(result.confirmedUnits).add(
+        result.pendingDeltaUnits
+      );
+      return total.gt(0) ? formatSyscoinValue(total) : '0';
+    }
     const requestDetails = 'details=tokenBalances&tokens=used';
 
     const xpubOrAddress = currentAccount.xpub || currentAccount.address;

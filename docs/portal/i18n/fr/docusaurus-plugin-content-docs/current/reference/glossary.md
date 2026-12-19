@@ -14,17 +14,9 @@ L'interface standard de provider JavaScript utilisée par les portefeuilles Ethe
 
 Un standard de découverte multi-portefeuille qui permet aux dapps de découvrir des providers sans dépendre uniquement de `window.ethereum`.
 
-## Comptes intelligents
-
-Les comptes intelligents utilisent ECDSA, SLH-DSA ou une combinaison de validateurs installés avec un seuil d’approbation.
-
 ## PSBT
 
 Partially Signed Bitcoin Transaction. Un format courant pour coordonner la signature de transactions UTXO.
-
-## Service de sponsor
-
-Un service opéré par une institution qui peut fournir un sponsoring du gaz, une prise en charge de relais ou une coautorisation requise pour l'exécution d'un compte intelligent.
 
 ## SPT
 
@@ -38,6 +30,8 @@ Unspent Transaction Output. Le modèle de compte utilisé par les chaînes de ty
 
 Le standard de navigateur derrière les passkeys. Il permet aux utilisateurs d'approuver des actions cryptographiques via des authenticators de plateforme, des clés matérielles ou des fournisseurs de passkey synchronisées.
 
-## SLH-DSA
+## Transactions Frame
 
-Le signataire local utilise **SLH-DSA-SHA2-128-24**, un profil expérimental à nombre limité de signatures proposé dans le projet initial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Il ne s’agit pas d’un jeu de paramètres à usage général approuvé par FIPS 205.
+Une Frame sépare l’autorisation du compte, le paiement des frais et l’exécution. Pali peut consulter les reçus sur les réseaux compatibles. Cette version ne propose pas de signer des Frames sur les réseaux publics via Envoyer, une dapp utilisant le fournisseur injecté ou WalletConnect.
+
+[Frames et alertes des gardiens](../users/frames-and-guardians.md)

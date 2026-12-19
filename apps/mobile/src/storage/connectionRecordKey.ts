@@ -2,6 +2,7 @@ import {
   decodeBoundedStorageValue,
   encodeBoundedStorageValue,
 } from './json.ts';
+import { DAPP_RESPONSE_LIMITS } from '../../../../source/utils/requestPayloadBudget.ts';
 
 export const NATIVE_CONNECTION_STORAGE_KEY = 'native-dapp-connections';
 
@@ -11,7 +12,9 @@ export const NATIVE_CONNECTION_STORAGE_KEY = 'native-dapp-connections';
 export const CONNECTION_RECORD_LIMITS = Object.freeze({
   valueBytes: 8 * 1024 * 1024,
   depth: 48,
-  nodes: 100000,
+  // History resolves inside the shared record while the request is still
+  // pending. A full supported fee history alone exceeds 100,000 JSON nodes.
+  nodes: 100_000 + DAPP_RESPONSE_LIMITS.nodes,
 });
 
 export const encodeConnectionRecord = (value: unknown): string =>

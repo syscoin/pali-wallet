@@ -1,3 +1,4 @@
+import { readWatchP2MRPaymentActive } from '../core/utxoReadSession';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { AutoLockSettings } from './AutoLockSettings';
 import { publicViewLock, securityPreferences, watchIdle } from '../platform/security';
@@ -226,7 +227,9 @@ export function WatchSession({ authority, onAccounts, onExit, notificationReturn
   const label = account?.name ?? 'Watch account';
   const openAccounts = () => { if (AppState.currentState === 'active' && currentScope()) onAccounts(); };
   let content: React.ReactNode;
-  if (shell.tab === 'wallet') content = <WatchAccountPortfolio authority={authority} onAccounts={openAccounts} onExit={onExit} onLock={lockView} navigation={shell.navigation} />;
+  const readPaymentStatus = (signal: AbortSignal, address?: string) =>
+    readWatchP2MRPaymentActive(authority, snapshot.selectedNetworkId, address, signal, walletFetch);
+  if (shell.tab === 'wallet') content = <WatchAccountPortfolio authority={authority} getP2MRPaymentActive={readPaymentStatus} onAccounts={openAccounts} onExit={onExit} onLock={lockView} navigation={shell.navigation} />;
   else if (shell.tab === 'activity') content = network.kind === 'utxo'
     ? <UtxoActivityScreen authority={authority} selectedNetwork={network} accountLabel={label} initialHash={activityTarget?.hash} onInitialTargetOpened={consumeActivityTarget} navigation={shell.navigation} onBack={() => shell.select('wallet')} />
     : <NativeActivityScreen controller={evmActivity} accountLabel={label} initialHash={activityTarget?.hash} onInitialTargetOpened={consumeActivityTarget} onBack={() => shell.select('wallet')} navigation={shell.navigation} />;

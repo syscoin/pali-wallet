@@ -14,7 +14,7 @@ export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, o
   navigation: ShellLeafNavigation; guardianRecovery?: WatchGuardianRecoveryTool; onGuardianClose?(): void;
   initialGuardianScope?: string | null; onGuardianOpened?(): void;
   connections?: NativeConnectionsView;
-  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string): void;
+  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string, paired?: boolean): void;
   initialScan?: boolean; onScanStarted?(): void; onScanFinished?(): void;
 }) {
   const { t } = useNativeTranslation();

@@ -20,6 +20,7 @@ const firstNetwork = {
   kind: INetworkType.Syscoin,
   currency: 'SYS',
   slip44: 57,
+  utxoBackendChain: 'main',
   url: 'https://first.invalid',
 };
 const secondNetwork = {
@@ -28,6 +29,7 @@ const secondNetwork = {
   kind: INetworkType.Syscoin,
   currency: 'SYS',
   slip44: 1,
+  utxoBackendChain: 'test',
   url: 'https://second.invalid',
 };
 const mockState = {

@@ -108,7 +108,7 @@ jest.mock('utils/navigationState', () => ({
 jest.mock('state/vault/selectors', () => ({
   selectActiveAccount: () => ({ id: 0, address: ACCOUNT }),
   selectActiveAccountTransactions: () => ({
-    ethereum: { 5700: mockHistory },
+    ethereum: { [mockState.vault.activeNetwork.chainId]: mockHistory },
   }),
   selectValidEnsCache: () => ({}),
 }));
@@ -273,6 +273,63 @@ it('shows mined placement with an unknown execution outcome for a historical RPC
   expect(screen.queryByTestId('Success')).toBeNull();
   expect(screen.getByTestId('Gas Used').textContent).toBe('21,000');
 });
+
+it.each([true, false])(
+  'shows only the provider-reported Frame fee and payer (present %s)',
+  async (present) => {
+    mockState.vault.activeNetwork.chainId = 5757;
+    const row = {
+      hash: nextHash(),
+      chainId: 5757,
+      from: ACCOUNT,
+      to: null,
+      type: 6,
+      value: '0',
+      input: '0x',
+    };
+    mockReads.mockImplementation(async ([, method]: string[]) => {
+      if (method !== 'getEvmTransactionFromProvider')
+        throw new Error('Unexpected detail read');
+      return {
+        ...row,
+        blockNumber: 42,
+        blockHash: `0x${'33'.repeat(32)}`,
+        status: 'success',
+        gasUsed: '4',
+        effectiveGasPrice: '2',
+        ...(present && {
+          reportedFrameFee: { units: '9', asset: 'zkSYS', payer: ACCOUNT },
+        }),
+      };
+    });
+    const summary = {
+      ...row,
+      reportedFrameFee: { units: '8', asset: 'SYS', payer: TARGET },
+    };
+    mockHistory = [summary];
+    const view = render(
+      <EvmTransactionDetailsEnhanced hash={row.hash} tx={summary as any} />
+    );
+    await screen.findByTestId('Gas Used');
+    expect(screen.queryByTestId('Fees')?.textContent).toBe(
+      present ? '0.000000000000000009 zkSYS' : undefined
+    );
+    expect(screen.queryByTestId('transactions.feePayer')?.textContent).toBe(
+      present ? ACCOUNT : undefined
+    );
+    const replaced = {
+      ...summary,
+      blockNumber: 42,
+      blockHash: `0x${'44'.repeat(32)}`,
+    };
+    mockHistory = [replaced];
+    view.rerender(
+      <EvmTransactionDetailsEnhanced hash={row.hash} tx={replaced as any} />
+    );
+    expect(screen.queryByTestId('Fees')).toBeNull();
+    expect(screen.queryByTestId('transactions.feePayer')).toBeNull();
+  }
+);
 
 it('retains ordinary fees and value through the actual provider normalizer', async () => {
   await renderProviderTransaction(

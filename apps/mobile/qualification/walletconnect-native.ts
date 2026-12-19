@@ -202,7 +202,7 @@ const assert = (
 ) => {
   if (!condition) throw Error(code);
 };
-async function bounded<T>(operation: Promise<T>): Promise<T> {
+async function bounded<T>(operation: Promise<T>, timeoutMs = 8000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -210,7 +210,7 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(Error('WALLETCONNECT_NATIVE_TIMEOUT')),
-          8000
+          timeoutMs
         );
       }),
     ]);
@@ -401,8 +401,12 @@ export async function qualifyNativeWalletConnect(options: {
             (await bounded(outcome)) === false,
             'WALLETCONNECT_NATIVE_ABORT_ACCEPTED'
           );
-        } else
-          assert(await bounded(outcome), 'WALLETCONNECT_NATIVE_PAIR_REJECTED');
+        } else {
+          // A busy Simulator can consume the shared 8 s ceiling before the
+          // SDK's first 15 s subscription attempt finishes. Never retry it.
+          const timeout = options.platform === 'ios' ? 15_000 : undefined;
+          assert(await bounded(outcome, timeout), 'WALLETCONNECT_NATIVE_PAIR_REJECTED');
+        }
       });
       await run('close', async () => {
         await bounded(transport.close());

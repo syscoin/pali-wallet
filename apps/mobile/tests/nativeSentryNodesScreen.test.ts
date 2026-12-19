@@ -154,7 +154,7 @@ async function reviewNode(f: ReturnType<typeof fixture>) {
   tree = f.render(); press(button(tree, 'Review node')); await settle(); return f.render();
 }
 async function releaseForm(f: ReturnType<typeof fixture>) {
-  let tree = await ready(f); press(button(tree, 'Release collateral')); tree = f.render();
+  let tree = await ready(f); press(button(tree, 'Remove wallet protection')); tree = f.render();
   find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.onValueChange(true);
   return f.render();
 }
@@ -227,7 +227,7 @@ test('release requests shared authorization without an inline PIN and clears ack
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: pending.promise });
   let tree = await releaseForm(f);
   assert.equal(all(tree).filter(element => element.type === 'PinField').length, 0);
-  const submit = button(tree, 'Release collateral'); assert.equal(submit.props.disabled, false); press(submit); press(submit);
+  const submit = button(tree, 'Remove wallet protection'); assert.equal(submit.props.disabled, false); press(submit); press(submit);
   tree = f.render();
   assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false);
   assert.equal(f.calls.release.length, 1); assert.equal(Object.hasOwn(f.calls.release[0]!, 'password'), false);
@@ -255,14 +255,14 @@ test('Back from a reviewed node retires its manager and rejects the prior confir
 });
 
 test('Back clears release consent and rejects its prior submit under the replacement owner', async () => {
-  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Release collateral');
+  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection');
   goBack(tree); await settle(); tree = f.render(); press(stale); await settle(); assert.equal(f.calls.release.length, 0);
-  press(button(tree, 'Release collateral')); tree = f.render();
+  press(button(tree, 'Remove wallet protection')); tree = f.render();
   assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); f.dispose();
 });
 
 for (const event of ['background', 'inactive', 'blur'] as const) test(`${event} closes the release pane, clears credentials and rejects late actions after focus`, async () => {
-  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Release collateral');
+  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection');
   if (event === 'blur') f.emit('blur'); else f.emit('change', event);
   tree = f.render(); assert.ok(all(tree).filter(element => element.type === 'TextInput').every(element => element.props.value !== '123456')); assert.equal(f.calls.dispose, 1); assert.equal(f.backs(), 1);
   f.emit('change', 'active'); press(stale); await settle(); assert.equal(f.calls.release.length, 0); assert.equal(f.calls.writes, 0);
@@ -273,7 +273,7 @@ for (const event of ['inactive', 'blur', 'background'] as const) test(`collatera
   const proof = deferred<void>();
   const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: proof.promise, proofActive: true });
   try {
-    const tree = await releaseForm(f); press(button(tree, 'Release collateral'));
+    const tree = await releaseForm(f); press(button(tree, 'Remove wallet protection'));
     if (event === 'blur') f.emit('blur'); else f.emit('change', event);
     assert.equal(f.backs(), 0);
     assert.equal(f.calls.dispose, 0);
@@ -286,10 +286,10 @@ test('an authorization refusal completed while inactive retires the release atte
   const proof = deferred<void>();
   const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: proof.promise, proofActive: true });
   try {
-    const tree = await releaseForm(f); press(button(tree, 'Release collateral'));
+    const tree = await releaseForm(f); press(button(tree, 'Remove wallet protection'));
     f.emit('change', 'inactive'); proof.reject(Error('Synthetic OS refusal')); await settle();
     f.emit('change', 'active');
-    const retry = button(f.render(), 'Release collateral');
+    const retry = button(f.render(), 'Remove wallet protection');
     assert.equal(retry.props.disabled, false); assert.equal(f.calls.writes, 0);
     press(retry);
     assert.equal(find(f.render(), 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false);
@@ -306,7 +306,7 @@ for (const end of ['Back', 'background', 'unmount'] as const) test(`${end} dispo
 for (const action of ['prepare', 'confirm', 'release'] as const) test(`Back during ${action} disposes its owner and rejects a late result`, async () => {
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, ...(action === 'prepare' ? { preparing: pending.promise } : action === 'confirm' ? { confirming: pending.promise } : { releasing: pending.promise }) });
   let tree: Element;
-  if (action === 'release') { tree = await releaseForm(f); press(button(tree, 'Release collateral')); }
+  if (action === 'release') { tree = await releaseForm(f); press(button(tree, 'Remove wallet protection')); }
   else if (action === 'confirm') { tree = await reviewNode(f); press(button(tree, 'Link node')); }
   else { tree = await ready(f); press(button(tree, 'Link a node')); tree = f.render(); field(tree, 'Registration transaction ID').props.onChangeText(node.proTxHash); tree = f.render(); press(button(tree, 'Review node')); }
   tree = f.render(); goBack(tree); assert.equal(f.backs(), 1); assert.equal(f.calls.dispose, 1);
@@ -337,10 +337,10 @@ test('a failed refresh after a confirmed link never retries the commit or report
 
 test('a refused release retires its callback and a new release form requires acknowledgement again', async () => {
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: pending.promise });
-  let tree = await releaseForm(f); const stale = button(tree, 'Release collateral'); press(stale);
+  let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection'); press(stale);
   pending.reject(new Error('Private password error')); await settle(); tree = f.render();
   assert.match(text(tree), /Could not complete the action/); assert.doesNotMatch(text(tree), /Private password error|Collateral protection released\./);
   press(stale); await settle(); assert.equal(f.calls.release.length, 1); assert.equal(f.calls.writes, 0);
-  press(button(tree, 'Release collateral')); tree = f.render();
-  assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); assert.equal(button(tree, 'Release collateral').props.disabled, true); f.dispose();
+  press(button(tree, 'Remove wallet protection')); tree = f.render();
+  assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); assert.equal(button(tree, 'Remove wallet protection').props.disabled, true); f.dispose();
 });

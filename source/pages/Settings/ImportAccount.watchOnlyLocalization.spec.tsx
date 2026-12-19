@@ -120,7 +120,7 @@ it.each(locales)(
     const translation = resources[locale];
     const instance = createInstance();
     await instance.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       fallbackLng: 'en',
       react: { useSuspense: false },
@@ -280,7 +280,7 @@ it.each(locales)(
     mockPrivateInputValid = true;
     const instance = createInstance();
     await instance.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       fallbackLng: 'en',
       react: { useSuspense: false },
@@ -373,7 +373,7 @@ it.each(locales)(
     const translation = resources[locale];
     const instance = createInstance();
     await instance.use(initReactI18next).init({
-      initImmediate: false,
+      initAsync: false,
       lng: locale,
       fallbackLng: 'en',
       react: { useSuspense: false },

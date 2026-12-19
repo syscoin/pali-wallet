@@ -9,6 +9,7 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -95,10 +96,20 @@ test('the dismissed Home faucet banner reopens by Tab with Enter and Space', asy
       viewport: { width: 400, height: 620 },
     });
     const fixture = createIsolatedVaultFixture();
+    const historyUrls = initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      fixture.evmAddresses[0]
+    )
+      .filter(({ action }) => action !== 'tokenlist')
+      .map(({ url }) => url.href);
     routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      (url) =>
+        historyUrls.includes(url.href)
+          ? { status: '1', message: 'OK', result: [] }
+          : undefined
     );
     wallet.context.on('request', (request) => {
       let body: any;
@@ -349,7 +360,12 @@ test('the dismissed Home faucet banner reopens by Tab with Enter and Space', asy
         expect(forbiddenRequests).toEqual([]);
         expect(deniedBalanceReads).toEqual([]);
         expect(routes!.deniedWrites).toEqual([]);
-        expect(routes!.reads).toContain(
+        expect(routes!.reads).toEqual(
+          expect.arrayContaining(
+            historyUrls.map((url) => 'synthetic-get:' + url)
+          )
+        );
+        expect(routes!.reads).not.toContain(
           'synthetic-evm:eth_getTransactionCount'
         );
         expect(extensionEvidence()).toEqual(runtime);

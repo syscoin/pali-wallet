@@ -4,6 +4,14 @@ import { EVM_TRANSACTION_HISTORY_SOURCE } from 'utils/evmNonce';
 
 import EvmTransactionsController from './evm';
 
+const originalFetch = global.fetch;
+beforeEach(() => {
+  global.fetch = jest.mocked(retryableFetch) as unknown as typeof fetch;
+});
+afterAll(() => {
+  global.fetch = originalFetch;
+});
+
 let mockHint: number | undefined;
 jest.mock('state/store', () => ({
   __esModule: true,
@@ -213,7 +221,7 @@ it.each(
   async ({ endpoint, failure, survivingCount }) => {
     const failed =
       failure === 'http'
-        ? response(null, {}, 503)
+        ? response(null, {}, 500)
         : response('Rate limit exceeded', { status: '0', message: 'NOTOK' });
     const surviving = Array.from({ length: survivingCount }, (_, index) =>
       event(index ? 'b' : 'a')
@@ -226,7 +234,7 @@ it.each(
     const incomplete = await fetchPage();
     expect(incomplete.transactions).toBeNull();
     expect(incomplete.error).toContain(
-      failure === 'http' ? '503' : 'Rate limit exceeded'
+      failure === 'http' ? '500' : 'Rate limit exceeded'
     );
     expect(incomplete.hasMore).toBeUndefined();
 

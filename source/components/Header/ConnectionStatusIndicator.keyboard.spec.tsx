@@ -154,7 +154,7 @@ afterEach(() => {
 const mount = async () => {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'de',
     fallbackLng: 'en',
     resources: { de: { translation: de }, en: { translation: en } },

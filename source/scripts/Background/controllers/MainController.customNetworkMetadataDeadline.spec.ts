@@ -12,6 +12,7 @@ jest.mock('@trezor/connect-webextension', () => ({
   DEVICE_EVENT: 'device-event',
 }));
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { loadState, walletPersistenceGate } from 'state/paliStorage';
 import store, { persistCommittedWalletState } from 'state/store';
 import { restoreVaultSnapshot } from 'state/vault';
@@ -34,10 +35,10 @@ const source: INetwork = {
 };
 const target: INetwork = {
   ...source,
-  chainId: 31337,
+  chainId: 5700,
   label: 'Metadata deadline synthetic network',
   currency: 'test',
-  url: 'http://127.0.0.1:18545/rpc',
+  url: createExtensionEvmNetworks()[5700].url,
 };
 const metadata = [
   {
@@ -176,7 +177,7 @@ it('preserves fast optional metadata enrichment before acknowledging the durable
     controllerEmitter(['wallet', 'addCustomRpc'], [target])
   ).resolves.toMatchObject({
     ...target,
-    coingeckoId: 'synthetic-native-coin',
+    coingeckoId: 'syscoin',
     coingeckoPlatformId: 'synthetic-platform',
   });
   const state = await snapshot();
@@ -219,7 +220,7 @@ it('acknowledges the exact durable add before slow optional metadata arrives and
   expect(await snapshot()).toEqual({ live: null, saved: null });
   await jest.advanceTimersByTimeAsync(2);
   await completion;
-  const expected = { ...target, default: false };
+  const expected = { ...target, default: false, coingeckoId: 'syscoin' };
   expect(outcome).toEqual({ status: 'success', result: expected });
   expect(await snapshot()).toEqual({ live: expected, saved: expected });
   const metadataTimers = timer.mock.calls.flatMap((args, index) =>
@@ -273,7 +274,11 @@ it('ignores a late metadata rejection after a successful bounded add', async () 
   mode = 'held';
   const completion = controllerEmitter(['wallet', 'addCustomRpc'], [target]);
   await jest.advanceTimersByTimeAsync(1001);
-  await expect(completion).resolves.toEqual({ ...target, default: false });
+  await expect(completion).resolves.toEqual({
+    ...target,
+    default: false,
+    coingeckoId: 'syscoin',
+  });
   const saved = await snapshot();
   rejectMetadata!(new Error('Synthetic late metadata refusal'));
   await jest.advanceTimersByTimeAsync(1);
@@ -300,7 +305,7 @@ it('retains a genuine storage refusal and retries without a late metadata write'
     controllerEmitter(['wallet', 'addCustomRpc'], [target])
   ).resolves.toMatchObject({
     ...target,
-    coingeckoId: 'synthetic-native-coin',
+    coingeckoId: 'syscoin',
     coingeckoPlatformId: 'synthetic-platform',
   });
   const saved = await snapshot();

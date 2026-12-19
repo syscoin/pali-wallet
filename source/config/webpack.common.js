@@ -9,6 +9,7 @@ const { join, resolve } = require('path');
 const { DefinePlugin, IgnorePlugin, ProvidePlugin } = require('webpack');
 
 const ethersPublicAliases = require('./ethersPublicAliases');
+const isMemoizeOnly = require('./isMemoizeOnly');
 const {
   createIdenticalDependencyDedupPlugins,
 } = require('./plugins/deduplicateIdenticalDependencies');
@@ -21,13 +22,49 @@ const passkeyGuardianShortRecoveryDelaySeconds = Number(
   process.env.PASSKEY_GUARDIAN_SHORT_RECOVERY_DELAY_SECONDS || 0
 );
 
+// Only share modules already required at startup by every listed entry.
+// Each page and worker still instantiates its own modules.
+function sharedStartup(name, entries, priority) {
+  return {
+    test: /\.(?:[cm]?[jt]sx?|json)$/,
+    chunks: (chunk) => entries.includes(chunk.name),
+    name,
+    priority,
+    usedExports: true,
+    minChunks: entries.length,
+    enforce: true,
+  };
+}
+
+function isLazyUiChunk(chunk) {
+  const runtimes =
+    typeof chunk.runtime === 'string'
+      ? [chunk.runtime]
+      : [...(chunk.runtime || [])];
+  return (
+    !chunk.canBeInitial() &&
+    runtimes.length > 0 &&
+    runtimes.every((runtime) => runtime === 'app' || runtime === 'external')
+  );
+}
+
 module.exports = {
   entry: {
+    ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+      ? {
+          privateZksys: join(
+            sourcePath,
+            'pages/Settings/privateZksysEntry.tsx'
+          ),
+        }
+      : {}),
     background: {
       import: join(sourcePath, 'scripts/Background', 'index.ts'),
-      // MV3 runs without a DOM. Only packaged scripts may load in its worker.
+      // Firefox MV3 uses a document for the background, Chrome uses a worker.
       chunkLoading:
-        process.env.MANIFEST_TYPE === 'MV2' ? 'jsonp' : 'import-scripts',
+        targetBrowser === 'firefox' || process.env.MANIFEST_TYPE === 'MV2'
+          ? 'jsonp'
+          : 'import-scripts',
     },
     inpage: join(sourcePath, 'scripts/ContentScript', 'inject/inpage.ts'),
     pali: join(sourcePath, 'scripts/ContentScript', 'inject/pali.ts'),
@@ -63,6 +100,8 @@ module.exports = {
       types: resolve(__dirname, '../../source/types'),
       utils: resolve(__dirname, '../../source/utils'),
       helpers: resolve(__dirname, '../../source/helpers'),
+      // Reuse the SDK's browser transport without pulling in Axios twice.
+      axios$: require.resolve('axios/dist/browser/axios.cjs'),
       ...ethersPublicAliases,
       // Ensure consistent process resolution across all modules
       'process/browser.js': require.resolve('process/browser.js'),
@@ -82,6 +121,76 @@ module.exports = {
   },
   module: {
     rules: [
+      {
+        test: /[\\/]source[\\/]wallet[\\/]guardianDeployment\.mjs$/,
+        use: join(__dirname, 'loaders/compactGuardian.js'),
+      },
+      {
+        // Share only the transaction parser. Ledger's ESM address helpers
+        // must keep their own ECC configuration.
+        test: /[\\/]source[\\/]wallet[\\/]utxoCompactDiscovery\.ts$/,
+        resolve: {
+          alias: { 'bitcoinjs-lib$': require.resolve('bitcoinjs-lib') },
+        },
+      },
+      {
+        // micro-ftch selects browser fetch in both extension pages and workers.
+        // Avoid shipping the HTTP and decompression shims for its Node branch.
+        test: /[\\/]node_modules[\\/]micro-ftch[\\/]index\.js$/,
+        resolve: {
+          alias: Object.freeze({
+            http$: false,
+            https$: false,
+            zlib$: false,
+            url$: false,
+          }),
+        },
+      },
+      {
+        // These SDK files use only randomBytes and createHash. Other callers
+        // keep the full Node compatibility layer.
+        test: /[\\/](?:syscoinjs-lib[\\/]bip84-replacement|@sidhujag[\\/]sysweb3-keyring[\\/]cjs[\\/]keyring-core)\.js$/,
+        resolve: {
+          alias: { crypto$: join(__dirname, 'sdkCrypto.js') },
+        },
+      },
+      {
+        // Ledger imports only TypedDataUtils from this package.
+        test: /[\\/]@sidhujag[\\/]sysweb3-keyring[\\/]esm[\\/]ledger[\\/]dmk-evm\.js$/,
+        resolve: {
+          alias: {
+            '@metamask/eth-sig-util$': '@metamask/eth-sig-util/sign-typed-data',
+          },
+        },
+      },
+      {
+        test: /[\\/]@sidhujag[\\/]sysweb3-network[\\/]cjs[\\/]rpc\.js$/,
+        resolve: {
+          alias: { 'eth-chains$': join(__dirname, 'ethChainLookup.js') },
+        },
+      },
+      {
+        test: /[\\/]node_modules[\\/](?:bip32|bitcoinjs-lib|ecpair)[\\/]src[\\/]cjs[\\/].+\.cjs$/,
+        use: join(__dirname, 'loaders/directValibot.js'),
+      },
+      {
+        test: isMemoizeOnly,
+        resolve: { alias: { lodash$: join(__dirname, 'sdkMemoize.js') } },
+      },
+      {
+        test: [
+          /[\\/]wallet[\\/]shrincsProgram\.ts$/,
+          /[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]dist[\\/]shrincs-verifier\.js$/,
+        ],
+        enforce: 'pre',
+        use: join(__dirname, 'loaders/packageShrincs.js'),
+      },
+      {
+        // Payment key generation and backup import run in the installed MV3
+        // worker, where Chrome seals importScripts after initial evaluation.
+        test: /[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]dist[\\/]p2mr\.js$/,
+        parser: { dynamicImportMode: 'eager' },
+      },
       {
         test: /\.json$/,
         include: join(sourcePath, 'assets/locales'),
@@ -198,6 +307,26 @@ module.exports = {
   },
   plugins: [
     ...createIdenticalDependencyDedupPlugins(),
+    function synchronousWorkerStartup(compiler) {
+      // Classic MV3 must register listeners and warm imports during evaluation.
+      // Webpack otherwise defers the entry to a promise even after importScripts.
+      compiler.hooks.thisCompilation.tap('PaliWorkerStartup', (compilation) => {
+        compilation.hooks.runtimeModule.tap(
+          'PaliWorkerStartup',
+          (mod, chunk) => {
+            if (
+              chunk.name === 'background' &&
+              chunk.getEntryOptions()?.chunkLoading === 'import-scripts' &&
+              mod.name === 'startup chunk dependencies'
+            ) {
+              if (typeof mod.asyncChunkLoading !== 'boolean')
+                throw new Error('Unsupported Webpack worker startup');
+              mod.asyncChunkLoading = false;
+            }
+          }
+        );
+      });
+    },
     new ForkTsCheckerWebpackPlugin({
       typescript: {
         memoryLimit: 4096,
@@ -205,6 +334,9 @@ module.exports = {
     }),
     new DefinePlugin({
       NODE_ENV: JSON.stringify(process.env.NODE_ENV),
+      'process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST': JSON.stringify(
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' ? '1' : ''
+      ),
       'process.env.PALI_EXTENSION_CHANNEL': JSON.stringify(
         process.env.NODE_ENV === 'canary' ? 'canary' : 'stable'
       ),
@@ -232,6 +364,15 @@ module.exports = {
     new NodePolyfillPlugin({
       excludeAliases: ['console'],
     }),
+    ...(process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+      ? [
+          new HtmlWebpackPlugin({
+            template: join(viewsPath, 'private-zksys.html'),
+            chunks: ['privateZksys'],
+            filename: 'private-zksys.html',
+          }),
+        ]
+      : []),
     new HtmlWebpackPlugin({
       template: join(viewsPath, 'app.html'),
       inject: 'body',
@@ -373,6 +514,60 @@ module.exports = {
   optimization: {
     splitChunks: {
       cacheGroups: {
+        // Share modules that are already needed by multiple lazy approval or
+        // settings pages. Webpack groups them by their actual consuming routes.
+        lazyUiShared: {
+          chunks: isLazyUiChunk,
+          minChunks: 2,
+          minSize: 8000,
+          priority: -5,
+          reuseExistingChunk: true,
+        },
+        walletBase: sharedStartup(
+          'wallet-base',
+          ['background', 'ledgerHost', 'app', 'external'],
+          32
+        ),
+        walletState: sharedStartup(
+          'wallet-state',
+          ['background', 'app', 'external'],
+          31
+        ),
+        // These modules already load in all three runtimes. Share their code
+        // across different export subsets while keeping state local.
+        walletStartup: {
+          ...sharedStartup(
+            'wallet-state',
+            ['background', 'app', 'external'],
+            30
+          ),
+          test: /[\\/]source[\\/](?:state[\\/](?:vault(?:Global)?[\\/]index|vaultCache)|utils[\\/]smartAccount[\\/](?:contracts|deploymentMetadata))\.ts$/,
+          usedExports: false,
+        },
+        // Prefer the page-only vendor group when it also matches. Share
+        // the remaining worker and Ledger imports across export subsets.
+        walletCore: {
+          test: /[\\/]node_modules[\\/].+\.(?:[cm]?js|json)$/,
+          chunks: (chunk) =>
+            chunk.name === 'background' || chunk.name === 'ledgerHost',
+          name: 'wallet-core',
+          priority: 10,
+          usedExports: false,
+          minChunks: 2,
+          enforce: true,
+        },
+        // The wallet pages and the Ledger host already load these same modules.
+        // Share their packaged bytes while each page keeps its own runtime.
+        walletPageVendors: {
+          test: /[\\/]node_modules[\\/](?:i18next[\\/]dist[\\/]esm[\\/]i18next\.js$|ethers[\\/]lib\.esm[\\/]abi[\\/])/,
+          chunks: (chunk) =>
+            ['app', 'external', 'ledgerHost'].includes(chunk.name),
+          name: 'wallet-page-vendors',
+          priority: 20,
+          usedExports: false,
+          minChunks: 2,
+          enforce: true,
+        },
         // These exact modules are duplicated in both initial UI bundles.
         // Share that group between the pages; the worker keeps its static copy.
         uiSharedVendors: {
@@ -393,10 +588,10 @@ module.exports = {
           minChunks: 2,
           enforce: true,
         },
-        // Both UI entrypoints already include these views. Emit their shared
-        // bytes once; keep the worker and lazy hardware entrypoint isolated.
+        // Share TypeScript modules already loaded by both initial UI pages.
+        // The worker and lazy hardware routes keep their own module graphs.
         uiSharedViews: {
-          test: /[\\/]source[\\/](?:components[\\/]|utils[\\/]transactions\.ts$|shared[\\/]evmHistory\.ts$)/,
+          test: /[\\/]source[\\/].*\.tsx?$/,
           chunks(chunk) {
             return (
               chunk.canBeInitial() &&
@@ -442,19 +637,7 @@ module.exports = {
               )
             );
           },
-          chunks(chunk) {
-            const runtimes =
-              typeof chunk.runtime === 'string'
-                ? [chunk.runtime]
-                : [...(chunk.runtime || [])];
-            return (
-              !chunk.canBeInitial() &&
-              runtimes.length > 0 &&
-              runtimes.every(
-                (runtime) => runtime === 'app' || runtime === 'external'
-              )
-            );
-          },
+          chunks: isLazyUiChunk,
           name: 'smart-account-execution-shared',
           // Different approval routes use different exports of the same graph.
           usedExports: false,
@@ -465,19 +648,7 @@ module.exports = {
         // helpers. Keep one UI copy without moving the worker's initial graph.
         smartAccountModuleCommands: {
           test: /[\\/]source[\\/]utils[\\/]smartAccount[\\/]moduleCommands\.ts$/,
-          chunks(chunk) {
-            const runtimes =
-              typeof chunk.runtime === 'string'
-                ? [chunk.runtime]
-                : [...(chunk.runtime || [])];
-            return (
-              !chunk.canBeInitial() &&
-              runtimes.length > 0 &&
-              runtimes.every(
-                (runtime) => runtime === 'app' || runtime === 'external'
-              )
-            );
-          },
+          chunks: isLazyUiChunk,
           name: 'smart-account-module-commands',
           usedExports: false,
           minChunks: 2,
@@ -505,9 +676,31 @@ module.exports = {
         // The same installed Sentry curve/hash modules serve several lazy
         // paths. Share identical modules without aliasing dependency versions.
         sentryCryptoShared: {
-          test: /[\\/]node_modules[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]node_modules[\\/]@noble[\\/]/,
+          test(module, { chunkGraph }) {
+            if (
+              !/[\\/]node_modules[\\/]@sidhujag[\\/]sysweb3-sentry[\\/]node_modules[\\/]@noble[\\/]/.test(
+                module.resource
+              )
+            )
+              return false;
+            // The initial worker already provides these hash modules when loading
+            // Sentry. Forcing them into an async shared chunk duplicates their bytes.
+            if (/[\\/]@noble[\\/]hashes[\\/]/.test(module.resource))
+              return ![...chunkGraph.getModuleChunksIterable(module)].some(
+                (chunk) => chunk.name === 'background'
+              );
+            return true;
+          },
           chunks: 'async',
-          name: 'sentry-crypto-shared',
+          // The background review preloads hashes. Keep the lazy signing
+          // workers' curves and SLH implementation out of that warm chunk.
+          name(module) {
+            if (/[\\/]@noble[\\/]curves[\\/]/.test(module.resource))
+              return 'sentry-curves';
+            if (/[\\/]@noble[\\/]post-quantum[\\/]/.test(module.resource))
+              return 'sentry-slh';
+            return 'sentry-crypto-shared';
+          },
           minChunks: 2,
           enforce: true,
         },
@@ -603,7 +796,7 @@ module.exports = {
         },
       },
       chunks(chunk) {
-        // Only split chunks for app and external, NOT background, contentScript, inpage, pali, or handleWindowProperties
+        // Other initial entries must opt in through a scoped cache group.
         return (
           chunk.name === 'app' ||
           chunk.name === 'vendor' ||

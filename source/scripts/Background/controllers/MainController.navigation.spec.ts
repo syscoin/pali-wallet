@@ -134,7 +134,12 @@ describe('transaction cleanup preserves the public browsing caller', () => {
       vault: {
         activeAccount: account,
         accounts: { HDAccount: { 0: { address: '0x1234' } } },
-        activeNetwork: { chainId: 1, kind: 'Ethereum', url: 'rpc-a' },
+        activeNetwork: {
+          chainId: 1,
+          kind: 'ethereum',
+          url: 'https://ethereum-rpc.publicnode.com',
+          slip44: 60,
+        },
       },
       vaultGlobal: { advancedSettings: { autolock: 0 } },
     } as any);
@@ -157,7 +162,7 @@ describe('transaction cleanup preserves the public browsing caller', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('retains Smart Account Settings and its Back destination after a no-gas error', async () => {
+  it('retains Smart Account Settings and its Back destination after a refused generic send', async () => {
     await saveNavigationState(
       '/settings/account/smart-account-policy',
       undefined,
@@ -173,12 +178,15 @@ describe('transaction cleanup preserves the public browsing caller', () => {
         undefined,
         { assertCurrentContext: () => undefined }
       )
-    ).rejects.toThrow('Insufficient funds');
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('post-quantum Frame account'),
+      transactionNotBroadcast: true,
+    });
     const saved = await loadNavigationState();
     expect(saved?.currentPath).toBe('/settings/account/smart-account-policy');
     expect(saved?.returnContext?.returnRoute).toBe('/home/smart-account');
     expect(saved?.scrollPositions).toEqual({ 'smart-account-policy': 317 });
-    expect(sender).toHaveBeenCalledTimes(1);
+    expect(sender).not.toHaveBeenCalled();
     expect(clearNavigationState).not.toHaveBeenCalled();
   });
 
@@ -192,15 +200,7 @@ describe('transaction cleanup preserves the public browsing caller', () => {
         search: '?tab=assets',
       })
     );
-    await expect(
-      wallet.sendAndSaveEthTransaction(
-        { chainId: 1 },
-        false,
-        account,
-        undefined,
-        { assertCurrentContext: () => undefined }
-      )
-    ).rejects.toThrow('Insufficient funds');
+    await clearTransactionNavigationState();
     const saved = await loadNavigationState();
     expect(saved?.currentPath).toBe('/home?tab=assets');
     expect(JSON.stringify(saved)).not.toMatch(
@@ -219,7 +219,11 @@ describe('transaction cleanup preserves the public browsing caller', () => {
         undefined,
         { clearNavigation: false, assertCurrentContext: () => undefined }
       )
-    ).rejects.toThrow('Insufficient funds');
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('post-quantum Frame account'),
+      transactionNotBroadcast: true,
+    });
+    expect(sender).not.toHaveBeenCalled();
     expect(clearTransactionNavigationState).not.toHaveBeenCalled();
     expect(JSON.stringify(mockStored)).toBe(before);
   });

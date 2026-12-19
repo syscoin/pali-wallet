@@ -139,6 +139,7 @@ test('published SDK and real SQLite bind saved collectibles, exact envelopes and
   try {
     const owner = await open();
     await owner.importPhrase(phrase);
+    await owner.selectNetwork('ethereum', owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
     await runtime.backup.confirm(await runtime.backup.fingerprint());
     owner.lock();
     await owner.unlock();
@@ -223,7 +224,7 @@ test('published SDK and real SQLite bind saved collectibles, exact envelopes and
     assert.equal(beforeNetwork.signal.aborted, false);
     const selectNetwork = (networkId: string) =>
       owner.selectNetwork(networkId, owner.getSnapshot().revision, owner.getCatalogue()!.revision, () => {});
-    const changeNetwork = selectNetwork('base');
+    const changeNetwork = selectNetwork('syscoin-nevm');
     assert.equal(beforeNetwork.signal.aborted, true);
     await changeNetwork;
     await assert.rejects(resolveCollectible(multi, current), { code: 'NOT_READY' });

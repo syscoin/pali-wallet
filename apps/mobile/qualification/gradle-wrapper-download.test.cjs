@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const { configureGradleWrapperDownload } = require('./gradle-wrapper-download.cjs');
 
@@ -100,5 +100,47 @@ test('every Android qualification mode configures the wrapper before JVM checks 
     const lane = yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
     assert(lane.on.pull_request.paths.includes(dependency));
     assert(lane.on.pull_request.paths.includes(workflowFile));
+  }
+});
+
+test('the Android ownership gate retries a missing React Native classpath POM once, before tasks start', () => {
+  const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/mobile-native-qualification.yml'), 'utf8'));
+  const step = workflow.jobs.android.steps.find(s => s.name === 'Run Android JVM SLH and WebSocket ownership checks');
+  const missing = [
+    "Error resolving plugin [id: 'com.facebook.react.settings']",
+    "> A problem occurred configuring project ':gradle-plugin'.",
+    "   > Could not resolve all artifacts for configuration 'classpath'.",
+    '      > Could not find org.jetbrains.kotlin:kotlin-stdlib:2.3.0.',
+    '          - https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.pom',
+  ].join('\n');
+  for (const [mode, diagnostic, attempts, success] of [
+    ['normal', '', 1, true],
+    ['recovered', missing, 2, true],
+    ['persistent', missing, 2, false],
+    ['task', '> Task :pali-wallet-crypto:testDebugUnitTest FAILED\n' + missing, 1, false],
+    ['unrelated', missing.replace('classpath', 'runtimeClasspath'), 1, false],
+  ]) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-gradle-retry-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'android'));
+      fs.writeFileSync(path.join(tmp, 'android/gradlew'), [
+        '#!/bin/bash', 'echo "$*" >> "$RUNNER_TEMP/calls"',
+        '[[ $1 == :pali-walletconnect-socket:testDebugUnitTest || $MODE == normal ]] && exit 0',
+        '[[ $MODE == recovered && "$*" == *--refresh-dependencies* ]] && exit 0',
+        'echo "$DIAGNOSTIC" >&2', 'exit 1',
+      ].join('\n'), { mode: 0o755 });
+      const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', 'sleep() { :; }\ncurl() { exit 99; }\n' + step.run], {
+        cwd: tmp, env: { PATH: process.env.PATH, RUNNER_TEMP: tmp, MODE: mode, DIAGNOSTIC: diagnostic },
+      });
+      assert.equal(result.status, success ? 0 : 1, mode);
+      const calls = fs.readFileSync(path.join(tmp, 'calls'), 'utf8').trim().split('\n');
+      assert.match(calls[0], /^:pali-wallet-crypto:testDebugUnitTest .*PaliSlhLeafOperationTest /);
+      assert.equal(calls.length, attempts + Number(success));
+      if (attempts === 2) {
+        assert.equal(calls[1], calls[0] + ' --refresh-dependencies');
+        assert.equal(fs.readFileSync(path.join(tmp, 'pali-native-android/slh-leaf-ownership.log.classpath'), 'utf8'), diagnostic + '\n');
+      }
+      if (success) assert.match(calls.at(-1), /^:pali-walletconnect-socket:testDebugUnitTest .*SocketRegistryTest /);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
 });

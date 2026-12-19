@@ -3,14 +3,11 @@ import type { SentryCryptoJob } from './sentryCryptoJobs';
 
 const mockSign = jest.fn();
 const mockVerify = jest.fn();
-jest.mock(
-  '@sidhujag/sysweb3-sentry',
-  () => ({
-    signSentryGovernanceVote: (...args: unknown[]) => mockSign(...args),
-    verifySentryGovernanceVote: (...args: unknown[]) => mockVerify(...args),
-  }),
-  { virtual: true }
-);
+jest.mock('@sidhujag/sysweb3-sentry', () => ({
+  isSentryOwnerDraft: () => false,
+  signSentryGovernanceVote: (...args: unknown[]) => mockSign(...args),
+  verifySentryGovernanceVote: (...args: unknown[]) => mockVerify(...args),
+}));
 const job = {
   type: 'signVote',
   request: { proposalHash: 'reviewed-proposal' },
@@ -62,4 +59,28 @@ it('does not disclose SDK exceptions containing private input', async () => {
   await expect(executeSentryCryptoJob(job, () => undefined)).rejects.toThrow(
     /^Sentry key validation or authorization failed$/
   );
+});
+
+it('derives the regtest key and signs using the draft stateless path', async () => {
+  const { createHash } = await import('node:crypto');
+  const sequence = (n: number) =>
+    Buffer.from(Array.from({ length: n }, (_, i) => i)).toString('hex');
+  const secretKey = sequence(48);
+  await expect(
+    executeSentryCryptoJob(
+      { type: 'deriveRegtestShrincsPayment', secretKey },
+      () => undefined
+    )
+  ).resolves.toEqual({
+    publicKey:
+      '202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b070d7368ea55b5e417bf875eab1a7900',
+  });
+  const { signature } = await executeSentryCryptoJob<{ signature: string }>(
+    { type: 'signRegtestShrincsPayment', secretKey, digest: sequence(32) },
+    () => undefined
+  );
+  expect(signature.length).toBe(5777 * 2);
+  expect(
+    createHash('sha256').update(Buffer.from(signature, 'hex')).digest('hex')
+  ).toBe('0ae7921f2b372e192921b480008f0f9ccee598ec82b279856be16c4ca222ec27');
 });

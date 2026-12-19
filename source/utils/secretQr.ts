@@ -1,4 +1,5 @@
 import { isRecoveryPhraseWordCount } from '../shared/recoveryPhrase.ts';
+import { isP2MRPaymentBackup } from '../shared/utxoPrivateKey.ts';
 
 export type SecretQrKind = 'privateKey' | 'recoveryPhrase';
 
@@ -18,7 +19,8 @@ export function parseSecretQr(text: string, kind: SecretQrKind): string | null {
 
   // Bitcoin-based forms accept WIF and extended private keys. Network and
   // checksum validation belong to the normal import path.
-  return /^[1-9A-HJ-NP-Za-km-z]{51,52}$/.test(value) ||
+  return isP2MRPaymentBackup(value) ||
+    /^[1-9A-HJ-NP-Za-km-z]{51,52}$/.test(value) ||
     /^(?:[xyztuv]prv)[1-9A-HJ-NP-Za-km-z]{107,108}$/.test(value)
     ? value
     : null;

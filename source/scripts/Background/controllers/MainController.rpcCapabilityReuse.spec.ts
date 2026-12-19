@@ -20,6 +20,7 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
 }));
 
 import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring';
+import { checkRpcBatchLimit } from 'tests/helpers/rpcBatchLimit';
 
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
 
@@ -133,4 +134,17 @@ it('keeps the published provider fallback on the same chain capability owner', a
   expect(
     jest.mocked(CustomJsonRpcProvider).mock.calls.at(-1)?.[3]?.capabilities
   ).toBe(expected);
+});
+
+it('keeps the tighter endpoint limit across fresh receipt readers', async () => {
+  const wallet: any = Object.create(MainController.prototype);
+  wallet.rpcReadCapabilities = createRpcReadCapabilitiesOwner();
+  await checkRpcBatchLimit((network, requests, fetcher) => {
+    global.fetch = fetcher as typeof fetch;
+    return wallet.withReceiptReadProvider(
+      new AbortController().signal,
+      { ...mockNetwork, ...network },
+      (provider: CustomJsonRpcProvider) => provider.readMany(requests)
+    );
+  });
 });

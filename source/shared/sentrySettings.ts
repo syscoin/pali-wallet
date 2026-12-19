@@ -30,9 +30,8 @@ export function sentrySettingsStorageKey(
 export function parseSentrySettingsStorageKey(
   key: string
 ): Readonly<{ network: SentryNetwork; vaultId: string }> | null {
-  const matched = /^sentry-settings-v1:([a-f0-9]{64}):(mainnet|testnet)$/.exec(
-    key
-  );
+  const matched =
+    /^sentry-settings-v1:([a-f0-9]{64}):(mainnet|testnet|regtest)$/.exec(key);
   return matched
     ? Object.freeze({
         vaultId: matched[1]!,
