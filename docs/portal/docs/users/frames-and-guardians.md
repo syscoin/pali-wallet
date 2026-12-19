@@ -1,5 +1,6 @@
 ---
 title: Frames and guardian alerts
+description: Compare Regular and Protected payments in Pali, see which key can finish a guardian recovery and check when an emergency freeze ends.
 ---
 
 ## Frame transactions
@@ -10,9 +11,39 @@ To move funds from a legacy ECDSA account, use Send in the wallet on a supported
 
 ## Spending protection
 
-You keep the same zkSYS address and balance. You can set up spending protection and recovery separately.
+Your spending rule controls who can pay. Your recovery rule controls who can replace the keys. You choose them separately and keep the same zkSYS address.
 
-**Regular** payments use the owner key. **Protected** payments always need both spending keys, even with zero delay. If you set a delay, queue the payment first. Once the wait ends, use both keys to approve it within 7 days.
+**Regular** payments use the owner key. **Protected** payments always need both spending keys, even with zero delay. With a delay, the owner can queue the payment alone. Once the wait ends, use both keys to approve it within 7 days.
+
+Queue **1 SYS to Alice** and only that payment can go through. To change the recipient or amount, cancel with both keys or let the request expire. Queue the new payment to start a fresh wait.
+
+<details>
+<summary>“Transaction confirmed” — did I pay?</summary>
+
+Check the action on the receipt. These screens show one test payment in Pali.
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Queue · Send</strong> The owner queued the request. Alice has received nothing yet.</figcaption>
+  <img src="/img/screens/protected-queued.png" width="410" height="221" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Available → Release by</strong> Both keys must approve the payment between these times. Waiting alone never sends funds.</figcaption>
+  <img src="/img/screens/protected-window.png" width="410" height="253" alt="" loading="lazy" />
+</figure>
+
+<figure className="payment-receipts">
+  <figcaption><strong lang="en">Send</strong> The payment went through. Check the recipient and amount on this receipt.</figcaption>
+  <img src="/img/screens/protected-sent.png" width="410" height="149" alt="" loading="lazy" />
+</figure>
+
+Open **Verification details**. On <span lang="en">Queue · Send</span>, use <span lang="en">Release digest</span>. The other value identifies the queue request. Check that every character matches <span lang="en">Queued digest</span> during the wait and <span lang="en">Transaction digest</span> on <span lang="en">Send</span>. If they differ, stop before approving.
+
+</details>
+
+**Lost your approval phone?** With Protected mode and a spending key required for recovery, your guardian proposes two new keys. After the wait, the owner key on your other device can finish recovery at the same address. That key alone cannot send a payment.
+
+[Compare all four settings without connecting a wallet](https://docs.syscoin.org/tools/guardian.html)
 
 - **In this wallet** — Choose a separate key in this account or another local Pali account. They share your recovery phrase.
 - **On another device** — Show your pairing QR. On the second device choose **Approve for another account** and scan it. Scan the approval card back on the owner device. Compare the address and key. Then show the setup QR, check the policy on the second device and scan its confirmation back. If someone else holds the key, every protected payment needs their help.
@@ -52,12 +83,17 @@ If you already queued a payment, reconnect from the owner’s wallet. Choose **S
 
 ### Who can complete or stop recovery?
 
-| Mode | If you lose a key | Who can stop recovery |
+If you require a spending key, keep at least one. Losing the owner key in Regular mode or both keys in Protected mode blocks recovery.
+
+<div className="guardian-matrix">
+
+| Action | Regular | Protected |
 | --- | --- | --- |
-| Regular · Key required | You need the owner key to finish. Losing it blocks recovery. | Owner |
-| Regular · Guardian alone | Your guardian can finish if you lose your owner key. | Owner |
-| Protected · Key required | You can finish with either key. Losing both blocks recovery. | Both spending keys together |
-| Protected · Guardian alone | Your guardian can finish if you lose both keys. | Both spending keys together |
+| Finish if a key is required | Owner | Either key |
+| Finish with Guardian alone | Guardian | Guardian |
+| Stop recovery | Owner | Both keys |
+
+</div>
 
 To finish with the approval key on a paired phone, open **Approve for another account → Continue with saved owner → Review recovery**. Verify the replacement keys. Approve only during the window shown. This finishes recovery in one transaction.
 
@@ -67,19 +103,19 @@ To finish with the approval key on a paired phone, open **Approve for another ac
 
 A request leaves spending and queued payments active. Regular accounts cannot freeze spending, so someone with a stolen owner key can still spend.
 
-Any spending delay runs first, then the recovery delay. Two 48-hour delays add up to 4 days. Finish during the recovery window that follows. Successful recovery installs the new keys and clears the queue. After recovery, protected accounts keep their guardian. For a regular account, set up recovery again.
+Any spending delay runs first, then the recovery delay. Check the proposal and the exact deadlines in Pali. Successful recovery installs the new keys and clears the queue. After recovery, Protected accounts keep their guardian. For a Regular account, set up recovery again.
 
 To reopen a recovered account, select the wallet account that received it. Go to **Guardian → Recovery → Recover or freeze an account → Find by address**. Enter the original address, choose **Check address** and then **Open recovered account**.
 
 ### Stop a recovery you didn't request
 
-Choose **Guardian → Review recovery → Reject and remove guardian**. Use your owner key for Regular or both spending keys for Protected. You can act immediately, even if spending has a delay. Check that the rejection confirms before recovery opens. Once it opens, whichever action succeeds first decides the outcome.
+Choose **Guardian → Review recovery → Reject and remove guardian**. Use your owner key for Regular or both spending keys for Protected. You can act immediately, even if spending has a delay. Check that the rejection confirms before recovery opens. Once it opens, whichever action succeeds first decides the outcome. Canceling a payment leaves the recovery request active.
 
 ### Can my guardian freeze spending again?
 
 **Only if you allow another freeze.** On a Protected account, your guardian can use **Recovery → Recover or freeze an account → Scan recovery card → Review freeze** to pause spending for 7 days. This clears the queue. The guardian cannot extend the freeze. If there is no recovery request, both spending keys can still use **Review recovery → Remove guardian and unfreeze** or choose **Recovery → Replace guardian**.
 
-Spending resumes after 7 days. The freeze stays used even after a successful recovery. If a freeze and a recovery request start together with the default delays, you can finish recovery from day 4 until day 11. Starting the request 3 days later leaves no time to finish while spending is paused.
+The freeze and the recovery request have separate clocks. With both on day 0 and the default delays, you can finish from day 4 until the start of day 11. Spending resumes on day 7 under the same two-key rule. Starting recovery three days after the freeze leaves no overlap. Expiry never replaces keys or restores a used freeze. A successful recovery also leaves the freeze used.
 
 ### Allow another freeze
 
