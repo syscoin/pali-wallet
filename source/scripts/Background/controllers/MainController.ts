@@ -16492,7 +16492,13 @@ class MainController {
         block?.transactions?.[tx.index]?.toLowerCase() === hash.toLowerCase();
       const reportedFrameFee =
         placedFrame &&
-        readReportedFrameFee(rawFrameReceipt, tx, String(chainId), url);
+        readReportedFrameFee(
+          rawFrameReceipt,
+          tx,
+          String(chainId),
+          url,
+          block?.baseFeePerGas ?? undefined
+        );
       const partialFrame =
         placedFrame && hasSurvivingFrameLogs(rawFrameReceipt);
       // Return transaction in the same format as API (normalize for Enhanced component)

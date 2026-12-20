@@ -5,6 +5,7 @@ import {
   Interface,
   ZeroAddress,
   ZeroHash,
+  formatEther,
   getAddress,
   id,
   keccak256,
@@ -297,13 +298,18 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
     frameReceipts: frames,
     frameFeeAsset: { kind: 'nativeSys' },
     gasUsed: '0x3e8',
-    effectiveGasPrice: '0x2',
-    frameFeePaid: '0x7d0',
+    effectiveGasPrice: toQuantity(BigInt(1) + tx.tip),
+    frameFeePaid: toQuantity((BigInt(1) + tx.tip) * BigInt(1000)),
   };
   let headHash = blockHash;
-  const observe = async (record: unknown, pending: unknown = null) => {
+  let includedBase = BigInt(1);
+  const observe = async (
+    record: unknown,
+    pending: unknown = null,
+    saved = entry
+  ) => {
     const [item] = await paymentHistory(
-      [entry],
+      [saved],
       pins,
       async (method, params) => {
         if (method === 'eth_getTransactionReceipt') return record;
@@ -312,7 +318,7 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
           return {
             number: '0x1',
             hash: headHash,
-            baseFeePerGas: '0x1',
+            baseFeePerGas: toQuantity(includedBase),
             transactions: [hash],
           };
         return request(method, params);
@@ -338,8 +344,39 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
   );
   expect(await observe(receipt)).toMatchObject({
     status: 'included',
-    fee: '0.000000000000002',
+    fee: formatEther(receipt.frameFeePaid),
   });
+  // The base fee can move after broadcast. GASPRICE is fixed by the full
+  // budget, even if the final charge uses fewer gas units.
+  const maxGas = BigInt(entry.gasCap);
+  const price = tx.maxFee / maxGas;
+  includedBase = price;
+  const capped = {
+    ...receipt,
+    gasUsed: toQuantity(maxGas - BigInt(1)),
+    effectiveGasPrice: toQuantity(price),
+    frameFeePaid: toQuantity(tx.maxFee),
+  };
+  expect(tx.maxFee / (maxGas - BigInt(1))).toBeGreaterThan(price);
+  expect(await observe(capped)).toMatchObject({
+    status: 'included',
+    fee: formatEther(tx.maxFee),
+  });
+  const archived = { ...entry };
+  delete archived.tip;
+  expect(await observe(capped, null, archived)).toMatchObject({
+    status: 'included',
+    fee: formatEther(tx.maxFee),
+  });
+  expect(
+    (
+      await observe({
+        ...capped,
+        frameFeePaid: toQuantity(tx.maxFee - BigInt(1)),
+      })
+    ).status
+  ).toBe('unknown');
+  includedBase = BigInt(1);
   headHash = word(101);
   expect((await observe(receipt)).status).toBe('unknown');
   headHash = blockHash;
@@ -349,7 +386,10 @@ it('recovers an encrypted attempt after a lost reply without sending, signing or
       status: '0x0',
       frameReceipts: [...frames.slice(0, -1), { status: '0x0' }],
     })
-  ).toMatchObject({ status: 'reverted', fee: '0.000000000000002' });
+  ).toMatchObject({
+    status: 'reverted',
+    fee: formatEther(receipt.frameFeePaid),
+  });
   for (const change of [
     { payer: address },
     { transactionHash: ZeroHash },

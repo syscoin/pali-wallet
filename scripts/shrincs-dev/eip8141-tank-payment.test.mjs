@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { Interface, getAddress, getBytes, keccak256, toBeHex } from 'ethers';
+import { Interface, getAddress, getBytes, keccak256, toBeHex, toQuantity } from 'ethers';
 
 import { decodeFrameTransaction } from '../../source/wallet/eip8141Frame.mjs';
 import { pairPinnedZksysFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
@@ -68,7 +68,7 @@ async function fixture(tag = 182) {
   const tankCodeReads = [];
   const client = pairPinnedZksysFrameRpc(async (method, params) => {
     if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash')
-      return { ...(await mock.request(method, params)), timestamp: '0x64', baseFeePerGas: '0x3e8' };
+      return { ...(await mock.request(method, params)), timestamp: '0x64', baseFeePerGas: mock.state.minedBase ?? '0x3e8' };
     if (method === 'eth_getCode' && params[0].toLowerCase() === pins.implementation)
       return implementationCode;
     if (method === 'eth_call' && ['0x0ee9bf14','0x306d77a9'].includes(params[0].data))
@@ -245,7 +245,15 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
     verify: (digest, witness) =>
       signer.verifyProof(getBytes(digest), getBytes(witness)),
   });
+  // At inclusion the total fee cap binds. The actual charge isn't the
+  // execution price times gas used, including when the final action reverts.
+  const maxGas = prepared.review.maxGas;
+  const gas = maxGas - maxGas / 1000n;
+  const price = reviewedFeeCap / maxGas;
+  assert.ok((price + prepared.review.tip) * gas >= reviewedFeeCap);
+  assert.ok(reviewedFeeCap / gas > price);
   Object.assign(state, {
+    minedBase: toQuantity(price),
     raw: signed.raw,
     accepted: signed.id,
     deployed: true,
@@ -263,9 +271,9 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
       type: '0x6',
       from: prepared.review.sender,
       payer: prepared.review.sender,
-      gasUsed: '0x4',
-      effectiveGasPrice: '0x2',
-      frameFeePaid: '0x9',
+      gasUsed: toQuantity(gas),
+      effectiveGasPrice: toQuantity(price),
+      frameFeePaid: toQuantity(reviewedFeeCap),
       frameFeeAsset: { kind: 'prepaidZkSys', tank },
       status: '0x0',
       frameReceipts: [1, 1, 1, 1, 0].map((status) => ({
@@ -278,7 +286,7 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
   const prepaid = await prepared.lookup(signed);
   assert.equal(prepaid.action, '0x0');
   assert.equal(prepaid.rotation, 1n);
-  assert.equal(prepaid.fee, 9n); // Not gasUsed * effectiveGasPrice (8).
+  assert.equal(prepaid.fee, reviewedFeeCap);
   assert.equal(prepaid.paidAsset, 'zkSYS');
   assert.equal(called.length, count);
   assert.equal(tankCodeReads.length, reads + 1);
@@ -299,7 +307,7 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
     state.receipt.frameFeeAsset = asset;
     const unverified = await prepared.lookup(signed);
     assert.equal(unverified.rotation, 1n);
-    assert.equal(unverified.fee, 9n);
+    assert.equal(unverified.fee, reviewedFeeCap);
     assert.equal(unverified.paidAsset, null);
   }
   assert.equal(tankCodeReads.length, reads + 1);
@@ -320,7 +328,11 @@ test('confirmed Frames report the exact paid asset, not their quote, even on app
   assert.equal(historical.paidAsset, null);
   assert.equal(tankCodeReads.length, beforeHistorical);
 
-  state.receipt.frameFeePaid = '0x9';
+  state.receipt.frameFeePaid = toQuantity(reviewedFeeCap - 1n);
+  await assert.rejects(prepared.lookup(signed), /gas price disagree/);
+  state.receipt.frameFeePaid = toQuantity(reviewedFeeCap);
+  state.receipt.effectiveGasPrice = toQuantity(reviewedFeeCap / gas);
+  assert.equal((await prepared.lookup(signed)).fee, reviewedFeeCap);
   state.canonical = { ...header, hash: genesis };
   await assert.rejects(prepared.lookup(signed), /block changed/);
 });

@@ -607,6 +607,21 @@ const frameReceipt = { transactionIndex: '0x0', type: '0x6', to: null, payer: OW
   frameFeeAsset: { kind: 'prepaidZkSys', tank: '0xb49943ea232624dd4aa63e18186076c6c99a68ef' } };
 const frameHeader = { number: '0x50', hash: BLOCK, gasLimit: '0x1c9c380', transactions: [HASH] };
 
+test('a capped Frame shows the exact paid amount even when GASPRICE is lower than the average', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const paid of ['0xb', '0x6']) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash'
+      ? tx({ ...frameBody, gas: '0x5', maxTotalFee: '0xb', maxPriorityFeePerGas: '0x4' })
+      : call.method === 'eth_getTransactionReceipt'
+        ? receipt({ ...frameReceipt, gasUsed: '0x3', frameFeePaid: paid })
+        : call.method === 'eth_getBlockByNumber'
+          ? { ...frameHeader, baseFeePerGas: '0x1' } : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.frameFee?.units, paid === '0xb' ? '11' : undefined);
+  }
+});
+
 for (const joined of [false, true]) test(`partial Frame details require exact block membership (joined=${joined})`, async () => {
   const network = getNativeNetwork('zksys');
   const logs = [log({ transactionIndex: '0x0', topics: [TRANSFER, topic(OWNER), topic(OTHER)] })];

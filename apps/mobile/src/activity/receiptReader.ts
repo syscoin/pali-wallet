@@ -344,7 +344,10 @@ function includedDetails(
     if (quantity(raw.chainId) !== 5757n) return placement;
     const frameFee = readReportedFrameFee(receipt, {
       from: tx.from, maxTotalFee: quantity(raw.maxTotalFee).toString(), index, hash: tx.hash,
-    }, network.chainId, network.rpcUrl);
+      gasLimit: raw.gas == null ? undefined : quantity(raw.gas),
+      maxPriorityFeePerGas: raw.maxPriorityFeePerGas == null ? undefined : quantity(raw.maxPriorityFeePerGas),
+    }, network.chainId, network.rpcUrl, object(header).baseFeePerGas == null
+      ? undefined : quantity(object(header).baseFeePerGas));
     if (frameFee) return { ...placement, frameFee };
   } catch {
     // Missing or malformed fee metadata cannot invalidate the included transaction.

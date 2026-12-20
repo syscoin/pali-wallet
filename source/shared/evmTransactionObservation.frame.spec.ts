@@ -34,6 +34,44 @@ it('keeps the receipt amount despite integer rounding and separates native and p
   ).toEqual({ units: '9', asset: 'SYS', payer: from });
   expect(readEvmReceiptFeeUnits(raw, '5757')).toBeNull();
 });
+it('uses the signed budget and included base fee for a capped Frame', () => {
+  const body = {
+    ...tx,
+    maxTotalFee: '11',
+    gasLimit: BigInt(5),
+    maxPriorityFeePerGas: BigInt(4),
+  };
+  const capped = { ...raw, gasUsed: '0x3', frameFeePaid: '0xb' };
+  const observe = (changes: Record<string, unknown>, base = 1) =>
+    readReportedFrameFee(
+      { ...capped, ...changes },
+      body,
+      '5757',
+      url,
+      BigInt(base)
+    );
+  expect(observe({})?.units).toEqual('11');
+  expect(observe({ effectiveGasPrice: '0x3' })?.units).toEqual('11');
+  expect(observe({ effectiveGasPrice: '0x1' })).toBeUndefined();
+  expect(observe({ frameFeePaid: '0xa' })).toBeUndefined();
+  expect(observe({ frameFeePaid: '0x6' })).toBeUndefined();
+  expect(observe({ gasUsed: '0x6' })).toBeUndefined();
+  expect(observe({}, 3)).toBeUndefined();
+  const freeTip = { ...body, maxPriorityFeePerGas: BigInt(0) };
+  expect(
+    readReportedFrameFee(
+      { ...capped, effectiveGasPrice: '0x1', frameFeePaid: '0x3' },
+      freeTip,
+      '5757',
+      url,
+      BigInt(1)
+    )?.units
+  ).toEqual('3');
+  expect(
+    readReportedFrameFee(capped, freeTip, '5757', url, BigInt(1))
+  ).toBeUndefined();
+});
+
 it('reports no fee for a different endpoint, network, position or charge', () => {
   expect(
     readReportedFrameFee(raw, tx, '5757', 'https://rpc.invalid')

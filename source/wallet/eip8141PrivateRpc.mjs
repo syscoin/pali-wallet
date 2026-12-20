@@ -25,6 +25,7 @@ import {
   frameTransactionId,
 } from './eip8141Frame.mjs';
 
+import { matchesFrameReceiptFee } from './frameReceiptFee.mjs';
 import { checkGuardianWindow, guardianCall, guardianSnapshot, recheckGuardian } from './guardianFrame.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { readGuardianModule } from './guardianModule.mjs';
@@ -514,10 +515,18 @@ function pairFrameRpc(
       receipt.frameFeePaid == null ? null : feeQuantity(receipt.frameFeePaid);
     if (fee !== null) {
       const gas = ethQuantity(receipt.gasUsed);
-      if (gas === 0n || fee / gas !== feeQuantity(receipt.effectiveGasPrice))
-        throw new Error('Native frame fee and effective gas price disagree');
       if (fee > review.maxFee)
         throw new Error('Native frame receipt exceeds the reviewed fee');
+      if (!matchesFrameReceiptFee({
+        paid: fee,
+        gas,
+        price: feeQuantity(receipt.effectiveGasPrice),
+        maxFee: review.maxFee,
+        maxGas: review.maxGas,
+        tip: review.tip,
+        baseFee: header.baseFeePerGas == null ? undefined : feeQuantity(header.baseFeePerGas),
+      }))
+        throw new Error('Native frame fee and effective gas price disagree');
     }
     const state = await readReceiptAccount(
       review,

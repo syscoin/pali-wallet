@@ -19,6 +19,7 @@ import {
   maxFrameGas,
 } from './eip8141Frame.mjs';
 import { frameJournalCipher } from './frameJournalCipher.ts';
+import { matchesFrameReceiptFee } from './frameReceiptFee.mjs';
 import { loadNevmProfile, quantity, word } from './nevmFrameProfile.mjs';
 import type { PaymentLock } from './privateReceiptJournal';
 
@@ -40,6 +41,7 @@ type Saved = Payment & {
   feeCap: string;
   frameCount: number;
   gasCap: string;
+  tip?: string;
 };
 export type NevmHistoryItem = Readonly<
   Payment & {
@@ -83,6 +85,7 @@ export function paymentAttempt(
     amount: formatEther(payment.value),
     feeCap: tx.maxFee.toString(),
     gasCap: maxFrameGas(tx).toString(),
+    tip: tx.tip.toString(),
     frameCount: tx.frames.length,
     createdAt: Date.now(),
   };
@@ -100,6 +103,7 @@ function valid(row: Saved) {
       ?.recipient === row.recipient &&
     cap(row.feeCap) &&
     cap(row.gasCap) &&
+    (row.tip === undefined || row.tip === '0' || cap(row.tip)) &&
     [4, 5].includes(row.frameCount) &&
     Number.isSafeInteger(row.createdAt) &&
     row.createdAt > 0
@@ -213,13 +217,7 @@ async function observe(
     return unknown;
   const gas = quantity(receipt.gasUsed),
     fee = quantity(receipt.frameFeePaid);
-  if (
-    !gas ||
-    !fee ||
-    gas > BigInt(row.gasCap) ||
-    fee > BigInt(row.feeCap) ||
-    fee / gas !== quantity(receipt.effectiveGasPrice)
-  )
+  if (!gas || !fee || gas > BigInt(row.gasCap) || fee > BigInt(row.feeCap))
     return unknown;
   const index = quantity(receipt.transactionIndex);
   const hash = word(receipt.blockHash);
@@ -230,7 +228,19 @@ async function observe(
     word(block.hash) !== hash ||
     !Array.isArray(block.transactions) ||
     index >= BigInt(block.transactions.length) ||
-    word(block.transactions[Number(index)]) !== row.id
+    word(block.transactions[Number(index)]) !== row.id ||
+    !matchesFrameReceiptFee({
+      paid: fee,
+      gas,
+      price: quantity(receipt.effectiveGasPrice),
+      maxFee: BigInt(row.feeCap),
+      maxGas: BigInt(row.gasCap),
+      tip: row.tip === undefined ? undefined : BigInt(row.tip),
+      baseFee:
+        block.baseFeePerGas === undefined
+          ? undefined
+          : quantity(block.baseFeePerGas),
+    })
   )
     return unknown;
   return {

@@ -1,5 +1,7 @@
 import { getAddress } from 'ethers/address';
 
+import { matchesFrameReceiptFee } from '../wallet/frameReceiptFee.mjs';
+
 import { MAX_FRAME_RECEIPT_LOGS } from './evmHistory.ts';
 import { findRegisteredEvmNetwork } from './evmNetworks.ts';
 
@@ -146,9 +148,17 @@ export type ReportedFrameFee = Readonly<{
 // The receipt reports the payer and asset. Guardian separately verifies code.
 export function readReportedFrameFee(
   value: unknown,
-  tx: { from: string; hash: string; index: number; maxTotalFee: string },
+  tx: {
+    from: string;
+    gasLimit?: bigint | { toString(): string };
+    hash: string;
+    index: number;
+    maxPriorityFeePerGas?: bigint | { toString(): string };
+    maxTotalFee: string;
+  },
   chainId: string,
-  rpcUrl: string
+  rpcUrl: string,
+  baseFee?: bigint
 ): ReportedFrameFee | undefined {
   if (
     !Number.isSafeInteger(tx.index) ||
@@ -168,9 +178,23 @@ export function readReportedFrameFee(
       payer !== getAddress(tx.from) ||
       payer !== getAddress(receipt.from as string) ||
       !/^(0|[1-9][0-9]{0,77})$/.test(tx.maxTotalFee) ||
-      paid > BigInt(tx.maxTotalFee) ||
-      gas === BigInt(0) ||
-      paid / gas !== quantity(receipt.effectiveGasPrice)
+      !matchesFrameReceiptFee({
+        paid,
+        gas,
+        price: quantity(receipt.effectiveGasPrice),
+        maxFee: BigInt(tx.maxTotalFee),
+        // SysWeb3 wraps the extension's quantities as BigNumber. Mobile
+        // supplies bigint directly. Normalize before adding the signed tip.
+        maxGas:
+          tx.gasLimit === undefined
+            ? undefined
+            : BigInt(tx.gasLimit.toString()),
+        tip:
+          tx.maxPriorityFeePerGas === undefined
+            ? undefined
+            : BigInt(tx.maxPriorityFeePerGas.toString()),
+        baseFee,
+      })
     )
       return;
     const asset = object(receipt.frameFeeAsset);

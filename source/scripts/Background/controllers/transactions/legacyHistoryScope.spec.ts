@@ -92,7 +92,7 @@ function fixture(
     gasUsed: '0x5208',
     miner: FROM,
     extraData: '0x',
-    baseFeePerGas: null,
+    baseFeePerGas: null as string | null,
   };
   const provider = new CustomJsonRpcProvider(
     new AbortController().signal,
@@ -159,6 +159,7 @@ function fixture(
     wallet,
     methods,
     hashes,
+    header,
     transport,
     setReceipt: (fields: Record<string, unknown>) => {
       receiptFields = fields;
@@ -386,6 +387,40 @@ test.each([
     }
   }
 );
+
+test('Frame Activity uses the inclusion base fee without a second receipt request', async () => {
+  const f = frameFixture(5757, 'https://rpc-zk.syscoin.org', {
+    gasUsed: '0x3',
+    effectiveGasPrice: '0x2',
+    payer: FROM,
+    frameFeePaid: '0xb',
+    frameFeeAsset: { kind: 'nativeSys' },
+  });
+  try {
+    f.hashes.push(HASH);
+    f.header.baseFeePerGas = '0x1';
+    Object.assign(f.raw, {
+      gas: '0x5',
+      maxTotalFee: '0xb',
+      maxPriorityFeePerGas: '0x4',
+    });
+    const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+    expect(result.reportedFrameFee).toEqual({
+      units: '11',
+      asset: 'SYS',
+      payer: FROM,
+    });
+    expect(f.methods).toEqual([
+      'eth_chainId',
+      'eth_getTransactionByHash',
+      'eth_getTransactionReceipt',
+      'eth_blockNumber',
+      'eth_getBlockByNumber',
+    ]);
+  } finally {
+    f.provider.destroy();
+  }
+});
 
 test.each([5757, 57057])(
   'Frame detail and block history on %i do not require ECDSA fields',

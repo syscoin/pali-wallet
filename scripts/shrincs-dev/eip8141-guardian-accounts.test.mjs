@@ -395,13 +395,14 @@ for (const compact of [false, true]) {
     assert.equal(transfer.target.toLowerCase(), token);
     assert.equal(transfer.value, 0n);
     assert.equal(transfer.data, call('transfer(address,uint256)') + abi.encode(['address','uint256'], [payment.recipient,77n]).slice(2));
+    assert.equal(tx.tip, 0n);
     Object.assign(s.receipt, {
-      gasUsed: '0x4', effectiveGasPrice: '0x2', frameFeePaid: '0x9',
+      gasUsed: toQuantity(500000n), effectiveGasPrice: toQuantity(1000n), frameFeePaid: toQuantity(500000000n),
       frameFeeAsset: { kind: 'prepaidZkSys', tank: pins.gasTank.address },
     });
     assert.equal(await click('Check receipt'), 'Transaction confirmed');
     assert.equal(s.tokenReads, 3);
-    assert.equal(row('Fee paid'), '0.000000000000000009 zkSYS');
+    assert.equal(row('Fee paid'), '0.0000000005 zkSYS');
     assert.equal(row('Estimated fee reserve'), undefined);
     assert.deepEqual(counts(), [1, 1]);
   });
@@ -1844,7 +1845,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
         type: '0x6', status: '0x1', transactionHash: reply, transactionIndex: '0x1',
         from: original.address, payer: original.address, blockHash: block, blockNumber: header.number,
         frameReceipts: tx.frames.map(() => ({ status: '0x1' })),
-        frameFeePaid: '0xb', gasUsed: '0x3', effectiveGasPrice: '0x3',
+        frameFeePaid: toQuantity(600000000n), gasUsed: toQuantity(600000n), effectiveGasPrice: toQuantity(1000n),
         frameFeeAsset: { kind: 'prepaidZkSys', tank: pins.gasTank.address },
       };
     }
@@ -1886,7 +1887,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await click('Check receipt');
   assert.equal(row('Hash'), id);
   assert.equal(row('Account'), original.address);
-  assert.equal(row('Fee paid'), '0.000000000000000011 zkSYS');
+  assert.equal(row('Fee paid'), '0.0000000006 zkSYS');
   assert.equal(row('Estimated fee source'), undefined);
   assert.equal(row('Estimated fee reserve'), undefined);
 
@@ -1903,7 +1904,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   assert.equal(row('Effect'), undefined);
   assert.equal(row('Cancels queued request'), undefined);
   assert.equal(row('Hash'), id);
-  assert.equal(row('Fee paid'), '0.000000000000000011 SYS');
+  assert.equal(row('Fee paid'), '0.0000000006 SYS');
   delete s.receipt.frameFeeAsset;
   await click('Check again');
   assert.equal(row('Fee paid'), 'Not verified');
