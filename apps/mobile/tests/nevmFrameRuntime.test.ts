@@ -199,8 +199,11 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert.equal(storage.size, 1);
     await assert.rejects(ordinary.confirm());
     assert.equal(sent.length, 3);
+    header = { number: '0x3', hash: '0x' + '68'.repeat(32), baseFeePerGas: toQuantity(1_200_000_000) };
     const same = await prepare('eth_sendTransaction', proposal, account.sender);
     assert.equal(same.view.button, 'Resubmit');
+    assert.deepEqual(same.view.rows.find(row => row.label === 'Maximum fee'),
+      ordinary.view.rows.find(row => row.label === 'Maximum fee'));
     assert.equal(await same.confirm(), siteHash);
     assert.equal(signatures(), before + 1);
     assert.equal(sent[2], sent[3]);

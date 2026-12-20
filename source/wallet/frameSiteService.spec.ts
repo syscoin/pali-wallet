@@ -147,6 +147,86 @@ it.each([57, 5757] as const)(
   40000
 );
 
+it.each([57, 5700, 5757] as const)(
+  'retains the signed fee for an eligible site retry after a base fee change on %s',
+  async (chainId) => {
+    const { state, review, broadcasts, jobs } = await setup(chainId);
+    const head = (height: number, baseFee: number) => {
+      state.block = {
+        hash: id('block ' + height),
+        number: toQuantity(height),
+        timestamp: toQuantity(10 + height),
+        baseFeePerGas: toQuantity(baseFee),
+      };
+    };
+    const maxFee = (view: {
+      rows: readonly { label: string; value: string }[];
+    }) => view.rows.find((row) => row.label === 'Maximum fee')!.value;
+    const call = { data: '0x12345678', value: '0x0' };
+    head(1, 1000000000);
+    const first = await review(call);
+    state.lost = true;
+    await expect(first.confirm()).rejects.toThrow();
+    expect(broadcasts).toHaveLength(1);
+    state.lost = false;
+
+    head(2, 4000000000);
+    const underpriced = await review(call);
+    expect(underpriced.view.button).toBe('Replace');
+    expect(maxFee(underpriced.view)).not.toBe(maxFee(first.view));
+    underpriced.close();
+
+    head(3, 100000000);
+    const balance = state.balance;
+    state.balance = toQuantity(
+      decodeFrameTransaction(broadcasts[0]).maxFee / BigInt(2)
+    );
+    const affordable = await review(call);
+    expect(affordable.view.button).toBe('Replace');
+    expect(maxFee(affordable.view)).not.toBe(maxFee(first.view));
+    affordable.close();
+    state.balance = balance;
+
+    head(4, 1100000000);
+    const changed = await review({ ...call, data: '0x12345679' });
+    expect(changed.view.button).toBe('Replace');
+    expect(maxFee(changed.view)).not.toBe(maxFee(first.view));
+    changed.close();
+    const retry = await review(call);
+    expect(retry.view.button).toBe('Resubmit');
+    expect(maxFee(retry.view)).toBe(maxFee(first.view));
+    const idBefore = frameTransactionId(decodeFrameTransaction(broadcasts[0]));
+    await expect(retry.confirm()).resolves.toBe(idBefore);
+    expect(broadcasts).toEqual([broadcasts[0], broadcasts[0]]);
+    expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
+  },
+  40000
+);
+
+it.each([57, 5700] as const)(
+  'keeps exact site gas quotes separate from saved caps on %s',
+  async (chainId) => {
+    const { state, review, broadcasts, jobs } = await setup(chainId);
+    state.block.baseFeePerGas = toQuantity(1000000000);
+    const first = await review();
+    await first.confirm();
+    const exact = { gasPrice: toQuantity(1900000000) };
+    const quoted = await review(exact);
+    expect(quoted.view.button).toBe('Replace');
+    state.block = {
+      hash: id('next block'),
+      number: '0x2',
+      timestamp: '0x8',
+      baseFeePerGas: toQuantity(2000000000),
+    };
+    await expect(quoted.confirm()).rejects.toThrow();
+    await expect(review(exact)).rejects.toThrow(/fresh NEVM gas quote/);
+    expect(broadcasts).toHaveLength(1);
+    expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
+  },
+  40000
+);
+
 it('keeps unregistered profiles, raw envelopes and a different sender out of the Frame call path', () => {
   for (const chainId of [1, 57, 5700, 5757, 57057])
     expect(frameSiteNetwork(network(chainId))).toBeUndefined();

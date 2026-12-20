@@ -18,12 +18,16 @@ import {
 } from './eip8141PrivateRpc.mjs';
 import { frameHdRoot } from './frameHdRoot.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
-import { frameSiteJournal } from './frameSiteJournal.ts';
+import { frameSiteJournal, previousFrameTerms } from './frameSiteJournal.ts';
 import { frameSiteReview } from './frameSiteReview.ts';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import { guardianVerifier } from './guardianVerifier.ts';
 import { normalizeNativeFrameCall } from './nativeFrameCallRequest.mjs';
+import {
+  GuardianFundingShortfall,
+  quoteFrameFunding,
+} from './nativeFrameFunding.mjs';
 import { pairNevmSiteRpc } from './nevmFrame.mjs';
 import type {
   NevmFrameReview,
@@ -55,6 +59,7 @@ type Birth = {
   userSalt: string;
 };
 type Call = ReturnType<typeof frameSiteCall>;
+type Previous = Awaited<ReturnType<typeof previousFrameTerms>>;
 type Signed = { id: string; raw: string };
 const zero = BigInt(0);
 const one = BigInt(1);
@@ -75,15 +80,25 @@ async function setup(
   });
   if (target.chainId !== 5757) {
     const client = await pairNevmSiteRpc(request, target.pins);
-    const { account, rotation } = await client.pairedOwner(birth);
+    const { account, rotation, nonce } = await client.pairedOwner(birth);
     return {
       sender: account.sender as string,
-      async prepare(call: Call) {
-        const prepared = await client.prepare({
-          ...(await owners(rotation)),
-          call: call.request,
-          gasPrice: call.gasPrice,
-        });
+      nonce,
+      async prepare(call: Call, previous: Previous) {
+        const prepared = await client.prepare(
+          {
+            ...(await owners(rotation)),
+            call: call.request,
+            gasPrice: call.gasPrice,
+          },
+          false,
+          previous
+        );
+        if (
+          prepared.review.rotation !== rotation ||
+          prepared.review.nonce !== nonce
+        )
+          throw Error('The Frame account changed. Review it again.');
         return {
           ...prepared,
           async submit(
@@ -130,7 +145,8 @@ async function setup(
   };
   return {
     sender,
-    async prepare(call: Call) {
+    nonce: state.nonce,
+    async prepare(call: Call, previous: Previous) {
       await idle();
       const action = Object.freeze(
         normalizeNativeFrameCall(call.request, sender)
@@ -152,18 +168,36 @@ async function setup(
           ...plan,
           profile,
           state,
-          fees: { maxFee: one, tip: zero },
+          fees: { maxFee: previous?.maxFee ?? one, tip: zero },
         },
         chain
       ).review;
       if (typeof quote.maxGas !== 'bigint' || quote.maxGas <= zero)
         throw Error('Invalid Frame gas budget.');
-      const fees = {
-        maxFee: BigInt(2) * state.baseFee * quote.maxGas,
-        tip: zero,
-      };
-      if (fees.maxFee <= zero)
+      const required = state.baseFee * quote.maxGas;
+      if (required <= zero)
         throw Error('The current Frame fee is unavailable.');
+      // When fees fall, the wallet may be able to fund a fresh quote but
+      // no longer cover the original cap. Never sign the replacement here.
+      const fees = { maxFee: BigInt(2) * required, tip: zero };
+      if (
+        previous &&
+        previous.signingHash === quote.signingHash &&
+        previous.maxFee >= required
+      ) {
+        try {
+          quoteFrameFunding(
+            state,
+            action.value,
+            previous.maxFee,
+            zero,
+            quote.maxGas
+          );
+          fees.maxFee = previous.maxFee;
+        } catch (err) {
+          if (!(err instanceof GuardianFundingShortfall)) throw err;
+        }
+      }
       const prepared = await client.prepare({ ...plan, fees });
       if (
         prepared.review.nonce !== state.nonce ||
@@ -291,7 +325,15 @@ export async function openFrameSite(
     }
     if (transaction.sender.toLowerCase() !== sender.toLowerCase())
       throw Error('Connect the selected Frame account first.');
-    const prepared = await client.prepare(call);
+    const previous = await previousFrameTerms(
+      transaction.journal,
+      root,
+      target.genesis,
+      { chainId: BigInt(target.chainId), sender, nonce: client.nonce },
+      check
+    );
+    await live();
+    const prepared = await client.prepare(call, previous);
     const { review } = prepared;
     if (
       review.sender !== sender ||
@@ -311,10 +353,11 @@ export async function openFrameSite(
       review,
       check
     );
-    const { view, priorId } = await locked(async (prior) => ({
-      view: frameSiteReview(origin, { ...review, maxGas }, prior),
-      priorId: prior?.id,
-    }));
+    const view = await locked(async (prior) => {
+      if (prior?.id !== previous?.id)
+        throw Error('Another submission was recorded. Review again.');
+      return frameSiteReview(origin, { ...review, maxGas }, prior);
+    });
     await live();
     return {
       sharing: false as const,
@@ -326,7 +369,7 @@ export async function openFrameSite(
         try {
           return await locked(async (prior, save) => {
             await live();
-            if (prior?.id !== priorId)
+            if (prior?.id !== previous?.id)
               throw Error('Another submission was recorded. Review again.');
             const signed = await prepared.authorize({
               async approve(reviewed: typeof review) {

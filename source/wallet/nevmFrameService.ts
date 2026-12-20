@@ -12,7 +12,7 @@ import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
 import { openFrameMessage } from './frameMessageService.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
-import { frameSiteJournal } from './frameSiteJournal.ts';
+import { frameSiteJournal, previousFrameTerms } from './frameSiteJournal.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import type { frameOwnerSlots } from './guardianOrigin.ts';
 import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
@@ -410,7 +410,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
     const journal = options.journal;
     if (!journal) throw Error('Frame submission history is unavailable.');
     const { account, rotation, nonce } = await client.pairedOwner(birth);
-    const prior = await frameSiteJournal(
+    const prior = await previousFrameTerms(
       journal,
       root,
       pins.genesisHash,
@@ -420,14 +420,6 @@ async function openOwner(options: OwnerOptions, session: Session) {
         nonce,
       },
       check
-    )(
-      async (previous) =>
-        previous && {
-          id: previous.id,
-          maxFee: previous.maxFee,
-          signingHash: previous.signingHash,
-          signatureBytes: previous.signatureBytes,
-        }
     );
     await live();
     const owner =

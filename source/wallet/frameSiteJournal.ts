@@ -28,6 +28,22 @@ type Scope = Readonly<{
   signingHash?: string;
 }>;
 
+// The quote only needs the signed cap and identity. Keep signatures and
+// serialized bytes inside the journal until an exact match is established.
+export function previousFrameTerms(
+  ...args: Parameters<typeof frameSiteJournal>
+) {
+  return frameSiteJournal(...args)(
+    async (previous) =>
+      previous && {
+        id: previous.id,
+        maxFee: previous.maxFee,
+        signingHash: previous.signingHash,
+        signatureBytes: previous.signatureBytes,
+      }
+  );
+}
+
 // Send, Bridge and site calls share the same owner nonce. An acknowledgement
 // can be lost after submission. A fresh approval of the same intent reuses
 // the signed bytes, even after the application restarts.

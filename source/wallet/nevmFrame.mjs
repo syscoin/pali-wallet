@@ -356,7 +356,9 @@ async function pairOwner(request, pins, bridge, site = false) {
     const { profile, account, state } = snap;
     // Only the authenticated wallet can ask for a compact quote. Once
     // reviewed, a different gas budget requires a new confirmation.
-    const prior = !site && !fees ? previous : undefined;
+    // A site-supplied price binds the current quote. Only wallet-priced
+    // calls can try the previous cap before constructing a replacement.
+    const prior = price === undefined && !fees ? previous : undefined;
     const wantsCompact = prior ? prior.signatureBytes === 548 : preferCompact === true;
     const compact = !site && wantsCompact && await confirmed(snap).catch(() => false);
     const action = site

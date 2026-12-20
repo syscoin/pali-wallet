@@ -49,12 +49,6 @@ const proxy =
   guardianDeployment.implementation.slice(2) +
   '5af43d82803e903d91602b57fd5bf3';
 const challenge = id('one-time request');
-const block = {
-  hash: id('block one'),
-  number: '0x1',
-  timestamp: '0x5',
-  baseFeePerGas: '0x1',
-};
 const deploymentMarker =
   '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
 const word = (n: number) => toBeHex(n, 32);
@@ -86,6 +80,12 @@ function fixture(chainId: 57 | 5700 | 5757) {
   const methods: string[] = [];
   const broadcasts: string[] = [];
   const state = {
+    block: {
+      hash: id('block one'),
+      number: '0x1',
+      timestamp: '0x5',
+      baseFeePerGas: '0x1',
+    },
     deployed: false,
     rotation: 0,
     commitment: ZeroHash,
@@ -95,6 +95,7 @@ function fixture(chainId: 57 | 5700 | 5757) {
     approved: false,
   };
   function rpc(method: string, params: any[]) {
+    const { block } = state;
     methods.push(method);
     switch (method) {
       case 'eth_chainId':
