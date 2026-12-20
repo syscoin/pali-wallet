@@ -16,12 +16,15 @@ import {
   summarizeApproval,
 } from '../shared/approval.ts';
 
+import {
+  assetRouter,
+  frameWithdrawalClaim,
+  interopCenter,
+} from './frameWithdrawalClaim.ts';
 import type { NevmFrameReview } from './nevmFrameService.ts';
 
 type Action = { data: string; target: string; value: bigint };
 const row = (label: string, value: string) => ({ label, value });
-const interop = '0x000000000000000000000000000000000001000d';
-const assetRouter = '0x0000000000000000000000000000000000010003';
 const bundle = new Interface([
   'function sendBundle(bytes,(bytes,bytes,bytes[])[],bytes[]) payable',
   'function indirectCall(uint256)',
@@ -210,16 +213,37 @@ function deposit({ data, value }: Action) {
   }
 }
 
-function describe(action: Action, chainId: number) {
+function describe(action: Action, chainId: number, payer: string) {
   const { target, data } = action;
   if (data === '0x') return [];
   if (chainId === 57) {
+    const claim = frameWithdrawalClaim(data, action.value);
+    if (claim)
+      return [
+        row('Request', 'Review zkSYS withdrawal claim'),
+        row('Source network', 'zkSYS (5757)'),
+        row('NEVM recipient', claim.recipient),
+        ...(claim.native
+          ? [row('Claim amount', formatEther(claim.amount) + ' SYS')]
+          : [
+              row('Amount in base units', String(claim.amount)),
+              row('Origin token', claim.token),
+              row('Token origin chain', String(claim.origin)),
+            ]),
+        row('Fee payer', payer),
+        row('Claim handler', target),
+        row('Contract type', 'Unverified. Check the handler and asset router.'),
+        row('Asset router', claim.router),
+        row('zkSYS sender', claim.owner),
+        row('Asset ID', claim.asset),
+        row('Requested method', 'executeBundle'),
+      ];
     const details = deposit(action);
     if (details) return details;
   }
   if (
     chainId === 5757 &&
-    target.toLowerCase() === interop &&
+    target.toLowerCase() === interopCenter &&
     data.startsWith(bundle.getFunction('sendBundle')!.selector)
   )
     return withdrawal(action);
@@ -320,7 +344,7 @@ export function frameSiteReview(
       : 'Tanenbaum NEVM';
   const symbol = chainId === 5700 ? 'tSYS' : 'SYS';
   const amount = (n: bigint) => formatEther(n) + ' ' + symbol;
-  const details = describe(action, chainId);
+  const details = describe(action, chainId, sender);
   const heading =
     details[0]?.label === 'Request' && !prior
       ? details.shift()?.value

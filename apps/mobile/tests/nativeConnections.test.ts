@@ -4669,7 +4669,8 @@ test('an old connection without the new method never gains account-switch author
   } finally { await f.controller.dispose(); }
 });
 
-for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) test(`account switch ${stage} cannot retain either account grant`, async () => {
+for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) test(`account switch ${stage} cannot retain either account grant`, async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true, walletReads: true }), held = Promise.withResolvers<void>();
   try {
     const review = await accountChangeRequest(f, [], Date.now() + 80); assert(review);
@@ -4685,7 +4686,7 @@ for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) 
       f.event({ type: 'request', request: { freshness: 'fresh', id: 918, session, method: 'wallet_getBalance', chainId: 'eip155:1', params: [], expiresAt: Date.now() + 60000, verification: UNKNOWN } });
       await settle(); assert.equal(f.walletReadRequests.length, 0, 'The changing topic cannot perform wallet reads');
       f.lock();
-    } else await new Promise(resolve => setTimeout(resolve, 95));
+    } else t.mock.timers.tick(80);
     held.resolve(); await rejected; await settle();
     assert.equal(f.view.getSnapshot().sessions.length, 0);
     assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN], undefined);
@@ -4733,14 +4734,18 @@ test('failed account-switch cleanup quarantines retry until the controller is re
 });
 
 
-test('an unresponsive account-change response cannot keep the request drain alive after expiry', { timeout: 2000 }, async () => {
+test('an unresponsive account-change response cannot keep the request drain alive after expiry', { timeout: 2000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true });
   try {
     const review = await accountChangeRequest(f, [], Date.now() + 60); assert(review);
     f.view.selectConnectionAccount(review.id, 'hd:60:1', review.revision);
     const chosen = f.view.getSnapshot().accountChangeReview!;
     f.setResponseWait(new Promise<void>(() => {}));
-    await assert.rejects(f.view.approveAccountChange(chosen.id, chosen.revision));
+    const rejected = assert.rejects(f.view.approveAccountChange(chosen.id, chosen.revision));
+    await settle();
+    t.mock.timers.tick(60);
+    await rejected;
     assert.equal(f.view.getSnapshot().sessions.length, 0);
     assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN], undefined);
     await f.controller.dispose();

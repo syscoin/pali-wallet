@@ -39,6 +39,13 @@ addresses against the deployment. A decoded request cannot authenticate a
 contract. If Pali shows only a generic contract call, cancel and check the
 route before signing.
 
+For a direct zkSYS withdrawal, the final claim is a separate transaction on
+Syscoin NEVM (57). In **Review zkSYS withdrawal claim**, check the NEVM
+recipient and claim amount. The fee payer may be a different account. Pali
+shows SYS for the native asset and base units for supported tokens. Compare
+the handler and asset router with the deployment before signing. The review
+describes the request. Confirm the payout from the finalized NEVM receipt.
+
 Receiving approval proves control of a key. A freeze, custom validator,
 spending approval commitment or installed recovery module prevents Pali
 from submitting zkSYS website transactions, including withdrawals.

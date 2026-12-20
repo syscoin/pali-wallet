@@ -5,6 +5,7 @@ import {
   concat,
   getAddress,
   id,
+  keccak256,
   parseEther,
   toQuantity,
 } from 'ethers';
@@ -284,6 +285,159 @@ it('retains the generic review for a different refund, value or call shape', asy
     expect(draft.view.rows.map((r) => r.label)).toContain('Contract call');
     expect(draft.view.rows.map((r) => r.label)).not.toContain(
       'zkSYS recipient'
+    );
+    draft.close();
+  }
+  expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+}, 40000);
+
+function withdrawalClaim(
+  recipient: string,
+  {
+    registered = false,
+    source = 5757,
+    destination = 57,
+    extraCall = false,
+    sameAsset = true,
+  } = {}
+) {
+  const origin = '0x' + '13'.repeat(20);
+  const token = registered
+    ? '0x' + '52'.repeat(20)
+    : '0x0000000000000000000000000000000000000001';
+  const assetId = (address: string) =>
+    keccak256(
+      coder.encode(
+        ['uint256', 'address', 'address'],
+        [57, '0x0000000000000000000000000000000000010004', address]
+      )
+    );
+  const sys =
+    '0x4bd1efd23883ff41cc94418c2545f141adaf956116e41956eacc78d5a0eecbe9';
+  const salt = '0x' + '94'.repeat(32);
+  const metadata = concat([
+    '0x01',
+    coder.encode(
+      ['uint256', 'bytes', 'bytes', 'bytes'],
+      [57, '0x', '0x', '0x']
+    ),
+  ]);
+  const mint = coder.encode(
+    ['address', 'address', 'address', 'uint256', 'bytes'],
+    [origin, recipient, token, registered ? 1200000 : parseEther('1'), metadata]
+  );
+  const asset = sameAsset ? assetId(token) : sys;
+  const payload = concat([
+    selector('finalizeDeposit(uint256,bytes32,bytes)'),
+    coder.encode(['uint256', 'bytes32', 'bytes'], [5757, asset, mint]),
+  ]);
+  const call = [
+    '0x01',
+    false,
+    '0x' + '29'.repeat(20),
+    '0x0000000000000000000000000000000000010003',
+    0,
+    payload,
+  ];
+  const encoded = coder.encode(
+    [
+      '(bytes1,uint256,uint256,bytes32,bytes32,(bytes1,bool,address,address,uint256,bytes)[],(bytes,bytes,bool,bytes32))',
+    ],
+    [
+      [
+        '0x01',
+        5757,
+        destination,
+        sys,
+        keccak256(concat([origin, salt])),
+        extraCall ? [call, call] : [call],
+        ['0x', concat(['0x0001000002167d14', origin]), false, salt],
+      ],
+    ]
+  );
+  const proof = '(uint256,uint256,uint256,(uint16,address,bytes),bytes32[])';
+  const data = concat([
+    selector('executeBundle(bytes,' + proof + ')'),
+    coder.encode(
+      ['bytes', proof],
+      [
+        encoded,
+        [
+          source,
+          3,
+          1,
+          [1, '0x000000000000000000000000000000000001000d', '0x'],
+          [salt],
+        ],
+      ]
+    ),
+  ]);
+  return { data, value: '0x0', to };
+}
+
+it.each(['recipient', 'separate payer'] as const)(
+  'reviews a final SYS claim paid by the %s and signs those exact bytes',
+  async (who) => {
+    const { review, sender, broadcasts, jobs } = await setup(57);
+    const recipient = who === 'recipient' ? sender : '0x' + '47'.repeat(20);
+    const tx = withdrawalClaim(recipient);
+    const draft = await review(tx);
+    expect(draft.view.title).toBe('Review zkSYS withdrawal claim');
+    expect(draft.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Source network', value: 'zkSYS (5757)' },
+        { label: 'NEVM recipient', value: getAddress(recipient) },
+        { label: 'Claim amount', value: '1.0 SYS' },
+        { label: 'Fee payer', value: sender },
+        { label: 'Claim handler', value: to },
+        {
+          label: 'Contract type',
+          value: expect.stringContaining('Unverified'),
+        },
+        { label: 'Call data', value: tx.data },
+        { label: 'Maximum fee', value: expect.stringMatching(/ SYS$/) },
+      ])
+    );
+    expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+    await draft.confirm();
+    expect(broadcasts).toHaveLength(1);
+    expect(decodeFrameTransaction(broadcasts[0]).frames.at(-1)).toMatchObject({
+      mode: 2,
+      target: to.toLowerCase(),
+      data: tx.data,
+      value: BigInt(0),
+    });
+  },
+  40000
+);
+
+it('shows registered claims in base units and leaves other bundle formats generic', async () => {
+  const { review, jobs } = await setup(57);
+  const receiver = '0x' + '47'.repeat(20);
+  const token = await review(withdrawalClaim(receiver, { registered: true }));
+  expect(token.view.rows).toEqual(
+    expect.arrayContaining([
+      { label: 'Amount in base units', value: '1200000' },
+      { label: 'Origin token', value: '0x' + '52'.repeat(20) },
+      { label: 'NEVM recipient', value: receiver },
+    ])
+  );
+  expect(token.view.rows.some((r) => r.label === 'Claim amount')).toBe(false);
+  token.close();
+  const tx = withdrawalClaim(receiver);
+  for (const request of [
+    withdrawalClaim(receiver, { registered: true, sameAsset: false }),
+    withdrawalClaim(receiver, { source: 57057 }),
+    withdrawalClaim(receiver, { destination: 5700 }),
+    withdrawalClaim(receiver, { extraCall: true }),
+    { ...tx, value: '0x1' },
+    { ...tx, data: tx.data + '00' },
+  ]) {
+    const draft = await review(request);
+    expect(draft.view.title).toBe('Review site transaction');
+    expect(draft.view.rows.some((r) => r.label === 'Contract call')).toBe(true);
+    expect(draft.view.rows.some((r) => r.label === 'NEVM recipient')).toBe(
+      false
     );
     draft.close();
   }
