@@ -389,11 +389,13 @@ async function pairOwner(request, pins, bridge, site = false) {
     // changes the reserved witness length or gas budget.
     // BridgeHub quotes its L1 charge at a specific effective gas price.
     // Bound any site-supplied quote to the normal wallet tip, then require
-    // that price on each fresh observation. A site never chooses the tip.
-    const tip = 1000000000n;
+    // that price on each fresh observation. Keep the tip within the quoted
+    // per-gas budget, including when the complete quote is below 1 gwei.
+    const normalTip = 1000000000n;
     if (price !== undefined && (typeof price !== 'bigint' || price <= 0n ||
-        price < state.baseFee || price > state.baseFee + tip))
+        price < state.baseFee || price > state.baseFee + normalTip))
       throw new Error('Request a fresh NEVM gas quote.');
+    const tip = price !== undefined && price < normalTip ? price : normalTip;
     // Try the authenticated envelope's cap before quoting a replacement. A
     // new base fee alone must not change the approved signing hash.
     const original = prior && prior.signatureBytes === (compact ? 548 : 5777)

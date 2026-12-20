@@ -91,6 +91,7 @@ it.each([57, 5700, 5757] as const)(
     const signed = decodeFrameTransaction(broadcasts[0]);
     expect(frameTransactionId(signed)).toBe(hash);
     expect(signed.chainId).toEqual(BigInt(chainId));
+    if (chainId === 5757) expect(signed.tip).toBe(BigInt(0));
     expect(getAddress(signed.sender)).toEqual(sender);
     expect(signed.frames[0].data.slice(2 + 112 * 2, 2 + 113 * 2)).toBe('ff');
     expect(signed.frames.at(-1)).toMatchObject({
@@ -279,7 +280,8 @@ const selector = (signature: string) => id(signature).slice(0, 10);
 
 function hubDeposit(
   kind: 'native' | 'unversioned' | 'registered',
-  refund?: string
+  refund?: string,
+  l2Id = 5757
 ) {
   const receiver = getAddress('0x' + 'ef'.repeat(20));
   const router = getAddress('0x' + 'ce'.repeat(20));
@@ -306,8 +308,8 @@ function hubDeposit(
           [token, amount, receiver]
         );
   const fields = native
-    ? [5757, mint, receiver, amount, '0x', 1000000, 800, [], refund ?? receiver]
-    : [5757, mint, 0, 1000000, 800, refund ?? receiver, router, 0, payload];
+    ? [l2Id, mint, receiver, amount, '0x', 1000000, 800, [], refund ?? receiver]
+    : [l2Id, mint, 0, 1000000, 800, refund ?? receiver, router, 0, payload];
   const data = concat([
     selector(method + '(' + tuple + ')'),
     coder.encode([tuple], [fields]),
@@ -320,6 +322,76 @@ function hubDeposit(
     request: { to: to.toLowerCase(), data, value: toQuantity(mint) },
   };
 }
+
+it.each([
+  ['native', 57, 5757, 7, 21250],
+  ['registered', 57, 5757, 7, 21250],
+  ['native', 5700, 57057, 100000000, 100010000],
+  ['registered', 5700, 57057, 100000000, 100010000],
+  ['native', 57, 5757, 999990000, 1000000000],
+  ['native', 57, 5757, 1000000000, 1000010000],
+] as const)(
+  'preserves a quoted %s deposit from %i to %i at base %i and price %i',
+  async (kind, chain, destination, base, price) => {
+    const { state, review, broadcasts } = await setup(chain);
+    state.block.baseFeePerGas = toQuantity(base);
+    const { request, receiver } = hubDeposit(kind, undefined, destination);
+    const draft = await review({ ...request, gasPrice: toQuantity(price) });
+    const symbol = chain === 57 ? 'SYS' : 'tSYS';
+    expect(draft.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'zkSYS recipient', value: receiver },
+        { label: 'Refund recipient', value: receiver },
+        {
+          label: 'Requested destination',
+          value: chain === 57 ? 'zkSYS (5757)' : 'zkSYS Tanenbaum (57057)',
+        },
+        { label: 'L2 fee budget', value: '0.02 ' + symbol },
+        kind === 'native'
+          ? { label: 'Deposit amount', value: '1.0 ' + symbol }
+          : { label: 'Amount in base units', value: '1200000' },
+      ])
+    );
+    const gas = BigInt(
+      draft.view.rows.find((r) => r.label === 'Gas limit')!.value
+    );
+    const hash = await draft.confirm();
+    expect(broadcasts).toHaveLength(1);
+    const tx = decodeFrameTransaction(broadcasts[0]);
+    expect(frameTransactionId(tx)).toBe(hash);
+    expect(tx.chainId).toBe(BigInt(chain));
+    expect(tx.tip).toBe(BigInt(Math.min(price, 1000000000)));
+    expect(tx.maxFee).toBe(BigInt(price) * gas);
+    expect(BigInt(base) + tx.tip >= BigInt(price)).toBe(true);
+    expect(tx.frames.at(-1)).toMatchObject({
+      target: request.to,
+      data: request.data,
+      value: BigInt(request.value),
+    });
+  },
+  40000
+);
+
+it('refuses an out-of-range or stale sub-gwei deposit before signing', async () => {
+  const { state, review, jobs, broadcasts } = await setup(57);
+  const { request } = hubDeposit('native');
+  state.block.baseFeePerGas = toQuantity(7);
+  for (const price of [6, 1000000008]) {
+    await expect(
+      review({ ...request, gasPrice: toQuantity(price) })
+    ).rejects.toThrow(/fresh NEVM gas quote/);
+  }
+  const draft = await review({ ...request, gasPrice: toQuantity(21250) });
+  state.block = {
+    ...state.block,
+    hash: id('price above quote'),
+    number: '0x2',
+    baseFeePerGas: toQuantity(21251),
+  };
+  await expect(draft.confirm()).rejects.toThrow(/fee cap|quote/);
+  expect(broadcasts).toHaveLength(0);
+  expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+});
 
 it.each(['native', 'registered'] as const)(
   'reviews the exact %s zkSYS deposit, with separate refund address and fee',
@@ -356,6 +428,25 @@ it.each(['native', 'registered'] as const)(
     });
   },
   40000
+);
+
+it.each([
+  [57, 57057],
+  [5700, 5757],
+] as const)(
+  'keeps a mismatched deposit from %i to %i on the generic review',
+  async (chain, destination) => {
+    const { review, jobs } = await setup(chain);
+    for (const kind of ['native', 'registered'] as const) {
+      const { request } = hubDeposit(kind, undefined, destination);
+      const draft = await review(request);
+      const labels = draft.view.rows.map((r) => r.label);
+      expect(labels).toContain('Contract call');
+      expect(labels).not.toContain('zkSYS recipient');
+      draft.close();
+    }
+    expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+  }
 );
 
 it('retains the generic review for a different refund, value or call shape', async () => {

@@ -138,7 +138,9 @@ function tokenDeposit(payload: string) {
 
 // Decode only the bridge's simple deposits. A matching selector does not
 // authenticate a deployment. Other calls retain the generic data review.
-function deposit({ data, value }: Action) {
+function deposit({ data, value }: Action, chainId: 57 | 5700) {
+  const testnet = chainId === 5700;
+  const symbol = testnet ? ' tSYS' : ' SYS';
   const method = [direct, twoBridges].find((name) =>
     data.startsWith(bridgeHub.getFunction(name)!.selector)
   );
@@ -147,14 +149,17 @@ function deposit({ data, value }: Action) {
     const [request] = bridgeHub.decodeFunctionData(method, data);
     const [destination, mint] = request;
     if (
-      destination !== BigInt(5757) ||
+      destination !== BigInt(testnet ? 57057 : 5757) ||
       mint !== value ||
       bridgeHub.encodeFunctionData(method, [request]) !== data
     )
       return;
     const rows = [
       row('Request', 'Review deposit request'),
-      row('Requested destination', 'zkSYS (5757)'),
+      row(
+        'Requested destination',
+        testnet ? 'zkSYS Tanenbaum (57057)' : 'zkSYS (5757)'
+      ),
     ];
     if (method === direct) {
       const [, , receiver, amount, calldata, gas, pubdata, deps, refund] =
@@ -172,9 +177,9 @@ function deposit({ data, value }: Action) {
         return;
       rows.push(
         row('zkSYS recipient', receiver),
-        row('Deposit amount', formatEther(amount) + ' SYS'),
+        row('Deposit amount', formatEther(amount) + symbol),
         row('Refund recipient', refund),
-        row('L2 fee budget', formatEther(mint - amount) + ' SYS')
+        row('L2 fee budget', formatEther(mint - amount) + symbol)
       );
     } else {
       const [, , l2Value, gas, pubdata, refund, router, routerValue, payload] =
@@ -198,7 +203,7 @@ function deposit({ data, value }: Action) {
         row('L1 token', decoded.token),
         row('Amount in base units', String(decoded.amount)),
         row('Refund recipient', refund),
-        row('L2 fee budget', formatEther(mint) + ' SYS'),
+        row('L2 fee budget', formatEther(mint) + symbol),
         row('Asset router', router),
         row('Asset ID', decoded.asset)
       );
@@ -238,7 +243,9 @@ function describe(action: Action, chainId: number, payer: string) {
         row('Asset ID', claim.asset),
         row('Requested method', 'executeBundle'),
       ];
-    const details = deposit(action);
+  }
+  if (chainId === 57 || chainId === 5700) {
+    const details = deposit(action, chainId);
     if (details) return details;
   }
   if (
