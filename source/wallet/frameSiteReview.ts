@@ -332,7 +332,7 @@ export type FrameSiteSummary = {
 export function frameSiteReview(
   origin: string,
   review: FrameSiteSummary,
-  prior?: { id: string; signature?: string }
+  prior?: { id: string; maxFee: bigint; signature?: string }
 ): NevmFrameReview {
   const { sender, action, maxGas, maxFee, tip } = review;
   const chainId = Number(review.chainId);
@@ -344,6 +344,8 @@ export function frameSiteReview(
       : 'Tanenbaum NEVM';
   const symbol = chainId === 5700 ? 'tSYS' : 'SYS';
   const amount = (n: bigint) => formatEther(n) + ' ' + symbol;
+  const fee = (n: bigint) =>
+    formatEther(n) + (chainId === 5757 ? ' SYS or zkSYS' : ' ' + symbol);
   const details = describe(action, chainId, sender);
   const heading =
     details[0]?.label === 'Request' && !prior
@@ -369,11 +371,10 @@ export function frameSiteReview(
         ? [row('Value', amount(action.value))]
         : []),
       ...details,
-      row(
-        'Maximum fee',
-        formatEther(maxFee) +
-          (chainId === 5757 ? ' SYS or zkSYS' : ' ' + symbol)
-      ),
+      ...(prior && !prior.signature
+        ? [row('Earlier maximum fee', fee(prior.maxFee))]
+        : []),
+      row('Maximum fee', fee(maxFee)),
       ...(chainId === 5757
         ? [row('Expected fee asset', review.expectedFeeAsset)]
         : []),

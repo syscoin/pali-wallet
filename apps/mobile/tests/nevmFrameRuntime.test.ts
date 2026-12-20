@@ -193,6 +193,9 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert.equal(ordinary.view.rows.find(row => row.label === 'From')?.value, account.sender);
     assert.equal(sent.length, 2);
     assert.equal(ordinary.view.button, 'Replace');
+    const earlierFee = ordinary.view.rows.find(row => row.label === 'Earlier maximum fee');
+    assert(earlierFee);
+    assert.equal(earlierFee.value, pending.view.rows.find(row => row.label === 'Maximum network fee')?.value);
     const before = signatures();
     const siteHash = await ordinary.confirm();
     assert.equal(siteHash, sentHash);
@@ -202,6 +205,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     header = { number: '0x3', hash: '0x' + '68'.repeat(32), baseFeePerGas: toQuantity(1_200_000_000) };
     const same = await prepare('eth_sendTransaction', proposal, account.sender);
     assert.equal(same.view.button, 'Resubmit');
+    assert(!same.view.rows.some(row => row.label === 'Earlier maximum fee'));
     assert.deepEqual(same.view.rows.find(row => row.label === 'Maximum fee'),
       ordinary.view.rows.find(row => row.label === 'Maximum fee'));
     assert.equal(await same.confirm(), siteHash);

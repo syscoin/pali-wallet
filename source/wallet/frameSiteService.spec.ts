@@ -165,6 +165,9 @@ it.each([57, 5700, 5757] as const)(
     const call = { data: '0x12345678', value: '0x0' };
     head(1, 1000000000);
     const first = await review(call);
+    const previousFee = (view: typeof first.view) =>
+      view.rows.find((r) => r.label === 'Earlier maximum fee')?.value;
+    expect(previousFee(first.view)).toBeUndefined();
     state.lost = true;
     await expect(first.confirm()).rejects.toThrow();
     expect(broadcasts).toHaveLength(1);
@@ -173,6 +176,7 @@ it.each([57, 5700, 5757] as const)(
     head(2, 4000000000);
     const underpriced = await review(call);
     expect(underpriced.view.button).toBe('Replace');
+    expect(previousFee(underpriced.view)).toBe(maxFee(first.view));
     expect(maxFee(underpriced.view)).not.toBe(maxFee(first.view));
     underpriced.close();
 
@@ -183,6 +187,7 @@ it.each([57, 5700, 5757] as const)(
     );
     const affordable = await review(call);
     expect(affordable.view.button).toBe('Replace');
+    expect(previousFee(affordable.view)).toBe(maxFee(first.view));
     expect(maxFee(affordable.view)).not.toBe(maxFee(first.view));
     affordable.close();
     state.balance = balance;
@@ -190,10 +195,12 @@ it.each([57, 5700, 5757] as const)(
     head(4, 1100000000);
     const changed = await review({ ...call, data: '0x12345679' });
     expect(changed.view.button).toBe('Replace');
+    expect(previousFee(changed.view)).toBe(maxFee(first.view));
     expect(maxFee(changed.view)).not.toBe(maxFee(first.view));
     changed.close();
     const retry = await review(call);
     expect(retry.view.button).toBe('Resubmit');
+    expect(previousFee(retry.view)).toBeUndefined();
     expect(maxFee(retry.view)).toBe(maxFee(first.view));
     const idBefore = frameTransactionId(decodeFrameTransaction(broadcasts[0]));
     await expect(retry.confirm()).resolves.toBe(idBefore);
