@@ -907,6 +907,24 @@ const noNewSignature: RunSentryCrypto = (job, check) => {
   return runShrincsPaymentJob(job, check);
 };
 
+function loseSubmissionReply(
+  fetch: ReturnType<typeof setup>['options']['fetch']
+) {
+  const submit = fetch.getMockImplementation()!;
+  let lose = true;
+  fetch.mockImplementation(async (url, init) => {
+    const reply = await submit(url, init);
+    if (
+      lose &&
+      JSON.parse(init.body as string).method === 'eth_sendRawTransaction'
+    ) {
+      lose = false;
+      throw Error('lost reply');
+    }
+    return reply;
+  });
+}
+
 async function compactWallet() {
   const { options, payment, rpc, sent } = walletFixture();
   const entries = new Map<string, string>();
@@ -945,8 +963,8 @@ async function compactWallet() {
     initial.frames.at(-2).data
   );
   const sender = getAddress(initial.sender);
-  const latest = '0x' + '89'.repeat(32);
   const state = {
+    latest: { number: '0x2', hash: word(89), baseFeePerGas: '0x3b9aca00' },
     finalized: blockHash as string | null,
     canonical: blockHash,
     confirmed: successor as string,
@@ -965,19 +983,15 @@ async function compactWallet() {
     if (method === 'eth_getFrameStatus')
       return {
         ...(rpc(method, params) as object),
-        blockNumber: '0x2',
-        blockHash: latest,
+        blockNumber: state.latest.number,
+        blockHash: state.latest.hash,
       };
     if (method === 'eth_getBlockByNumber' && params[0] !== '0x0') {
       if (params[0] === 'finalized' && !state.finalized) return null;
-      const tip = params[0] === '0x2';
+      if (params[0] === state.latest.number) return state.latest;
       return {
-        number: tip ? '0x2' : '0x1',
-        hash: tip
-          ? latest
-          : params[0] === 'finalized'
-          ? state.finalized
-          : state.canonical,
+        number: '0x1',
+        hash: params[0] === 'finalized' ? state.finalized : state.canonical,
         baseFeePerGas: '0x3b9aca00',
       };
     }
@@ -1048,6 +1062,65 @@ it('uses a locally signed, finalized successor once, across wallet reopens and c
   expect(sent[2]).toBe(sent[1]);
 }, 20000);
 
+it.each([true, false])(
+  'resubmits the original Send after a lost reply and a base fee change (compact %s)',
+  async (useCompact) => {
+    const { options, send, fresh, sent, state, compact, entries } =
+      await compactWallet();
+    loseSubmissionReply(options.fetch);
+    const first = await send(useCompact ? fresh() : fresh('a5'.repeat(16)));
+    expect(compact(first)).toBe(useCompact);
+    await expect(first.confirm()).rejects.toThrow();
+    expect(sent).toHaveLength(2);
+    const original = decodeFrameTransaction(sent[1]);
+    const reservations = [...entries];
+    const hash = frameTransactionId(original);
+    state.latest = {
+      number: '0x3',
+      hash: word(90),
+      baseFeePerGas: toQuantity(1_100_000_000),
+    };
+    const retry = await send(fresh(), noNewSignature);
+    expect(retry.view.button).toBe('Resubmit');
+    expect(compact(retry)).toBe(useCompact);
+    expect(retry.view.rows).toContainEqual({
+      label: 'Earlier transaction',
+      value: hash,
+    });
+    for (const label of [
+      'Maximum network fee',
+      'Maximum total',
+      'Signing hash',
+    ])
+      expect(retry.view.rows).toContainEqual(
+        first.view.rows.find((r) => r.label === label)
+      );
+    await expect(retry.confirm()).resolves.toBe(hash);
+    expect(sent[2]).toBe(sent[1]);
+    expect([...entries]).toEqual(reservations);
+
+    const stale = await send(fresh(), noNewSignature);
+    state.latest = {
+      number: '0x20',
+      hash: word(91),
+      baseFeePerGas: toQuantity(4_000_000_000),
+    };
+    await expect(stale.confirm()).rejects.toThrow(/fee cap/);
+    const replacement = await send(fresh(), noNewSignature);
+    expect(replacement.view.button).toBe('Replace');
+    expect(replacement.view.rows).toContainEqual({
+      label: 'Earlier maximum fee',
+      value: first.view.rows.find((r) => r.label === 'Maximum network fee')
+        ?.value,
+    });
+    expect(compact(replacement)).toBe(false);
+    replacement.close();
+    expect(sent).toHaveLength(3);
+    expect([...entries]).toEqual(reservations);
+  },
+  20000
+);
+
 it('falls back before review and never changes an approved compact fee or signature length', async () => {
   const { send, compact, state, sent, entries } = await compactWallet();
   const good = { ...state };
@@ -1106,7 +1179,8 @@ it('commits the slot before the signer, including when the worker loses its repl
 }, 15000);
 
 it('shares a key between Send and Bridge and only retries the exact approved deposit after a lost reply', async () => {
-  const { options, send, compact, fresh, sent, sender } = await compactWallet();
+  const { options, send, compact, fresh, sent, sender, state } =
+    await compactWallet();
   jest
     .spyOn(networkPolicy, 'nevmFrameNetwork')
     .mockReturnValue({ pins, url: network.url });
@@ -1119,19 +1193,7 @@ it('shares a key between Send and Bridge and only retries the exact approved dep
       params: [deposit(sender)],
       run,
     });
-  const submit = options.fetch.getMockImplementation()!;
-  let lose = true;
-  options.fetch.mockImplementation(async (url, init) => {
-    const reply = await submit(url, init);
-    if (
-      lose &&
-      JSON.parse(init.body as string).method === 'eth_sendRawTransaction'
-    ) {
-      lose = false;
-      throw Error('lost reply');
-    }
-    return reply;
-  });
+  loseSubmissionReply(options.fetch);
   const payment = await send();
   const depositReview = await bridge();
   expect(compact(payment)).toBe(true);
@@ -1149,8 +1211,22 @@ it('shares a key between Send and Bridge and only retries the exact approved dep
     data: deposit(sender).data,
   });
   const hash = frameTransactionId(tx);
+  state.latest = {
+    number: '0x3',
+    hash: word(90),
+    baseFeePerGas: toQuantity(900_000_000),
+  };
+  const beforeRecheck = await bridge(noNewSignature);
+  expect(beforeRecheck.view.button).toBe('Resubmit');
+  state.finalized = null;
+  await expect(beforeRecheck.confirm()).rejects.toThrow(/finality changed/);
+  expect(sent).toHaveLength(2);
+  state.finalized = blockHash;
   const previous = await bridge(noNewSignature);
   expect(previous.view.button).toBe('Resubmit');
+  expect(previous.view.rows).toContainEqual(
+    depositReview.view.rows.find((r) => r.label === 'Maximum network fee')
+  );
   await expect(previous.confirm()).resolves.toBe(hash);
   expect(sent[1]).toEqual(sent[2]);
   const replacement = await send();

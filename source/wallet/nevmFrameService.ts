@@ -92,7 +92,7 @@ function frameReview(
   origin: string | null,
   account: PublicAccount,
   review?: ReviewedFrame,
-  previous?: { id: string; signingHash: string }
+  previous?: { id: string; maxFee: bigint; signingHash: string }
 ): NevmFrameReview {
   const rows = [
     ...(origin ? [row('Requesting site', origin)] : []),
@@ -195,14 +195,17 @@ function frameReview(
   );
   if (previous) {
     const same = previous.signingHash === review.signingHash;
-    rows.unshift(row('Earlier transaction', previous.id));
+    rows.unshift(
+      row('Earlier transaction', previous.id),
+      ...(!same ? [row('Earlier maximum fee', sys(previous.maxFee))] : [])
+    );
     title = same
-      ? 'Resubmit signed transaction'
+      ? 'Resubmit original transaction'
       : 'Replace a submitted transaction';
     button = same ? 'Resubmit' : 'Replace';
     description =
       (same
-        ? 'Resend the same signed transaction with its original nonce. '
+        ? 'Resend the original signed transaction at its saved maximum fee. No new signature is needed. '
         : 'Another transaction was signed for this nonce. Either transaction could execute. Check the earlier transaction first. ') +
       description;
   }
@@ -421,6 +424,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
       async (previous) =>
         previous && {
           id: previous.id,
+          maxFee: previous.maxFee,
           signingHash: previous.signingHash,
           signatureBytes: previous.signatureBytes,
         }
@@ -444,18 +448,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
         ? { transaction: session.transaction }
         : { payment: session.payment }),
     };
-    // An identical retry can still quote the saved compact proof after the
-    // grant has been consumed. A replacement needs its own stateless quote.
-    const compactRetry = prior?.signatureBytes === frameSlotSize(0);
-    let prepared = await client.prepare(plan, eligible || compactRetry);
-    if (
-      compactRetry &&
-      prepared.review.signatureBytes === frameSlotSize(0) &&
-      prepared.review.signingHash !== prior?.signingHash
-    ) {
-      prepared = await client.prepare(plan);
-    }
-    const { review, authorize } = prepared;
+    const { review, authorize } = await client.prepare(plan, eligible, prior);
     check();
     if (
       review.rotation !== rotation ||

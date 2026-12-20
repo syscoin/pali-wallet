@@ -66,7 +66,7 @@ export class NevmPaymentUnavailable extends Error {
   }
 }
 
-function checkFunding(state, action, { maxFee, tip, maxGas }) {
+function fundingError(state, action, { maxFee, tip, maxGas }) {
   if (
     typeof maxFee !== 'bigint' ||
     typeof tip !== 'bigint' ||
@@ -76,19 +76,24 @@ function checkFunding(state, action, { maxFee, tip, maxGas }) {
     maxFee < state.baseFee * maxGas ||
     tip * maxGas > maxFee
   )
-    throw new Error('Invalid NEVM Frame fee cap');
+    return new Error('Invalid NEVM Frame fee cap');
   if (state.balance < action.value + maxFee) {
     if (action.kind === 'payment')
-      throw new NevmPaymentUnavailable(
+      return new NevmPaymentUnavailable(
         state,
         action.value + maxFee - state.balance
       );
-    throw new Error('Not enough SYS for this amount and maximum fee.');
+    return new Error('Not enough SYS for this amount and maximum fee.');
   }
-  const priced = (state.baseFee + tip) * maxGas;
-  if (action.kind === 'payment' && priced > maxFee)
-    throw new Error('NEVM fees changed. Review the payment again.');
-  return priced > maxFee ? maxFee : priced;
+  if (action.kind === 'payment' && (state.baseFee + tip) * maxGas > maxFee)
+    return new Error('NEVM fees changed. Review the payment again.');
+}
+
+function checkFunding(state, action, review) {
+  const error = fundingError(state, action, review);
+  if (error) throw error;
+  const priced = (state.baseFee + review.tip) * review.maxGas;
+  return priced > review.maxFee ? review.maxFee : priced;
 }
 
 function checkFresh(action) {
@@ -331,7 +336,8 @@ async function pairOwner(request, pins, bridge, site = false) {
       stable.nonce === state.nonce && stable.commitment === state.commitment;
   }
 
-  async function prepare(options, preferCompact = false) {
+  /** @param {{ maxFee: bigint, signatureBytes: number, signingHash: string }} [previous] Wallet journal entry for this nonce. */
+  async function prepare(options, preferCompact = false, previous = undefined) {
     const accountKeys = identity(options);
     const owner = opening(options.owner);
     const nextOwner = opening(options.nextOwner);
@@ -350,13 +356,13 @@ async function pairOwner(request, pins, bridge, site = false) {
     const { profile, account, state } = snap;
     // Only the authenticated wallet can ask for a compact quote. Once
     // reviewed, a different gas budget requires a new confirmation.
-    const compact = !site && preferCompact === true &&
-      await confirmed(snap).catch(() => false);
-    const signatureBytes = compact ? 548 : 5777;
+    const prior = !site && !fees ? previous : undefined;
+    const wantsCompact = prior ? prior.signatureBytes === 548 : preferCompact === true;
+    const compact = !site && wantsCompact && await confirmed(snap).catch(() => false);
     const action = site
       ? Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
       : payment ?? parseBridgeRequest(transaction, account);
-    const build = (prices) =>
+    const build = (prices, signatureBytes) =>
       prepareNativeAccountAction(
         {
           profile,
@@ -386,12 +392,22 @@ async function pairOwner(request, pins, bridge, site = false) {
     if (price !== undefined && (typeof price !== 'bigint' || price <= 0n ||
         price < state.baseFee || price > state.baseFee + tip))
       throw new Error('Request a fresh NEVM gas quote.');
-    const prepared = build(
+    // Try the authenticated envelope's cap before quoting a replacement. A
+    // new base fee alone must not change the approved signing hash.
+    const original = prior && prior.signatureBytes === (compact ? 548 : 5777)
+      ? build({ tip, maxFee: prior.maxFee }, prior.signatureBytes)
+      : null;
+    const reuse = original && original.review.signingHash === prior.signingHash &&
+      !fundingError(state, action, original.review);
+    // Only the exact signed retry can reuse a consumed compact slot.
+    const newSize = !prior && compact ? 548 : 5777;
+    const prepared = reuse ? original : build(
       fees ?? {
         tip,
         maxFee:
-          (price ?? (2n * state.baseFee + tip)) * build({ tip, maxFee: 0n }).review.maxGas,
-      }
+          (price ?? (2n * state.baseFee + tip)) * build({ tip, maxFee: 0n }, newSize).review.maxGas,
+      },
+      newSize
     );
     if (
       prepared.encodedBytes > 128 * 1024 ||
@@ -413,7 +429,7 @@ async function pairOwner(request, pins, bridge, site = false) {
 
     async function observe() {
       const freshSnapshot = await snapshot(accountKeys);
-      if (compact && !(await confirmed(freshSnapshot)))
+      if (review.signatureBytes === 548 && !(await confirmed(freshSnapshot)))
         throw new Error('NEVM Frame owner finality changed. Review again.');
       const current = freshSnapshot.state;
       const fresh = checkFunding(current, action, review);

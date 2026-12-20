@@ -64,14 +64,15 @@ const selectors = new Map([...view].map(([name, value]) => [id(name).slice(0, 10
 test('NEVM mobile HD review signs a Frame deposit once and retires a second preview on lock', async t => {
   t.mock.method(globalThis, 'fetch', () => { throw Error('Ambient network forbidden'); });
   let sentHash: string | undefined;
+  let header = { number: '0x1', hash: blockHash, baseFeePerGas: toQuantity(10n ** 9n) };
   const sent: string[] = [], jobs: string[] = [];
   function respond({ id, method, params }: { id: number; method: string; params: any[] }) {
     let result;
     if (method === 'eth_chainId') result = '0x39';
-    else if (method === 'eth_getFrameStatus') result = { chainId: '0x39', genesisHash, active: true, blockHash,
-      blockNumber: '0x1', frameProfile: 'eip8141', type: '0x6', frameFeeAsset: { kind: 'nativeSys' } };
+    else if (method === 'eth_getFrameStatus') result = { chainId: '0x39', genesisHash, active: true, blockHash: header.hash,
+      blockNumber: header.number, frameProfile: 'eip8141', type: '0x6', frameFeeAsset: { kind: 'nativeSys' } };
     else if (method === 'eth_getBlockByNumber') result = params[0] === '0x0' ? { number: '0x0', hash: genesisHash }
-      : { number: '0x1', hash: blockHash, baseFeePerGas: toQuantity(10n ** 9n) };
+      : header;
     else if (method === 'eth_getCode') result = code.get(params[0].toLowerCase()) ?? '0x';
     else if (method === 'eth_getTransactionCount') result = '0x0';
     else if (method === 'eth_getBalance') result = toQuantity(10n ** 21n);
@@ -175,8 +176,11 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     await assert.rejects(pending.confirm());
     const signatures = () => jobs.filter(job => job === 'signRegtestShrincsPayment').length;
     const signed = signatures();
+    header = { number: '0x2', hash: '0x' + '67'.repeat(32), baseFeePerGas: toQuantity(1_100_000_000) };
     const retry = await prepare('pali_sendFrameTransaction', [tx]);
     assert.equal(retry.view.button, 'Resubmit');
+    assert.deepEqual(retry.view.rows.find(row => row.label === 'Maximum network fee'),
+      pending.view.rows.find(row => row.label === 'Maximum network fee'));
     assert.equal(await retry.confirm(), sentHash);
     assert.equal(signatures(), signed);
     assert.equal(sent[0], sent[1]);

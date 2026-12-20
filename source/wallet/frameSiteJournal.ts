@@ -14,6 +14,7 @@ import type { NevmHistoryJournal } from './nevmPaymentHistory.ts';
 
 type Attempt = Readonly<{ id: string; raw: string }>;
 type Prior = Attempt & {
+  maxFee: bigint;
   signature?: string;
   signatureBytes: number;
   signingHash: string;
@@ -77,6 +78,7 @@ export function frameSiteJournal(
             const signingHash = frameSigningHash(tx);
             prior = {
               raw,
+              maxFee: tx.maxFee,
               signingHash,
               signatureBytes: dataLength(tx.frames[0].data) - 112,
               id: frameTransactionId(tx),
