@@ -24,10 +24,11 @@ import {
 const [template, surviving = 'approver', tariff = 'reference'] =
   process.argv.slice(2);
 const requiredDual = ['owner', 'approver'].includes(surviving);
+const duringNotice = surviving === 'notice-approver';
 const solo = surviving.endsWith('-solo') || surviving === 'birth';
 const retire = surviving.startsWith('retire-');
 const timeout = surviving.startsWith('timeout-');
-assert.ok(requiredDual || [
+assert.ok(requiredDual || duringNotice || [
   'birth', 'replace', 'retire-solo', 'retire-dual', 'required-solo',
   'freeze-only', 'timeout-solo', 'timeout-dual',
 ].includes(surviving));
@@ -129,8 +130,8 @@ function keys(role, count, start = 0, portable = []) {
     )
   );
 }
-const owners = await keys('owner', 10, 0, requiredDual ? [8] : []);
-const approvers = await keys('approver', 6, 0, requiredDual ? [0, 4] : []);
+const owners = await keys('owner', duringNotice ? 3 : 10, 0, requiredDual ? [8] : []);
+const approvers = await keys('approver', duringNotice ? 2 : 6, 0, requiredDual ? [0, 4] : []);
 // Continue both same-seed paths beyond every ordinary key and consent successor.
 const restored = await keys('owner', 4, owners.length);
 const second = await keys('approver', 2, approvers.length);
@@ -378,7 +379,16 @@ async function again(spending, index, approval) {
   await send('release', spending, index + 1, pay(11n), approval);
 }
 let stale, releaseAt;
-if (retire || timeout || surviving === 'required-solo') {
+if (duringNotice) {
+  // From (1, 0), the signed queue rolls only the owner. Consent rolls only
+  // the approver, leaving both proposed same-seed +2 replacements fresh.
+  await send('enable-at-birth', owners, 0, enable(approvers[0], 0n, delay));
+  await vote(0);
+  await send('queue-payment', owners, 1, queued(pay(29n), restored[0]), pair(0));
+  time = readyAt;
+  await decide(2, 'approver', pair(0));
+  await again(restored, 0, { pair: second });
+} else if (retire || timeout || surviving === 'required-solo') {
   const policy = solo ? { ...noPolicy, recovery: accountModule } : enable(approvers[0], 0n, delay);
   policy.requireSpendingKey = surviving === 'required-solo' || surviving === 'retire-dual';
   await send('enable-at-birth', owners, 0, policy);
@@ -514,6 +524,7 @@ process.stdout.write(
       accountModule,
       creationCodeHash: profile.creationCodeHash,
       restoredOwner: values[0],
+      ...(duringNotice && { consentSuccessor: openingHash(approvers[1], 1n) }),
       proposal, proposalValues: values,
       stale,
       releaseAt,
