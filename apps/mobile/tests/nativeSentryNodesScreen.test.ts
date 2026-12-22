@@ -1,3 +1,4 @@
+import * as withdrawal from '../../../source/shared/sentryWithdrawal.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
 import { sentrySetupUrl } from '../../../source/shared/sentrySetup.ts';
@@ -85,6 +86,7 @@ function renderer() {
   const clipboard: string[] = [];
   const nodes = load('NativeSentryNodes', { '../custody/privateAuthentication': privateAuthentication,
     '../../../../source/shared/sentrySetup': { sentrySetupUrl },
+    '../../../../source/shared/sentryWithdrawal': withdrawal,
     'expo-clipboard': { async setStringAsync(value: string) { clipboard.push(value); return true; } },
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption } }).NativeSentryNodes as Component;
   const hub = load('NativeSentryHub', { './NativeSentryKeys': { NativeSentryKeys: 'NativeSentryKeys' }, './NativeSentryNodes': { NativeSentryNodes: 'NativeSentryNodes' } }).NativeSentryHub as Component;
@@ -119,7 +121,7 @@ const field = (tree: Element, label: string) => find(tree, 'TextInput', 'accessi
 const press = (element: Element) => element.props.onPress({ nativeEvent: {} });
 const goBack = (tree: Element) => find(tree, 'Header').props.onBack();
 
-function fixture(options: { initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
+function fixture(options: { withdraw?: NativeSentryNodeManagement['withdraw']; initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
   const r = renderer();
   let snapshot: Snapshot = options.initial ?? empty, backs = 0, opened = 0;
   const calls = { list: 0, prepare: [] as { request: unknown; origin: string }[], confirm: [] as SentryNodeLinkReview[], cancel: [] as string[], release: [] as { reservation: unknown; acknowledgeNodeStops: boolean }[], dispose: 0, writes: 0 };
@@ -133,6 +135,7 @@ function fixture(options: { initial?: Snapshot; opening?: Promise<void>; prepari
     });
     const current = () => { check(); if (disposed) throw new Error('Manager disposed'); };
     const manager: NativeSentryNodeManagement = {
+      ...(options.withdraw && { withdraw: options.withdraw }),
       isAuthenticating: () => authentication.isAuthenticating(),
       async list() { calls.list++; current(); if (calls.list === options.listFailureAt) throw new Error('Private refresh error'); return snapshot; },
       async prepareLink(request, origin) { calls.prepare.push({ request, origin }); current(); await options.preparing; current(); return review; },
@@ -375,4 +378,24 @@ test('does not turn a custom Sentry data service into a registration link', asyn
   assert.equal(all(tree).some(el => el.props.title === 'Copy Sysnode setup link' || el.props.title === 'Start in Sysnode'), false);
   assert.deepEqual(f.clipboard, []);
   f.dispose();
+});
+
+test('cold withdrawal shows the exact payout and requires a stop confirmation, never removing protection',async()=>{
+  const sent:string[]=[];
+  const snapshot = {...empty,canWithdraw:true as const,collateral:[reservation],linkedNodes:[node]};
+  const txid='34'.repeat(32);
+  const f=fixture({initial:snapshot,withdraw:{
+    async prepare(value){assert.deepEqual(value,reservation);return {id:'one',proTxHash:node.proTxHash,txid,recipient:'tsys1zpayment',network:'testnet',amountSatoshis:'9999999998042',feeSatoshis:'1958',resubmit:false};},
+    async confirm(id,accepted){assert.equal(accepted,true);sent.push(id);return {txid,state:'unknown'};}
+  }});
+  let tree=await ready(f);
+  press(button(tree,'Withdraw collateral'));await settle();tree=f.render();
+  assert.match(text(tree),/99999\.99998042 TSYS/);
+  assert.match(text(tree),/0\.00001958 TSYS/);
+  assert.match(text(tree),/tsys1zpayment/);
+  assert.equal(button(tree,'Send to my wallet').props.disabled,true);
+  find(tree,'Switch','accessibilityLabel','Allow collateral spending').props.onValueChange(true);
+  press(button(f.render(),'Send to my wallet'));await settle();tree=f.render();
+  assert.match(text(tree),/No confirmation yet/);
+  assert.deepEqual(sent,['one']);assert.equal(f.calls.release.length,0);
 });

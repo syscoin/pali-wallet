@@ -8,6 +8,8 @@ import type {
 let active: Worker | undefined;
 
 const sentryJobs = new Set<SentryCryptoJob['type']>([
+  'signColdCollateral',
+  'verifyColdCollateral',
   'deriveOwner',
   'importOwnerMaster',
   'import',

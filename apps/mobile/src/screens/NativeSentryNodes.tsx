@@ -1,6 +1,8 @@
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { nativeI18n, useNativeTranslation } from '../platform/localization';
 import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks';
+import { collateralUnits, withdrawalStatus } from '../../../../source/shared/sentryWithdrawal';
+import type { ColdReview } from '../../../../source/wallet/sentryColdWithdrawal';
 import { sentrySetupUrl } from '../../../../source/shared/sentrySetup';
 import * as Clipboard from 'expo-clipboard';
 import { isSentryRegistrationId } from '../../../../source/shared/sentryNodeLookup';
@@ -31,6 +33,7 @@ type Snapshot = Awaited<ReturnType<NativeSentryNodeManagement['list']>>;
 type Step =
   | { kind: 'list' }
   | { kind: 'draft' }
+  | { kind: 'withdraw'; review: ColdReview }
   | { kind: 'link'; review: SentryNodeLinkReview }
   | { kind: 'release'; reservation: SentryCollateralReservation };
 type Owner = {
@@ -91,7 +94,8 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
   const run = useCallback(
     async (
       action: (owner: Owner, check: () => void) => Promise<void>,
-      expected: Step
+      expected: Step,
+      preparingWithdrawal = false
     ) => {
       const owner = ownerRef.current;
       if (!owner || owner.busy || owner.step !== expected || !current(owner) || AppState.currentState !== 'active')
@@ -112,7 +116,8 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
           clear();
           navigate(owner, { kind: 'list' });
           setNotice(
-            t("mobile.sentryViews.couldNotCompleteTheActionRefreshYourNodesOrStartANewReviewCheckServiceSettingsIfTheProblemContinues")
+            expected.kind === 'withdraw' || preparingWithdrawal ? t('sentry.withdrawUnavailable')
+              : t("mobile.sentryViews.couldNotCompleteTheActionRefreshYourNodesOrStartANewReviewCheckServiceSettingsIfTheProblemContinues")
           );
         }
       } finally {
@@ -222,6 +227,21 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
     navigate(owner, { kind: 'list' });
     setNotice(message);
   };
+  const withdrawalButton = (reservation: SentryCollateralReservation) =>
+    snapshot && 'canWithdraw' in snapshot && snapshot.canWithdraw && reservation.proTxHash ? (
+      <Button
+        title={t('sentry.withdrawCollateral')}
+        size="compact"
+        disabled={busy}
+        onPress={() => void run(async (owner, check) => {
+          const result = await owner.manager!.withdraw!.prepare(reservation);
+          check();
+          clear();
+          if ('state' in result) setNotice(t(withdrawalStatus(result)) + ' · ' + result.txid);
+          else navigate(owner, { kind: 'withdraw', review: result });
+        }, step, true)}
+      />
+    ) : null;
   return (
     <SafeAreaView edges={['top']} style={s.root}>
       <KeyboardAvoidingView
@@ -233,6 +253,8 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
             title={
               step.kind === 'link'
                 ? t("sentry.linkNode")
+                : step.kind === 'withdraw'
+                ? t('sentry.withdrawCollateral')
                 : step.kind === 'release'
                 ? t("mobile.sentryViews.releaseCollateral")
                 : t("mobile.sentryViews.linkedNodes")
@@ -311,6 +333,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
                     <Text selectable style={s.identifier}>
                       {outpoint(node.collateralOutpoint)}
                     </Text>
+                    {reservation && withdrawalButton(reservation)}
                     {reservation && (
                       <Button icon="shield"
                         title={t("mobile.sentryViews.releaseCollateral")}
@@ -341,6 +364,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
                     <Text selectable style={s.identifier}>
                       {outpoint(reservation)}
                     </Text>
+                    {withdrawalButton(reservation)}
                     <Button icon="shield"
                       title={t("mobile.sentryViews.releaseCollateral")}
                       variant="secondary" size="compact"
@@ -452,6 +476,36 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
                       check,
                       t("mobile.sentryViews.nodeLinkedCollateralIsProtected")
                     );
+                  }, step);
+                }}
+              />
+            </>
+          )}
+          {step.kind === 'withdraw' && (
+            <>
+              <Text style={s.muted}>{t('sentry.withdrawAmount')}</Text>
+              <Text style={s.heading}>{collateralUnits(step.review.amountSatoshis,step.review.network)}</Text>
+              <Text selectable style={s.identifier}>{step.review.recipient}</Text>
+              <Text style={s.label}>{t('sentry.transactionFee')} · {collateralUnits(step.review.feeSatoshis,step.review.network)}</Text>
+              <Text style={s.muted}>{t('sentry.registeredNode')}</Text>
+              <Text selectable style={s.identifier}>{step.review.proTxHash}</Text>
+              {step.review.resubmit && <Text selectable style={s.identifier}>{step.review.txid}</Text>}
+              <View style={s.consent}>
+                <Text style={s.consentText}>{t('sentry.iIntendToStopThisNodeAndAllow')}</Text>
+                <Switch accessibilityLabel={t('mobile.sentryViews.allowCollateralSpending')}
+                  value={acknowledged} onValueChange={setAcknowledged} disabled={busy} />
+              </View>
+              <Button
+                title={t(step.review.resubmit ? 'sentry.withdrawRetry' : 'sentry.withdrawConfirm')}
+                disabled={busy || !acknowledged}
+                onPress={() => {
+                  if (!acknowledged) return;
+                  clear();
+                  void run(async (owner, check) => {
+                    const receipt = await owner.manager!.withdraw!.confirm(step.review.id, acknowledged);
+                    check();
+                    navigate(owner, { kind: 'list' });
+                    setNotice(t(withdrawalStatus(receipt)) + ' · ' + receipt.txid);
                   }, step);
                 }}
               />

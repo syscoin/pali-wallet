@@ -109,6 +109,26 @@ async function runPayment(
   }
 }
 
+// A saved withdrawal must still authorize this digest under Core's cold role.
+export async function verifyStatelessColdSignature({
+  publicKey,
+  digest,
+  signature,
+}: Extract<SentryCryptoJob, { type: 'verifyColdCollateral' }>) {
+  if (
+    !/^[0-9a-f]{96}$/.test(publicKey) ||
+    !/^[0-9a-f]{64}$/.test(digest) ||
+    !/^ff[0-9a-f]{11552}$/.test(signature)
+  )
+    return false;
+  const wasm = await loadShrincsWorker();
+  const memory = new Uint8Array(wasm.memory.buffer);
+  memory.set(hexToBytes(publicKey), wasm.public_address());
+  memory.set(hexToBytes(digest), wasm.digest_address());
+  memory.set(hexToBytes(signature), wasm.signature_address());
+  return wasm.verify_payment(4) === 1;
+}
+
 export async function verifyRegtestShrincsInWorker(
   publicKey: string,
   digest: string,

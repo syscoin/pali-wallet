@@ -18,11 +18,13 @@ import {
   deriveSentryOwnerKey,
   importSentryVotingBackup,
   importSentryCollateralBackup,
+  signSentryCollateralSpendDigest,
   SENTRY_SHRINCS_OWNER_SUITE,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
 
 import { assertSynchronousEvmFeeGuard } from '../shared/evmFeeGuard.ts';
+import { SENTRY_NETWORKS } from '../shared/sentryNetworks.ts';
 import {
   ownerBackupChecksum,
   CORE_SHRINCS_OWNER_PREFIX,
@@ -34,7 +36,10 @@ import {
   isCoreShrincsCollateralBackup,
 } from '../shared/sentryOwnerBackup.ts';
 
-import { runShrincsPaymentJob } from './regtestShrincsPayment.ts';
+import {
+  verifyStatelessColdSignature,
+  runShrincsPaymentJob,
+} from './regtestShrincsPayment.ts';
 import type {
   SentryCryptoJob,
   SentryCryptoResult,
@@ -125,6 +130,23 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
   };
   check();
   try {
+    if (job.type === 'signColdCollateral') {
+      if (job.network !== 'mainnet' && job.network !== 'testnet')
+        throw new Error();
+      const { genesisHash, encoding } = SENTRY_NETWORKS[job.network];
+      const { witness } = await signSentryCollateralSpendDigest(
+        job.key,
+        genesisHash,
+        encoding.bech32Hrp,
+        job.digest,
+        job.collateralAddress
+      );
+      if (!witness[0]) throw new Error();
+      return complete({ signature: witness[0] });
+    }
+    if (job.type === 'verifyColdCollateral') {
+      return complete({ verified: await verifyStatelessColdSignature(job) });
+    }
     if (job.type === 'deriveOwner' || job.type === 'importOwnerMaster') {
       if (job.scheme !== 'shrincs-sha256')
         throw new Error('Invalid owner scheme');

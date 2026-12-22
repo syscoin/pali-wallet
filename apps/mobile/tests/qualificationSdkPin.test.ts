@@ -130,7 +130,7 @@ test('only the reviewed staging archive qualifies and has an independent build i
       [version, url, integrity],
       [url, branch, integrity],
       [url, url, integrity.slice(0, -2)],
-    ]) {
+    ] as const) {
       write(spec, resolved, digest);
       assert.throws(() => readQualificationSdkPin(f.mobile));
     }

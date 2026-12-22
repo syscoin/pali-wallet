@@ -91,6 +91,7 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
+        job.type === 'verifyColdCollateral' ||
         job.type === 'signGuardianFrame' ||
         job.type === 'deriveFourShrincsPaymentKeys' ||
         (job.type === 'deriveRegtestShrincsPayment' || job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment') || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||

@@ -453,6 +453,16 @@ test('Core cold backup stays network-bound and encrypted after a mobile Sentry r
     await assert.rejects(execute({ ...job, secretKey, role: 'voting' }));
     await assert.rejects(execute({ ...job, secretKey, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash }));
     await assert.rejects(execute({ ...job, secretKey: secretKey.slice(0, -8) + '00000000' }));
+    const digest = 'b2'.repeat(32);
+    const collateralAddress = sentryKeyPublicIdentity({ ...imported, network });
+    const cold = {type: 'signColdCollateral', network, digest, collateralAddress, key:imported} as const;
+    const { signature } = await execute<{signature:string}>(cold);
+    assert.equal(signature.length, 11554);
+    const verify = {type:'verifyColdCollateral',publicKey:imported.publicKey,digest,signature} as const;
+    assert.deepEqual(await execute(verify), {verified:true});
+    assert.deepEqual(await execute({...verify,digest:'c3'.repeat(32)}), {verified:false});
+    await assert.rejects(execute({...cold,network:'mainnet'}));
+    await assert.rejects(execute({...cold,key:{...imported,role:'voting'}}));
     let slot: string | undefined;
     const read = () => slot === undefined ? undefined : readSentrySlot(slot, network, vaultId);
     const host: ISentryKeyVaultHost = {

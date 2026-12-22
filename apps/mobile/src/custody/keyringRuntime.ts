@@ -7,7 +7,7 @@ import type { NativeFrameHost, NativeFrameApproval } from '../connections/nevmFr
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
-import { isP2MRPaymentRegistration, REGTEST_SHRINCS_GENESIS, paymentWindowSnapshot, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { isP2MRPaymentRegistration, usesP2MRPaymentSigner, REGTEST_SHRINCS_GENESIS, paymentWindowSnapshot, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
@@ -212,7 +212,7 @@ import { stageInitialWallet, type RecoveryAccountGroup } from '../../../../sourc
 import type { NativeUtxoSend } from './utxoSend.ts';
 import type { UtxoSignedScope } from '../../../../source/wallet/utxoSignedBinding.ts';
 import { canonicalSentryNetwork, SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
-import { deriveSentryVaultId } from '../../../../source/wallet/sentryKeyVault.ts';
+import { createSentryKeyVault, deriveSentryVaultId } from '../../../../source/wallet/sentryKeyVault.ts';
 import type { DeriveSentryPublicKey, NativeSentryKeyManagement } from './sentryKeyManagement.ts';
 import { createSentryCollateralCoordinator } from '../../../../source/wallet/sentryCollateral.ts';
 import { createNativeSentryCollateral, createNativeSentryNodeManagement, type NativeSentryNodeManagement } from './sentryNodeManagement.ts';
@@ -2120,7 +2120,40 @@ export function createKeyringRuntimeFactory(
             const bound=await bindSentryNodes(captured,session.assertCurrent);
             session.assertCurrent();retireSentryKeys();
             const settingsKey=sentrySettingsStorageKey(bound.scope.vaultId,bound.scope.network);
+            const snapshot = catalogueSnapshot!;
+            const selected = selectedAccount();
+            const network = findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks);
+            const account = state.accounts[selected.type]?.[selected.index];
+            const ring = keyring;
+            const runCrypto = dependencies.runSentryCrypto;
+            const checkCold = () => {
+              session.assertCurrent();
+              if (authentication) assertNativePrivateAuthentication(authentication);
+              if (!network || !account || !authentication || catalogueSnapshot !== snapshot || ring !== keyring ||
+                  state.accounts[selected.type]?.[selected.index] !== account ||
+                  state.activeAccount.id !== selected.index || state.activeAccount.type !== selected.type ||
+                  state.activeNetwork.chainId !== network.chainId || state.activeNetwork.url !== network.endpoint)
+                throw new KeyringRuntimeError('CANCELLED');
+            };
+            const coldVault = storage.sentryKeys && runCrypto && network && account && authentication &&
+              ['HDAccount','Imported'].includes(selected.type) &&
+              usesP2MRPaymentSigner(selected.type, account, { kind:'syscoin',chainId:network.chainId,slip44:network.slip44 }) &&
+              isP2MRPaymentAddress(account.address,network)
+              ? createSentryKeyVault({...storage.sentryKeys.bind(bound.scope, checkCold), crypto: () => globalThis.crypto})
+              : undefined;
             sentryNodes=createNativeSentryNodeManagement({...bound,lifetime,fetch:dependencies.utxoFetch,
+              ...(coldVault && network && account && runCrypto && authentication && { cold: {
+                check: checkCold, runCrypto, url:network.endpoint, recipient:account.address,
+                keys: () => coldVault.listSentryKeys(bound.scope.vaultId,bound.scope.network),
+                async unlock(check) {
+                  check();
+                  const seed = await withSoftwareSecret('transaction', lifetime, check,
+                    secret => ring.getSeed(secret), null, null, { authentication, assertCurrent: checkCold });
+                  check();
+                  if(typeof seed !== 'string' || !ring.isSeedValid(seed)) throw new KeyringRuntimeError('OPERATION_FAILED');
+                  return id => coldVault.loadSentryKey({seed,id,vaultId:bound.scope.vaultId,network:bound.scope.network,assertCurrent:check});
+                },
+              }}),
               async readSettings(){session.assertCurrent();const value=await storage.keyringStorage.get(settingsKey);session.assertCurrent();return value;},
               isAuthenticating() {
                 try { return !!authentication && nativePrivateAuthenticationScope(authentication).isAuthenticating(); }

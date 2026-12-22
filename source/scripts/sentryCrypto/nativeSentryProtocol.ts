@@ -77,6 +77,14 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
   if (job.type === 'deriveFourShrincsPaymentKeys' && !hex(job.secretKey, 192))
     throw failed();
   const fields: Record<SentryCryptoJob['type'], string[]> = {
+    signColdCollateral: [
+      'type',
+      'key',
+      'network',
+      'digest',
+      'collateralAddress',
+    ],
+    verifyColdCollateral: ['type', 'publicKey', 'digest', 'signature'],
     verifyFee: ['type', 'context', 'request'],
     reviewOperation: ['type', 'context', 'request'],
     validateVote: ['type', 'request'],
@@ -136,7 +144,11 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     throw failed();
   if (
     'key' in job &&
-    (!exact(job.key, ['publicKey', 'role', 'scheme', 'secretKey']) ||
+    (!exact(
+      job.key,
+      ['publicKey', 'role', 'scheme', 'secretKey'],
+      job.type === 'signColdCollateral' ? ['bootstrapOwnerRoot'] : []
+    ) ||
       !isSentryAuthorityKey(job.key))
   )
     throw failed();
@@ -226,6 +238,24 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
     throw failed();
   if (job.type === 'signManagement' && !authIds.includes(job.authorizationId))
     throw failed();
+  if (
+    job.type === 'signColdCollateral' &&
+    (!hex(job.digest, 32) ||
+      !['mainnet', 'testnet'].includes(job.network) ||
+      typeof job.collateralAddress !== 'string' ||
+      !/^(?:sys|tsys)1z[a-z0-9]{58}$/.test(job.collateralAddress) ||
+      job.key.role !== 'collateral' ||
+      job.key.scheme !== 'shrincs-sha256')
+  )
+    throw failed();
+  if (
+    job.type === 'verifyColdCollateral' &&
+    (!hex(job.digest, 32) ||
+      !hex(job.publicKey, 48) ||
+      !hex(job.signature, 5777) ||
+      !job.signature.startsWith('ff'))
+  )
+    throw failed();
   if (job.type === 'signVote' && !hex(job.proTxHash, 32)) throw failed();
   if (
     job.type === 'votingIdentities' &&
@@ -253,7 +283,20 @@ function assertResult(
   result: unknown,
   job: SentryCryptoJob
 ): asserts result is SentryCryptoResult {
-  if (job.type === 'verifyRegtestShrincsPayment') {
+  if (job.type === 'signColdCollateral') {
+    if (
+      !object(result) ||
+      !exact(result, ['signature']) ||
+      !hex(result.signature, 5777) ||
+      !result.signature.startsWith('ff')
+    )
+      throw failed();
+    return;
+  }
+  if (
+    job.type === 'verifyColdCollateral' ||
+    job.type === 'verifyRegtestShrincsPayment'
+  ) {
     if (
       !object(result) ||
       !exact(result, ['verified']) ||

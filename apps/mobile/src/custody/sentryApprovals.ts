@@ -1,3 +1,4 @@
+import { publicCollateral } from '../../../../source/wallet/sentryCollateral.ts';
 import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import {
@@ -198,7 +199,7 @@ export function createNativeSentryApprovals(ports: Ports) {
         ...service,
         keys,
         network: ports.network,
-        collateral: [...(nodes?.collateral ?? [])],
+        collateral: (nodes?.collateral ?? []).map(publicCollateral),
         linkedNodes: [...(nodes?.linkedNodes ?? [])],
       };
     },

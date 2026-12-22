@@ -18,6 +18,19 @@ import type {
 } from '@sidhujag/sysweb3-sentry';
 
 export type SentryCryptoJob =
+  | {
+      collateralAddress: string;
+      digest: string;
+      key: SentryAuthorityKey;
+      network: 'mainnet' | 'testnet';
+      type: 'signColdCollateral';
+    }
+  | {
+      digest: string;
+      publicKey: string;
+      signature: string;
+      type: 'verifyColdCollateral';
+    }
   | { secretKey: string; type: 'deriveFourShrincsPaymentKeys' }
   | {
       digest: string;

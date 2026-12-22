@@ -4433,6 +4433,21 @@ class MainController {
   }) {
     return (await this.getSentryController()).importKeys(params);
   }
+  public async reviewSentryWithdrawal(
+    reservation: import('utils/sentry/collateral').SentryCollateralReservation
+  ) {
+    return (await this.getSentryController()).reviewWithdrawal(reservation);
+  }
+  public async confirmSentryWithdrawal(params: {
+    acknowledgeNodeStops: boolean;
+    id: string;
+    password: string;
+  }) {
+    return (await this.getSentryController()).confirmWithdrawal(params);
+  }
+  public async cancelSentryWithdrawal() {
+    (await this.getSentryController()).cancelWithdrawal();
+  }
   public async releaseSentryCollateral(params: {
     acknowledgeNodeStops: boolean;
     password: string;

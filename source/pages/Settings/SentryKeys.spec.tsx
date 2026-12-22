@@ -775,3 +775,60 @@ it('shows a linked cold Sentry even when this wallet has no local reservation', 
     screen.queryByRole('button', { name: 'Unlock collateral' })
   ).not.toBeInTheDocument();
 });
+
+it('reviews the exact cold payout and retries a saved transaction without releasing its outpoint', async () => {
+  const point = { txid: '52'.repeat(32), vout: 0, proTxHash: '66'.repeat(32) };
+  const txid = '13'.repeat(32);
+  const key = {
+    id: 'id',
+    label: 'Cold',
+    role: 'collateral',
+    scheme: 'shrincs-sha256',
+    network: 'testnet',
+    publicKey: 'ab'.repeat(48),
+  };
+  mockEmitter.mockImplementation((methods: string[]) =>
+    Promise.resolve(
+      methods[1] === 'reviewSentryWithdrawal'
+        ? {
+            id: 'original',
+            txid,
+            network: 'testnet',
+            resubmit: true,
+            proTxHash: point.proTxHash,
+            recipient: 'tsys1zpayment',
+            amountSatoshis: '9999999998042',
+            feeSatoshis: '1958',
+          }
+        : methods[1] === 'confirmSentryWithdrawal'
+        ? { txid, state: 'unknown' }
+        : { ...settings, keys: [key], collateral: [point] }
+    )
+  );
+  render(<SentryKeys />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Withdraw collateral' })
+  );
+  expect(await screen.findByText('99999.99998042 TSYS')).toBeVisible();
+  expect(screen.getByText(/0\.00001958 TSYS/)).toBeVisible();
+  expect(screen.getByText('tsys1zpayment')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Wallet password'), {
+    target: { value: 'fixture' },
+  });
+  const confirm = screen.getByRole('button', { name: 'Resubmit original' });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(confirm);
+  await screen.findByText(/No confirmation yet/);
+  expect(mockEmitter).toHaveBeenCalledWith(
+    ['wallet', 'confirmSentryWithdrawal'],
+    [{ id: 'original', password: 'fixture', acknowledgeNodeStops: true }],
+    180000,
+    false
+  );
+  expect(
+    mockEmitter.mock.calls.some(
+      (call) => call[0][1] === 'releaseSentryCollateral'
+    )
+  ).toBe(false);
+});
