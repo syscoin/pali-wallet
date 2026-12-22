@@ -103,3 +103,38 @@ test('installed package and captured qualification identity must match', () => {
     f.dispose();
   }
 });
+
+test('only the reviewed staging archive qualifies and has an independent build identity', () => {
+  const f = fixture();
+  try {
+    const sha = 'a0d8dba52ce4f45232a5a18e0302c67828207bde';
+    const version = '2.1.29-rc.1';
+    const url = `https://raw.githubusercontent.com/sidhujag/sysweb3/${sha}/sidhujag-sysweb3-keyring-${version}.tgz`;
+    const integrity = 'sha512-RwgH7brE2x6SzGdWp+mnKVQqIniE6pnHxK3DOPFe1PmGpIkOePRauFrJTuiTKAcvYW36qZ7hyp2z4fXu7VGbUA==';
+    const write = (spec: string, resolved: string, digest: string) => {
+      f.json(path.join(f.mobile, 'package.json'), { dependencies: { [name]: spec } });
+      f.json(path.join(f.mobile, 'package-lock.json'), {
+        packages: { [`node_modules/${name}`]: { version, resolved, integrity: digest } },
+      });
+    };
+    write(url, url, integrity);
+    const pin = readQualificationSdkPin(f.mobile);
+    assert.deepEqual(pin, { version, identity: `${version}.github.${sha}` });
+    assert.throws(() => verifyInstalledQualificationSdk(f.mobile, pin), /exact manifest/);
+    f.json(path.join(f.mobile, 'node_modules', name, 'package.json'), { name, version });
+    verifyInstalledQualificationSdk(f.mobile, pin);
+    const branch = url.replace(sha, 'main');
+    for (const [spec, resolved, digest] of [
+      [branch, branch, integrity],
+      [url.replace(sha, 'f'.repeat(40)), url, integrity],
+      [version, url, integrity],
+      [url, branch, integrity],
+      [url, url, integrity.slice(0, -2)],
+    ]) {
+      write(spec, resolved, digest);
+      assert.throws(() => readQualificationSdkPin(f.mobile));
+    }
+  } finally {
+    f.dispose();
+  }
+});
