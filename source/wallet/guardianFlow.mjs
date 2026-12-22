@@ -407,19 +407,21 @@ export async function createGuardianFlow(access, storage, transport) {
     if (!saved || saved.unavailable || saved.inclusion || (resendFailed && !saved.result))
       return unavailableReceipt(owner, id, again, saved?.inclusion);
     const { result, summary } = saved;
+    const canResend = !result && !saved.handoff && saved.currentAttempt === true;
     const success = result?.action === '0x1', skipped = result?.action === '0x2';
     show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : skipped ? 'Action skipped' : 'Action reverted', {
       back: backHome,
       rows: [row('Action', actionName(summary), true), ...(id ? [row('Hash', id)] : []), ...requestRows(summary, result)],
       notice: !result && saved.handoff ? 'Waiting for a verified receipt. Check the approval device for the submission status.' :
-        !result ? 'Resending uses exactly the signed bytes. It does not sign again.' :
+        canResend ? 'Resending uses exactly the signed bytes. It does not sign again.' :
+        !result ? 'This transaction is no longer the current attempt for this account. You can still check its receipt.' :
         skipped ? 'The action was skipped. Fees and signing key rotations can still apply.' :
         !success ? 'The action failed. Fees and signing key rotations can still apply. Refresh before trying again.' :
         summary.recoveryAction === 'approve' ? 'Recovery complete. The new keys now control this account.' :
         summary.recoveryAction === 'retire' ? 'Guardian removed. Spending follows your account rules.' :
         summary.release ? (summary.release.recipient ? 'Request queued. No payment was sent.' : 'Request queued. No changes applied yet.') +
           ' Return to Guardian after the delay to approve it.' : undefined,
-      actions: [action('Check again', again), ...(!result && !saved.handoff ? [
+      actions: [action('Check again', again), ...(canResend ? [
         action('Resend signed transaction', async () => {
           try {
             await sender.retry(id);
