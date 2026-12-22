@@ -566,7 +566,7 @@ const SentryKeys = () => {
       autoComplete="off"
       className="flex min-w-0 w-full flex-col gap-5 text-left text-white"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">
           {t(
             isList
@@ -576,7 +576,9 @@ const SentryKeys = () => {
               : 'sentry.sentryAuthorityKeys'
           )}
         </h2>
-        <span className="text-sm text-brand-gray200">{network.label}</span>
+        <span className="min-w-0 text-sm text-brand-gray200 [overflow-wrap:anywhere]">
+          {network.label}
+        </span>
       </div>
       {notice && (
         <p

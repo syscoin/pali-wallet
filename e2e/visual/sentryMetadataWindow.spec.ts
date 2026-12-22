@@ -57,29 +57,42 @@ test('Sentry settings wrap a long custom network label in small windows', async 
       }) as typeof chrome.runtime.sendMessage;
     }, label);
     await page.goto(wallet.appUrl('#/settings/sentry'));
-    const metadata = page.locator('form > section').first().locator('p').last();
-    await expect(metadata).toContainText(label);
+    const metadata = page.locator('form').getByText(label, { exact: true });
+    await expect(metadata).toBeVisible();
+    const checkLabel = async () => {
+      await metadata.scrollIntoViewIfNeeded();
+      const bounds = await metadata.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: window.innerWidth,
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          clientHeight: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+        };
+      });
+      expect(bounds.right).toBeLessThanOrEqual(bounds.width);
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.clientWidth);
+      expect(bounds.scrollHeight).toBeLessThanOrEqual(bounds.clientHeight);
+    };
     for (const viewport of [
       { width: 320, height: 360 },
       { width: 400, height: 480 },
     ]) {
       await page.setViewportSize(viewport);
-      await metadata.scrollIntoViewIfNeeded();
+      await checkLabel();
       await info.attach(`sentry-network-${viewport.width}x${viewport.height}`, {
         body: await page.screenshot({ animations: 'disabled' }),
         contentType: 'image/png',
       });
-      await expect
-        .poll(() =>
-          metadata.evaluate(
-            (element) => element.scrollWidth <= element.clientWidth
-          )
-        )
-        .toBe(true);
       const open = page.getByRole('button', { name: 'Import Sentry key' });
       await open.scrollIntoViewIfNeeded();
       await open.click();
       await expect(page.getByLabel('Key role')).toBeVisible();
+      await checkLabel();
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     }
     expect(routes.deniedWrites).toEqual([]);
