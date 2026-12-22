@@ -1,7 +1,12 @@
-import { CHAIN_IDS, EVM_NETWORK_DEFINITIONS } from './evmNetworks.ts';
+import {
+  CHAIN_IDS,
+  EVM_NETWORK_DEFINITIONS,
+  OPTIONAL_EVM_NETWORK_DEFINITIONS,
+} from './evmNetworks.ts';
 
 const supportedEvm = new Set<number>([
   CHAIN_IDS.ETHEREUM_MAINNET,
+  CHAIN_IDS.ETHEREUM_SEPOLIA,
   CHAIN_IDS.SYSCOIN_MAINNET,
   CHAIN_IDS.SYSCOIN_TESTNET,
   CHAIN_IDS.ZKSYS_MAINNET,
@@ -14,6 +19,7 @@ type WalletNetworkPolicyInput = {
   kind?: string;
   rpcUrl?: string;
   slip44?: number;
+  testnet?: boolean;
   url?: string;
   utxoBackendChain?: string;
 };
@@ -36,6 +42,20 @@ export function getPqFrameLaunchNetworkMode(
     return 'unsupported';
   const id = Number(network.chainId);
   if (!supportedEvm.has(id)) return 'unsupported';
+  if (id === CHAIN_IDS.ETHEREUM_SEPOLIA) {
+    const sepolia = OPTIONAL_EVM_NETWORK_DEFINITIONS.find(
+      (entry) => entry.network.chainId === id
+    );
+    // The extension stores INetwork without a testnet flag. A native
+    // registration must explicitly retain the bundled testnet designation.
+    return sepolia?.testnet &&
+      (network.kind === 'evm'
+        ? network.testnet === true
+        : network.testnet !== false) &&
+      (network.url ?? network.rpcUrl) === sepolia.network.url
+      ? 'ethereum-frames'
+      : 'unsupported';
+  }
   const official = EVM_NETWORK_DEFINITIONS.find(
     (entry) => entry.network.chainId === id
   );

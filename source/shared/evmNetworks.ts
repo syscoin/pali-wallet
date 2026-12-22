@@ -13,6 +13,7 @@ export const CHAIN_IDS = {
   ROLLUX_MAINNET: 570,
   ROLLUX_TESTNET: 57000,
   ETHEREUM_MAINNET: 1,
+  ETHEREUM_SEPOLIA: 11155111,
 } as const;
 
 const definitions = [
@@ -183,6 +184,22 @@ const optionalDefinitions = [
       coingeckoId: 'syscoin',
     },
   },
+  {
+    id: 'ethereum-sepolia',
+    name: 'Ethereum Sepolia Testnet',
+    color: '#8B9EEC',
+    testnet: true,
+    network: {
+      chainId: CHAIN_IDS.ETHEREUM_SEPOLIA,
+      url: 'https://ethereum-sepolia-rpc.publicnode.com',
+      label: 'Ethereum Sepolia Testnet',
+      default: false,
+      currency: 'eth',
+      kind: 'ethereum',
+      slip44: 60,
+      explorer: 'https://sepolia.etherscan.io',
+    },
+  },
 ] as const;
 export type EvmNetworkId =
   | (typeof definitions)[number]['id']
@@ -194,7 +211,7 @@ export type EvmNetworkDefinition = Readonly<{
   network: Readonly<{
     apiUrl?: string;
     chainId: number;
-    coingeckoId: string;
+    coingeckoId?: string;
     coingeckoPlatformId?: string;
     currency: string;
     default: boolean;

@@ -68,7 +68,7 @@ function fixture(
     Controller?: typeof NativeConnectionsController;
     requestAuthentication?: boolean;
     nevmFrame?: NativeConnectionHost['nevmFrame'];
-    registered?: string;
+    registered?: string | ReturnType<typeof createNativeNetwork>;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
@@ -101,7 +101,7 @@ function fixture(
   } = {}
 ) {
   const { secondAccount = false, smart = false } = options;
-  const registered = options.registered ? getNativeNetwork(options.registered) : undefined;
+  const registered = typeof options.registered === 'string' ? getNativeNetwork(options.registered) : options.registered;
   const networkId = registered?.id ?? 'ethereum';
   const evmChain = 'eip155:' + (registered?.chainId ?? '1');
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
@@ -5448,6 +5448,97 @@ for (const [sourceId, receiverId, reown] of [
     } finally { await f.controller.dispose(); }
   });
 }
+
+test('Reown grants a reviewed Tanenbaum receiver while the optional Sepolia sender stays selected', async () => {
+  const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+  const { isConformingNamespaces, getNamespacesMethodsForChainId } = await import('@walletconnect/utils');
+  const { withBundledNativeNetworkSuggestions } = await import('../src/custody/networkCatalogue.ts');
+  const sepolia = withBundledNativeNetworkSuggestions([], true).find(chain => chain.chainId === 11155111);
+  assert(sepolia);
+  const source = createNativeNetwork({ id: 'custom:11155111', name: sepolia.name, kind: 'evm',
+    chainId: String(sepolia.chainId), slip44: 60, rpcUrl: sepolia.rpc[0].url,
+    symbol: sepolia.nativeCurrency.symbol.toUpperCase(), decimals: 18, testnet: sepolia.isTestnet });
+  const destination = getNativeNetwork('syscoin-nevm-testnet');
+  const receiver = '0x' + '75'.repeat(20), signature = '0x' + '42'.repeat(32);
+  const from = 'eip155:11155111', to = 'eip155:5700', typed = 'eth_signTypedData_v4';
+  // zkSYS Bridge 6c07b4ee, testnet-first WcHelpersUtil.createNamespaces (Reown 1.8.19).
+  const optionalNamespaces = { eip155: {
+    chains: [11155111, 5700, 57057, 1, 57, 5757].map(id => 'eip155:' + id),
+    events: ['accountsChanged', 'chainChanged'],
+    methods: ['eth_accounts', 'eth_requestAccounts', 'eth_sendRawTransaction', 'eth_sign', 'eth_signTransaction',
+      'eth_signTypedData', 'eth_signTypedData_v3', typed, 'eth_sendTransaction', 'personal_sign',
+      'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_getPermissions', 'wallet_requestPermissions',
+      'wallet_registerOnboarding', 'wallet_watchAsset', 'wallet_scanQRCode', 'wallet_getCallsStatus',
+      'wallet_showCallsStatus', 'wallet_sendCalls', 'wallet_getCapabilities', 'wallet_grantPermissions',
+      'wallet_revokePermissions', 'wallet_getAssets'],
+  } };
+  const signed: string[] = [];
+  const f = fixture({ Controller: await frameSiteController(), registered: source, nevmFrame: {
+    supportsMessages: true,
+    receiverNetworks: () => [destination, getNativeNetwork('syscoin-nevm')],
+    available: (origin, _method, networkId) => origin === ORIGIN && networkId === destination.id,
+    async prepare({ request, networkId, receiverNetworkId, approval, checkDocument }) {
+      assert.equal(networkId, source.id);
+      assert.equal(receiverNetworkId, destination.id);
+      if ('sender' in request) assert.equal(request.sender, receiver);
+      return {
+        view: { title: 'Review', description: 'Frame', rows: [{ label: 'Sender', value: receiver }], button: 'Approve' },
+        close() {},
+        async confirm() {
+          await checkDocument();
+          approval.assertCurrent();
+          if (request.method === 'eth_requestAccounts') return receiver;
+          signed.push(request.method);
+          return signature;
+        },
+      };
+    },
+  } });
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge,
+      requiredNamespaces: {}, optionalNamespaces } });
+    const choices = () => f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!.receivers;
+    assert.deepEqual(choices()?.map(option => option.networkId), [destination.id]);
+    const approve = () => f.view.approve(3, 'hd:60:0', source.id, f.view.getSnapshot().revision, destination.id);
+    await approve();
+    assert.equal(f.approved(), 0);
+    assert.equal(choices()?.[0]?.sender, receiver);
+    await approve();
+    const scopes = JSON.parse(JSON.stringify(f.session.namespaces));
+    assert.equal(isConformingNamespaces({}, scopes, 'mobile'), null);
+    assert.deepEqual(Object.keys(scopes), ['eip155', to]);
+    assert.deepEqual(scopes.eip155.accounts, [from + ':' + ADDRESS]);
+    assert.deepEqual(scopes[to].accounts, [to + ':' + receiver]);
+    assert.deepEqual(getNamespacesMethodsForChainId(scopes, to).sort(), ['eth_accounts', 'eth_requestAccounts', typed]);
+    assert(getNamespacesMethodsForChainId(scopes, from).includes('eth_sendTransaction'));
+    const payload = bridgeRecipient(ORIGIN, receiver, 5700, '0x' + '13'.repeat(32));
+    payload.message.sourceAccount = ADDRESS;
+    f.event({ type: 'request', request: { id: 86, method: typed, params: [receiver, JSON.stringify(payload)],
+      chainId: to, session: f.session, freshness: 'fresh', expiresAt: Date.now() + 240000, verification: verifiedBridge } });
+    await settle();
+    const preview = f.view.getSnapshot().signingReview;
+    assert(preview?.kind === 'nevm-frame' && preview.chainId === '5700' && preview.address === receiver);
+    await f.view.approveRequest(preview.id, preview.revision, false);
+    const reviewed = f.view.getSnapshot().signingReview;
+    assert(reviewed?.kind === 'nevm-frame' && reviewed.frame);
+    assert.deepEqual(signed, []);
+    await f.view.approveRequest(reviewed.id, reviewed.revision, false);
+    assert.deepEqual(signed, [typed]);
+    assert.deepEqual(f.responses.at(-1), { id: 86, result: { result: signature } });
+    const send = await messageRequest(f, 'eth_sendTransaction', [{
+      from: ADDRESS, to: '0x' + '22'.repeat(20), value: '0x1', chainId: '0xaa36a7',
+    }], 87, verifiedBridge);
+    assert(send?.kind === 'transaction');
+    assert.equal(send.transaction?.chainId, '11155111');
+    assert.equal(send.transaction?.from, ADDRESS);
+    assert.equal(f.transactions.length, 0);
+    await f.view.rejectRequest(send.id);
+    assert.equal(f.view.getSnapshot().network?.id, source.id);
+    assert.equal(f.view.getSnapshot().sessions[0]?.address, ADDRESS);
+  } finally { await f.controller.dispose(); }
+});
 
 test('declining optional receiver keeps the original account and methods scoped to the selected chain', async () => {
   const { frameSiteController } = await import('./fixtures/frameSiteController.ts');

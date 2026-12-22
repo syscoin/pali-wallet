@@ -66,12 +66,14 @@ test('only explicit retry replaces a failed lookup and concurrent retry reuses i
 test('all bundled networks remain selectable without remote results and override conflicting metadata', () => {
   const local = withBundledNativeNetworkSuggestions();
   const supported = withBundledNativeNetworkSuggestions([], true);
-  assert.deepEqual(supported.map(({ chainId }) => chainId), [57, 1, 5757, 5700, 57057]);
+  assert.deepEqual(supported.map(({ chainId }) => chainId), [57, 1, 5757, 5700, 57057, 11155111]);
   assert(local[0]);
   assert.deepEqual(withBundledNativeNetworkSuggestions([
     { ...local[0], name: 'Wrong' }, { ...local[0], chainId: 31337 },
   ], true), supported);
-  assert.deepEqual(local.map(({ chainId }) => chainId), [57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570]);
+  assert.deepEqual(local.map(({ chainId }) => chainId), [57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570, 11155111]);
+  assert.deepEqual(supported.find(({ chainId }) => chainId === 11155111), { chainId: 11155111, name: 'Ethereum Sepolia Testnet', isTestnet: true,
+    nativeCurrency: { symbol: 'ETH' }, rpc: [{ url: 'https://ethereum-sepolia-rpc.publicnode.com' }] });
   assert.deepEqual(local.find(({ chainId }) => chainId === 57570), { chainId: 57570, name: 'Syscoin Gateway', isTestnet: false,
     nativeCurrency: { symbol: 'SYS' }, rpc: [{ url: 'https://rpc-gw.syscoin.org' }] });
   assert.deepEqual(local.find(({ chainId }) => chainId === 5757), { chainId: 5757, name: 'zkSYS', isTestnet: false,
