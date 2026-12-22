@@ -227,7 +227,8 @@ test('Add network searches locally, fills an editable draft by keyboard, and sav
   const search = page.getByLabel('Find a network', { exact: true });
   expect(await page.evaluate(() => window.__nativeNetworksFixture.catalogueRequests())).toBe(0);
   await search.fill('Ethereum');
-  await expect(page.getByText('No matching networks. Enter network details below.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use Ethereum Sepolia Testnet, ETH, Chain ID 11155111', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use Ethereum, ETH, Chain ID 1', exact: true })).toHaveCount(0);
   await search.fill('5757');
   const suggestion = page.getByRole('button', { name: /^Use zkSYS/ });
   await expect(suggestion).toBeVisible();

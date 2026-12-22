@@ -402,7 +402,9 @@ export async function createGuardianFlow(access, storage, transport) {
     if (!saved && !submittedId) return show('No saved transaction', { back: backHome });
     const id = saved?.id ?? submittedId;
     const again = () => receipt(sender, id, false, Boolean(handoff || saved?.handoff));
-    if (!saved || saved.unavailable || saved.inclusion)
+    // Retry may have seen inclusion just before this read returned null.
+    // Only a fresh user check can offer another resend.
+    if (!saved || saved.unavailable || saved.inclusion || (resendFailed && !saved.result))
       return unavailableReceipt(owner, id, again, saved?.inclusion);
     const { result, summary } = saved;
     const success = result?.action === '0x1', skipped = result?.action === '0x2';
@@ -410,7 +412,6 @@ export async function createGuardianFlow(access, storage, transport) {
       back: backHome,
       rows: [row('Action', actionName(summary), true), ...(id ? [row('Hash', id)] : []), ...requestRows(summary, result)],
       notice: !result && saved.handoff ? 'Waiting for a verified receipt. Check the approval device for the submission status.' :
-        !result && resendFailed ? 'Pali couldn’t confirm the resend. Check again for a receipt before retrying.' :
         !result ? 'Resending uses exactly the signed bytes. It does not sign again.' :
         skipped ? 'The action was skipped. Fees and signing key rotations can still apply.' :
         !success ? 'The action failed. Fees and signing key rotations can still apply. Refresh before trying again.' :
