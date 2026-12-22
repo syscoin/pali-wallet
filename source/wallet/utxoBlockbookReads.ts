@@ -6,7 +6,11 @@ import {
   checkAborted,
   ResponseSizeLimitError,
 } from '../shared/boundedHttp.ts';
-import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
+import {
+  type PaymentWindowSnapshot,
+  PAYMENT_WINDOW_SUMMARY_QUERY,
+  REGTEST_SHRINCS_GENESIS,
+} from '../shared/p2mrPaymentAddress.ts';
 import {
   SENTRY_NETWORKS,
   type SentryNetwork,
@@ -42,6 +46,7 @@ export type UtxoBlockbookReadScope =
       compactHistoryCache?: ReturnType<typeof createCompactHistoryCache>;
       compactHistoryCheckpoint?: CompactHistoryCheckpointStore;
       kind: 'wallet';
+      paymentBalance?: PaymentWindowSnapshot;
       paymentNetwork?: SentryNetwork;
       rawTxBatch?: boolean;
       reuseAddressDiscovery?: true;
@@ -133,6 +138,7 @@ export function createOwnedUtxoBlockbookRead(
   let walletFunding: string | undefined;
   const paymentFunding = new Set<string>();
   const paymentPages = new Set<string>();
+  const summaries = new Map<string, string>();
   const paymentRoots = new Set<string>();
   const changeRoots = new Set<string>();
   if (scope.kind === 'wallet') {
@@ -157,6 +163,8 @@ export function createOwnedUtxoBlockbookRead(
   check();
 
   const infoUrl = base + '/api/v2/';
+  let summaryBudget = READ_TIMEOUT_MS;
+  let readingSummary = false;
   let rawTxBatch = scope.kind === 'wallet' ? scope.rawTxBatch : false;
   async function read(
     url: string,
@@ -172,11 +180,17 @@ export function createOwnedUtxoBlockbookRead(
       txids?: readonly string[];
     } = {}
   ) {
+    const summary = url.endsWith('?' + PAYMENT_WINDOW_SUMMARY_QUERY);
+    if (summary && (readingSummary || summaryBudget <= 0))
+      throw new Error('Payment window read budget exhausted');
+    const budget = summary ? summaryBudget : READ_TIMEOUT_MS;
+    const started = Date.now();
+    if (summary) readingSummary = true;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
-    const timeout = setTimeout(cancel, READ_TIMEOUT_MS);
-    const deadline = Date.now() + READ_TIMEOUT_MS;
+    const timeout = setTimeout(cancel, budget);
+    const deadline = started + budget;
     try {
       check();
       const init = {
@@ -225,7 +239,9 @@ export function createOwnedUtxoBlockbookRead(
       const body = await boundedResponseText(
         response,
         controller.signal,
-        txids
+        summary
+          ? 128 * 1024
+          : txids
           ? OPERATION_BYTES
           : scope.kind === 'detail'
           ? UTXO_DETAIL_RESPONSE_BYTES
@@ -246,6 +262,10 @@ export function createOwnedUtxoBlockbookRead(
       check();
       return { body, status: response.status };
     } finally {
+      if (summary) {
+        summaryBudget -= Math.max(0, Date.now() - started);
+        readingSummary = false;
+      }
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       controller.abort();
@@ -319,7 +339,8 @@ export function createOwnedUtxoBlockbookRead(
       throw new Error('Select a P2MR HD wallet');
     if (paymentPages.has(descriptor)) return;
     // Select the captured wallet network, not the descriptor being read.
-    const selected = SENTRY_NETWORKS[scope.paymentNetwork ?? 'regtest'];
+    if (!scope.paymentNetwork) throw new Error('Select a P2MR payment network');
+    const selected = SENTRY_NETWORKS[scope.paymentNetwork];
     const page = parsePaymentWindow(
       descriptor,
       selected.genesisHash,
@@ -333,7 +354,14 @@ export function createOwnedUtxoBlockbookRead(
     const funding = '/api/v2/utxo/' + encoded;
     paymentFunding.add(funding);
     allowed.add(funding);
-    allowed.add('/api/v2/xpub/' + encoded + '?tokens=used&details=tokens');
+    const usage = '/api/v2/xpub/' + encoded + '?tokens=used&details=tokens';
+    allowed.add(usage);
+    if (
+      scope.paymentBalance &&
+      scope.paymentNetwork &&
+      scope.paymentNetwork !== 'regtest'
+    )
+      summaries.set(usage, descriptor);
   }
   if (wallet && scope.xpub.startsWith('p2mrw1:'))
     authorizeP2MRWatchPage(scope.xpub);
@@ -358,9 +386,10 @@ export function createOwnedUtxoBlockbookRead(
             const status = await getPublicShrincsPaymentStatus(
               network.genesisHash
             );
-            return (
-              status && { height: status.blocks, hash: status.bestBlockHash }
-            );
+            if (!status) return undefined;
+            const tip = { height: status.blocks, hash: status.bestBlockHash };
+            scope.paymentBalance?.checkTip(tip);
+            return tip;
           },
           JSON.stringify([base, network.genesisHash, scope.xpub]),
           scope.compactHistoryCheckpoint,
@@ -369,6 +398,71 @@ export function createOwnedUtxoBlockbookRead(
         )
       : undefined;
   let quotedFunding: ReadonlyMap<string, unknown> | undefined;
+
+  async function readSummary(query: string) {
+    const { status, body } = await read(base + query);
+    if ([400, 404, 405, 501].includes(status)) return undefined;
+    if (status !== 200 || !body) throw new Error('Payment window unavailable');
+    return JSON.parse(body);
+  }
+
+  let sampled = false;
+  async function balanceDiscovery(
+    descriptor: string,
+    snapshot: PaymentWindowSnapshot
+  ) {
+    if (snapshot.compact && !snapshot.load && !sampled && network && compact) {
+      // Discovery may precede a compact sweep. Compare the cheap first
+      // observation with the fully checked sweep tip before reusing a page.
+      const status = await readStatusJson('/api/v2/');
+      check();
+      sampled = true;
+      if (
+        status?.backend?.p2mr?.genesisHash === network.genesisHash &&
+        !status.blockbook?.error &&
+        status.blockbook?.inSync === true &&
+        status.blockbook.bestHeight === status.backend.blocks
+      ) {
+        snapshot.pin({
+          height: status.backend.blocks,
+          hash: status.backend.bestBlockHash,
+        });
+      }
+    }
+    const query =
+      '/api/v2/xpub/' +
+      encodeURIComponent(descriptor) +
+      '?' +
+      PAYMENT_WINDOW_SUMMARY_QUERY;
+    const page = snapshot.load
+      ? await snapshot.load(query)
+      : await readSummary(query);
+    check();
+    if (page === undefined) return undefined;
+    if (
+      !page ||
+      typeof page !== 'object' ||
+      page.error ||
+      page.address !== descriptor ||
+      (page.tokens !== undefined && !Array.isArray(page.tokens))
+    )
+      throw new Error('Invalid HD payment discovery response');
+    snapshot.remember(descriptor, page);
+    // A server that does not expose usage in its history response still
+    // needs the original discovery read on a nonempty window.
+    if (
+      !page.tokens &&
+      (page.txs !== 0 ||
+        page.unconfirmedTxs !== 0 ||
+        page.usedTokens > 0 ||
+        page.balance !== '0' ||
+        page.unconfirmedBalance !== '0')
+    )
+      return undefined;
+    return new Response(
+      JSON.stringify({ address: descriptor, tokens: page.tokens ?? [] })
+    );
+  }
 
   async function fetchPreviousTransactions(txids: readonly string[]) {
     check();
@@ -574,6 +668,11 @@ export function createOwnedUtxoBlockbookRead(
       if (!allowed.has(path) && !(wallet && txid))
         throw new Error('Invalid owned Blockbook route');
 
+      const window = summaries.get(path);
+      if (wallet && scope.paymentBalance && window) {
+        const response = await balanceDiscovery(window, scope.paymentBalance);
+        if (response) return response;
+      }
       if (wallet && path.startsWith('/api/v2/utxo/')) {
         quotedFunding = undefined;
         const { body, outpoints } = await readFunding(url);

@@ -1653,6 +1653,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let external: InstanceType<typeof bitcoin.Transaction> | undefined;
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
+  const usageReads: string[] = [];
   const windowReads: string[] = [];
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
@@ -1670,9 +1671,13 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       const txids = id === initial ? [...(change ? [change.getId()] : []), ...(previous ? [previous.getId()] : [])] :
         id === changeAddress && change ? [change.getId(), ...(refund ? [refund.getId()] : [])] : [];
       body = { address: id, balance: id === initial ? String(rows.length * 100000) : '0', unconfirmedBalance: '0',
+        ...(url.searchParams.get('tokens') === 'used' && { tokens: id === initial ? rows.map(r => ({path:r.path,name:r.address,transfers:1})) : [] }),
         page: 1, totalPages: 1, txids, txs: txids.length, unconfirmedTxs: 0 };
     }
-    else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    else if (method === 'xpub') {
+      usageReads.push(id);
+      body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    }
     else if (method === 'utxo') body = id === initial ? rows : id === changeAddress && change ?
       (refund ? [{txid: refund.getId(), vout: 0, value: String(refund.outs[0]!.value), address: id, height: 122, confirmations}] :
         [{txid: change.getId(), vout: confirmedChangeIndex, value: String(change.outs[confirmedChangeIndex]!.value), address: id, height: 122, confirmations}]) : [];
@@ -1750,8 +1755,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
   rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
   const signal=new AbortController().signal;
+  usageReads.length = 0;
   windowReads.length = 0;
   const balance=await runtime.readUtxoBalance!(network.id,address,signal);
+  assert.deepEqual(usageReads, []);
+  assert.equal(windowReads.length, 2);
   assert(windowReads.includes(initial));
   assert.equal(windowReads.length, new Set(windowReads).size);
   assert.equal(balance.confirmedUnits,'200000');

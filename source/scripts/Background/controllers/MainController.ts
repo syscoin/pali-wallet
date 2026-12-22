@@ -131,7 +131,9 @@ import {
 import { NEVM_HISTORY_PREFIX } from '../../../shared/nevmHistoryKey';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
 import {
+  type PaymentWindowSnapshot,
   type ReadPaymentBalanceWindow,
+  paymentWindowSnapshot,
   ownsCachedPaymentScript,
   requiredPaymentWatchRange,
   scopedPublicShrincsGenesis,
@@ -4115,11 +4117,15 @@ class MainController {
     }
   }
 
-  private async prepareSelectedPaymentPages(range?: {
-    changeStart: number;
-    count: number;
-    receiveStart: number;
-  }) {
+  private async prepareSelectedPaymentPages(
+    range?: {
+      changeStart: number;
+      count: number;
+      receiveStart: number;
+    },
+    balance?: PaymentWindowSnapshot,
+    signal?: AbortSignal
+  ) {
     const vault = store.getState().vault;
     const selected = vault.activeAccount;
     const account = vault.accounts[selected.type]?.[selected.id];
@@ -4131,8 +4137,10 @@ class MainController {
           await signing.keyring.extendP2MRPaymentWatchPages(range)
         ).paymentWatchPages?.filter((page) => !known.has(page)) ?? []
       : (
-          await signing.withRead((read) =>
-            signing.keyring.discoverP2MRPaymentAccount(read)
+          await signing.withRead(
+            (read) => signing.keyring.discoverP2MRPaymentAccount(read),
+            signal,
+            balance
           )
         ).windows
           .map((page) => page.descriptor)
@@ -12966,13 +12974,22 @@ class MainController {
 
           try {
             const selected = store.getState().vault.activeAccount;
+            let paymentBalance: PaymentWindowSnapshot | undefined;
             if (
               currentAccount.paymentProfile === 'p2mr-hd-v1' &&
               selected.type === activeAccount.type &&
               selected.id === activeAccount.id &&
               this.getActiveKeyring().isUnlocked()
             ) {
-              await this.prepareSelectedPaymentPages();
+              paymentBalance = paymentWindowSnapshot({
+                compact:
+                  currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1',
+              });
+              await this.prepareSelectedPaymentPages(
+                undefined,
+                paymentBalance,
+                lifetime.signal
+              );
               assertCurrent();
             }
             const updatedBalance =
@@ -12987,6 +13004,7 @@ class MainController {
                   assertCurrent,
                   identityContext: String(this.walletSessionGeneration),
                   utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
+                  paymentBalance,
                   readCompactBalance: (readWindow) =>
                     this.readCompactPayment(
                       store.getState().vault.accounts[activeAccount.type][
@@ -12997,7 +13015,8 @@ class MainController {
                       lifetime.signal,
                       assertCurrent,
                       (read) => read.successorBalance(),
-                      readWindow
+                      readWindow,
+                      paymentBalance
                     ),
                 }
               );
@@ -15034,11 +15053,13 @@ class MainController {
     signal: AbortSignal | undefined,
     check: () => void,
     project: (read: ReturnType<typeof createOwnedUtxoBlockbookRead>) => T,
-    readWindow?: ReadPaymentBalanceWindow
+    readWindow?: ReadPaymentBalanceWindow,
+    paymentBalance?: PaymentWindowSnapshot
   ) {
     return this.withOwnedUtxoRead(
       {
         kind: 'wallet',
+        paymentBalance,
         url: network.url,
         address: account.address,
         xpub: account.xpub,
@@ -15372,11 +15393,13 @@ class MainController {
         operation: (
           read: ReturnType<typeof createOwnedUtxoBlockbookRead>
         ) => Promise<T>,
-        readSignal?: AbortSignal
+        readSignal?: AbortSignal,
+        paymentBalance?: PaymentWindowSnapshot
       ) =>
         this.withOwnedUtxoRead(
           {
             kind: 'wallet',
+            paymentBalance,
             url: context.rpcUrl,
             xpub: context.account.xpub,
             address: context.account.address,

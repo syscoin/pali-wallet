@@ -35,7 +35,8 @@ const SyscoinBalanceController = (): ISysBalanceController => {
         owner.utxoPaymentNetwork,
         currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1'
           ? owner.readCompactBalance
-          : undefined
+          : undefined,
+        owner.paymentBalance
       );
       owner.assertCurrent();
       const total = BigNumber.from(result.confirmedUnits).add(
