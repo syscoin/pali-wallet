@@ -1,4 +1,5 @@
 import { ZeroAddress, ZeroHash, formatEther, getAddress, parseEther } from 'ethers';
+import { inclusionNotice } from './frameReceiptStatus.mjs';
 import { guardianErc20, guardianToken } from './guardianToken.mjs';
 import { GuardianFundingShortfall } from './nativeFrameFunding.mjs';
 import { frozenQueue, guardianSession, guardianFee } from './guardianSession.mjs';
@@ -361,22 +362,46 @@ export async function createGuardianFlow(access, storage, transport) {
       actions: [action('Check receipt', () => receipt(sender, id), 'primary'), openAgain()],
     });
   }
-  async function receipt(sender, submittedId, fromHome = false) {
-    const saved = await sender.lookup(submittedId, fromHome);
-    if (!saved) return show('No saved transaction', { back: backHome });
-    const { result, id, summary } = saved;
-    const success = result?.action === '0x1';
-    show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : 'Action reverted', {
+  async function receipt(sender, submittedId, fromHome = false, handoff = false) {
+    const owner = sender.info.address;
+    let saved;
+    try {
+      saved = handoff
+        ? await sender.handoffReceipt(false, submittedId)
+        : await sender.lookup(submittedId, fromHome);
+    } catch {
+      check();
+      saved = { unavailable: true, handoff };
+    }
+    if (!saved && !submittedId) return show('No saved transaction', { back: backHome });
+    const id = saved?.id ?? submittedId;
+    const again = () => receipt(sender, id, false, Boolean(handoff || saved?.handoff));
+    const identity = [row('Owner account', owner), ...(id ? [row('Hash', id)] : [])];
+    if (!saved || saved.unavailable || saved.inclusion) {
+      const included = saved?.inclusion;
+      return show(included ? 'Included · Account state unverified' : 'Receipt unavailable', {
+        back: backHome,
+        rows: [...identity, ...(included ? [row('Application', included.action === '0x1' ? 'Succeeded' :
+          included.action === '0x2' ? 'Skipped' : 'Reverted')] : [])],
+        notice: included ? inclusionNotice(included) :
+          'Pali couldn’t verify the receipt. Check again before taking any action.',
+        actions: [action('Check again', again)],
+      });
+    }
+    const { result, summary } = saved;
+    const success = result?.action === '0x1', skipped = result?.action === '0x2';
+    show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : skipped ? 'Action skipped' : 'Action reverted', {
       back: backHome,
       rows: [row('Action', actionName(summary), true), ...(id ? [row('Hash', id)] : []), ...requestRows(summary, result)],
       notice: !result && saved.handoff ? 'Waiting for a verified receipt. Check the approval device for the submission status.' :
         !result ? 'Resending uses exactly the signed bytes. It does not sign again.' :
+        skipped ? 'The action was skipped. Fees and signing key rotations can still apply.' :
         !success ? 'The action failed. Fees and signing key rotations can still apply. Refresh before trying again.' :
         summary.recoveryAction === 'approve' ? 'Recovery complete. The new keys now control this account.' :
         summary.recoveryAction === 'retire' ? 'Guardian removed. Spending follows your account rules.' :
         summary.release ? (summary.release.recipient ? 'Request queued. No payment was sent.' : 'Request queued. No changes applied yet.') +
           ' Return to Guardian after the delay to approve it.' : undefined,
-      actions: [action('Check again', () => receipt(sender, saved.handoff ? undefined : id)), ...(!result && !saved.handoff ? [
+      actions: [action('Check again', again), ...(!result && !saved.handoff ? [
         action('Resend signed transaction', async () => {
           await sender.retry(id);
           sent(id, sender);
@@ -1045,8 +1070,9 @@ export async function createGuardianFlow(access, storage, transport) {
     try {
       prior = await account.resumeGrant();
       const paired = !prior && await account.handoffReceipt();
-      if (paired) rows.push(row('Paired request', !paired.result ? 'Receipt pending' :
-        paired.result.action === '0x1' ? 'Confirmed' : 'Action reverted'));
+      if (paired) rows.push(row('Paired request', paired.inclusion ? 'Included · Account state unverified' :
+        paired.unavailable ? 'Receipt unavailable' : !paired.result ? 'Receipt pending' :
+        paired.result.action === '0x1' ? 'Confirmed' : paired.result.action === '0x2' ? 'Action skipped' : 'Action reverted'));
       // Never skip the overview when a previous approval is outstanding or unreadable.
       const ready = !prior && (!paired || paired.result) && !g.frozen && !queued && !named;
       canCompose = !rev && ready;

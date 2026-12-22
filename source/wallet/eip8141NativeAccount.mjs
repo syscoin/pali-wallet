@@ -1,3 +1,4 @@
+import { FrameStateMismatch } from './frameReceiptStatus.mjs';
 import {
   AbiCoder,
   Interface,
@@ -639,11 +640,12 @@ export async function confirmNativeAccountRotation(
   const expectedNonce = review.nonce + (review.factory === null ? 1n : 2n);
   if (
     fixedBytes(state.blockHash, 32, 'observed block hash') !== blockHash ||
-    state.deployed !== true ||
-    state.nonce !== expectedNonce
+    state.deployed !== true
   ) {
     throw new Error('Cannot reconcile native transaction at the receipt block');
   }
+  if (state.nonce !== expectedNonce)
+    throw new FrameStateMismatch('Cannot reconcile native transaction at the receipt block');
   const commitment = fixedBytes(
     state.commitment,
     32,
@@ -668,7 +670,7 @@ export async function confirmNativeAccountRotation(
     state.rotation !== ownerRotation ||
     (commitment !== (recovered?.nextCommitment ?? review.nextOwner) && !installedValidator)
   ) {
-    throw new Error('Native owner rotation was not confirmed');
+    throw new FrameStateMismatch('Native owner rotation was not confirmed');
   }
   if (guardian) {
     const g = state.guardian;
@@ -684,7 +686,7 @@ export async function confirmNativeAccountRotation(
           g.delay !== guardian.delay || g.maxSingleFee !== guardian.maxSingleFee ||
           (retained && (g.singleGuardian !== guardian.singleGuardian ||
             g.recoveryDelay !== guardian.recoveryDelay || g.recoveryWindow !== guardian.recoveryWindow)))
-        throw new Error('Guardian ' + (decision ? 'decision' : 'replacement') + ' was not confirmed');
+        throw new FrameStateMismatch('Guardian ' + (decision ? 'decision' : 'replacement') + ' was not confirmed');
     }
     const changed = action.kind === 'setGuardianPolicy' && success;
     const approval = recovered?.nextApproval ?? (changed ? action.approvalCommitment : review.nextApproval);
@@ -695,7 +697,7 @@ export async function confirmNativeAccountRotation(
       state.guardian?.approvalCommitment !== approval ||
       state.guardian?.approvalRotation !== counter
     )
-      throw new Error('Native approval rotation was not confirmed');
+      throw new FrameStateMismatch('Native approval rotation was not confirmed');
   }
   return state.rotation;
 }

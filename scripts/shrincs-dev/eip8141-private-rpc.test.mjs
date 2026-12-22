@@ -2,6 +2,7 @@ import { ZeroHash, getBytes, toBeHex } from 'ethers';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { UnverifiedFrameInclusion } from '../../source/wallet/frameReceiptStatus.mjs';
 
 import {
   pairPrivateFrameRpc,
@@ -229,6 +230,28 @@ test('private RPC obtains the deployment state, signs a reviewed spend and check
   assert.equal(stored.transactionHash, signed.id);
   assert.equal(action, '0x0');
   assert.equal(fee, 9n);
+  const advanced = { ...state };
+  for (const [nonce, rotation] of [['0x3', 2n], ['0x3', 1n], ['0x2', 1n]]) {
+    Object.assign(state, { nonce, rotation, commitment: '0x' + '35'.repeat(32) });
+    await assert.rejects(client.lookupSaved(saved), (error) => {
+      assert.ok(error instanceof UnverifiedFrameInclusion);
+      assert.equal(error.inclusion.id, signed.id);
+      assert.equal(error.inclusion.hash, stored.blockHash);
+      assert.equal(error.inclusion.height, BigInt(header.number).toString());
+      assert.equal(error.inclusion.action, '0x0');
+      return true;
+    });
+  }
+  state.canonical = { ...header, hash: genesis };
+  await assert.rejects(client.lookupSaved(saved), (error) =>
+    !(error instanceof UnverifiedFrameInclusion) && /block changed/.test(error.message));
+  delete state.canonical;
+  Object.assign(state, advanced);
+  state.receipt.frameReceipts.at(-1).status = '0x2';
+  const skipped = await prepared.lookup(signed);
+  assert.equal(skipped.action, '0x2');
+  assert.equal(skipped.intent.actions[0].status, 'skipped');
+  state.receipt.frameReceipts.at(-1).status = '0x0';
   assert.deepEqual(intent, result.intent);
   state.raw = null;
   assert.equal((await client.lookupSaved(saved)).intent.kind, 'unknown');

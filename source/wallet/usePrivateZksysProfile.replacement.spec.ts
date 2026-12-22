@@ -1,10 +1,12 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { UnverifiedFrameInclusion } from './frameReceiptStatus.mjs';
 import {
   lookupPrivateWalletFrame,
   retryPrivateWalletFrame,
 } from './privateFrameSigning';
+import { pairNativeFrameNode } from './privateNativeFrameProfile';
 import { reviewPrivateFrameReplacement } from './privateNativeFrameProfile';
 import type { PrivateReceiptRef } from './privateReceiptJournal';
 import { usePrivateZksysProfile } from './usePrivateZksysProfile';
@@ -138,6 +140,58 @@ test.each(['speed-up', 'cancel'] as const)(
     expect(state().receipt?.id).toBe('replacementId');
     expect(state().replacementDraft).toBeUndefined();
     expect(state().fields.feeCap).toBe('90');
+
+    const target = { ...signed, id: 'replacementId' };
+    latest = target;
+    const lookup = lookupPrivateWalletFrame as jest.Mock;
+    const verified = {
+      action: '0x2',
+      rotation: BigInt(3),
+      fee: null,
+      paidAsset: null,
+    };
+    lookup.mockResolvedValueOnce(verified);
+    await act(async () => state().lookup(signed));
+    expect(state().receipt?.id).toBe(target.id);
+    expect(state().lookupResult).toContain('Application skipped');
+    expect(storage.settled).toHaveBeenCalledWith(signed);
+    expect(state().canRetry(target)).toBe(true);
+
+    const refresh = () =>
+      kind === 'speed-up' ? state().retry(target) : state().lookup(target);
+    (pairNativeFrameNode as jest.Mock).mockReturnValue({
+      genesis: mockGenesis,
+    });
+    const unresolved = new UnverifiedFrameInclusion(
+      Error('Unverified successor'),
+      {
+        transactionHash: target.id,
+        from: mockAddress,
+        blockNumber: '0x2a',
+        blockHash: '0x' + '05'.repeat(32),
+      },
+      '0x1',
+      undefined
+    );
+    if (kind === 'speed-up')
+      (retryPrivateWalletFrame as jest.Mock).mockRejectedValueOnce(unresolved);
+    else lookup.mockRejectedValueOnce(unresolved);
+    await act(async () => refresh());
+    expect(state().receipt).toBeUndefined();
+    expect(state().lookupResult).toContain('Included in block 42');
+    expect(state().lookupResult).toContain('Do not resend or sign again');
+    expect(state().canReplace(target)).toBe(false);
+    expect(state().canRetry(target)).toBe(false);
+    expect(storage.settled).not.toHaveBeenCalledWith(target);
+    lookup.mockResolvedValueOnce(null);
+    await act(async () => state().lookup(target));
+    expect(state().canRetry(target)).toBe(true);
+    expect(state().lookupResult).toContain('Awaiting inclusion');
+    lookup.mockResolvedValueOnce(verified);
+    await act(async () => refresh());
+    expect(state().canRetry(target)).toBe(false);
+    expect(state().lookupResult).toContain('Application skipped');
+    expect(storage.settled).toHaveBeenCalledWith(target);
   }
 );
 

@@ -839,15 +839,16 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
     }
     return request(method, params);
   } }, genesis, () => true)).open();
-  const waiting = async () => assert.deepEqual(await view.handoffReceipt(), { handoff: true, summary: partial.summary });
-  await waiting();
+  const pending = { handoff: true, summary: partial.summary };
+  const unavailable = async () => assert.deepEqual(await view.handoffReceipt(), { ...pending, unavailable: true });
+  assert.deepEqual(await view.handoffReceipt(), pending);
   index = { hash: s.accepted, blockHash: block };
   const log = (address, topics, data) => ({ address, topics, data, blockHash: block, transactionHash: s.accepted });
   s.receipt.logs = [log(first.primary.address, [
     '0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2', toBeHex(3, 32), partial.summary.signingHash,
   ], ZeroHash)];
   if (token) {
-    await waiting();
+    await unavailable();
     s.receipt.logs.push(log(guardianToken.address, [
       '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
       toBeHex(first.primary.address, 32), toBeHex(transfer.action.target, 32),
@@ -872,7 +873,7 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   ]) {
     const previous = object[key];
     object[key] = value;
-    assert.deepEqual(await recent(), { handoff: true, summary: partial.summary }, key);
+    assert.deepEqual(await recent(), key === 'receipt' ? pending : { ...pending, unavailable: true }, key);
     object[key] = previous;
   }
   const saved = [...a.records];
@@ -893,12 +894,17 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   ]) {
     const prior = object[field];
     object[field] = value;
-    await waiting();
+    if (field === 'approval' || field === 'commitment') {
+      const unresolved = await view.handoffReceipt();
+      assert.equal(unresolved.result, undefined);
+      assert.equal(unresolved.inclusion.id, seen.id);
+      assert.equal(unresolved.inclusion.hash, block);
+    } else await unavailable();
     object[field] = prior;
   }
   assert.equal((await view.lookup()).id, seen.id);
   s.canonical = { ...header, hash: bytes(91) };
-  await waiting();
+  await unavailable();
   s.canonical = header;
   s.receipt.status = s.receipt.frameReceipts.at(-1).status = '0x0';
   assert.equal((await view.lookup()).result.action, '0x0');
@@ -915,7 +921,7 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
     s.receipt.transactionHash = s.accepted;
     for (const item of s.receipt.logs) item.transactionHash = s.accepted;
     s.requests.length = 0;
-    await waiting();
+    await unavailable();
     assert.ok(!s.requests.includes('eth_getTransactionReceipt'));
   }
   assert.deepEqual([a.signatures(), b.signatures(), s.sends], [1, 1, 1]);
@@ -2099,7 +2105,9 @@ for (const delay of [0n, 3600n]) {
     for (const side of [b, d].filter(Boolean))
       remote.set(side.access.primary.address, (await onChain(side.access)).request);
     const sender = a.access.primary.address, local = b.access.primary.address;
+    let offline = false;
     const rpc = (method, params) =>
+      offline && method === 'eth_getTransactionReceipt' ? Promise.reject(Error('RPC offline')) :
       method === 'eth_getTransactionBySenderAndNonce'
         ? Promise.resolve(s.receipt && { hash: s.accepted, raw: s.raw, blockHash: block }) :
       (remote.get(method === 'eth_call' ? params[0].to : params[0]) ?? request)(method, params);
@@ -2314,7 +2322,7 @@ for (const delay of [0n, 3600n]) {
         await resumeCompanion();
         await exchangeCard();
         // The remote deployment is no longer available in this fixture.
-        if (deploying) assert.equal(row(owner.view(), 'Paired request'), 'Receipt pending');
+        if (deploying) assert.equal(row(owner.view(), 'Paired request'), 'Receipt unavailable');
         if (guardian) {
           review = await configure(owner);
           assert.equal(row(review, 'Account'), sender);
@@ -2428,7 +2436,7 @@ for (const delay of [0n, 3600n]) {
         assert.equal(app.data, action.data);
         if (proposed) assert.equal(row(review, 'Proposal'), summary.proposal);
         owner = await open(a, owner);
-        assert.equal(row(owner.view(), 'Paired request'), 'Receipt pending', kind);
+        assert.equal(row(owner.view(), 'Paired request'), 'Receipt unavailable', kind);
         if (replacement) s.remote.s.module = fixture({}, route).s.module;
         else if (kind === 'freeze') {
           assert.equal(row(review, 'Queued at review'), bytes(45));
@@ -2513,6 +2521,33 @@ for (const delay of [0n, 3600n]) {
         assert.ok(!s.requests.includes('eth_getCode'));
         assert.equal((await click(owner, 'Check again')).title, 'Transaction confirmed');
         assert.ok(s.requests.includes('eth_getCode'));
+        await resumeCompanion();
+        assert.equal((await click(approver, 'Recent transaction')).title, 'Transaction confirmed');
+        const initial = counts();
+        for (const side of [owner, approver]) {
+          offline = true;
+          const failed = await click(side, 'Check again');
+          offline = false;
+          assert.equal(failed.title, 'Receipt unavailable');
+          assert.equal(row(failed, 'Owner account'), sender);
+          assert.deepEqual(failed.actions.map(a => a.label), ['Check again']);
+          const before = s.commitment;
+          s.commitment = bytes(79);
+          const included = await click(side, 'Check again');
+          s.commitment = before;
+          assert.equal(included.title, 'Included · Account state unverified');
+          assert.match(included.notice, /Included in block [0-9]+.*Do not resend or sign again/);
+          assert.equal(row(included, 'Hash'), accepted);
+          assert.deepEqual(included.actions.map(a => a.label), ['Check again']);
+          s.canonical.hash = bytes(91);
+          assert.equal((await click(side, 'Check again')).title, 'Receipt unavailable');
+          s.canonical.hash = block;
+          const valid = await click(side, 'Check again');
+          assert.equal(valid.title, 'Transaction confirmed');
+          assert.equal(row(valid, 'Hash'), accepted);
+          assert.equal(row(valid, 'Account'), sender);
+          assert.deepEqual(counts(), initial);
+        }
         delete s.canonical;
         Object.assign(s, pending, { accepted, raw: undefined, sends, receipt: null, transactions: [] });
         const rewound = await click(owner, 'Check again');

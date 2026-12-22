@@ -19,7 +19,7 @@ const knownWitnessBytes = [596, 612, 628, 5825];
 const word = /^0x[0-9a-f]{64}$/i;
 const bytes = /^0x(?:[0-9a-f]{2})*$/i;
 const outcome = (s) =>
-  s === '0x1' ? 'success' : s === '0x0' || s === '0x2' ? 'failed' : 'unknown';
+  s === '0x1' ? 'success' : s === '0x0' ? 'failed' : s === '0x2' ? 'skipped' : 'unknown';
 
 function isFrame(f, mode, flags, target) {
   if (!f || typeof f.data !== 'string' || !bytes.test(f.data)) return false;

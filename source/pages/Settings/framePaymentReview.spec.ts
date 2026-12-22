@@ -1,4 +1,4 @@
-import { framePaymentReview } from './framePaymentReview';
+import { frameActivity, framePaymentReview } from './framePaymentReview';
 
 const sender = '0x1111111111111111111111111111111111111111';
 const recipient = '0x2222222222222222222222222222222222222222';
@@ -67,3 +67,28 @@ it('shows prepaid fees separately from the application call', () => {
     value: '0xa9059cbb',
   });
 });
+
+it.each([
+  ['skipped', 'Action skipped'],
+  ['failed', 'Action reverted'],
+  ['success', 'Action succeeded'],
+])(
+  'renders the %s application outcome without inferring it from transaction status',
+  (status, expected) => {
+    expect(
+      frameActivity({
+        kind: 'native-frame',
+        sender,
+        actions: [
+          {
+            kind: 'native-transfer',
+            status,
+            to: recipient,
+            value: '1',
+            data: '0x',
+          },
+        ],
+      })?.status
+    ).toBe(expected);
+  }
+);

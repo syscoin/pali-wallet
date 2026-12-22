@@ -11,6 +11,7 @@ import {
   toQuantity,
 } from 'ethers';
 
+import { FrameStateMismatch, UnverifiedFrameInclusion } from './frameReceiptStatus.mjs';
 import {
   NATIVE_ACCOUNT_FACTORY,
   confirmNativeAccountRotation,
@@ -299,7 +300,7 @@ function pairFrameRpc(
   if (genesis === ZeroHash)
     throw new Error('Invalid native frame genesis hash');
 
-  async function accountBlock(blockHash) {
+  async function accountBlock(blockHash, receiptHeight) {
     const [chain, first] = await Promise.all([
       request('eth_chainId', []),
       request('eth_getBlockByNumber', ['0x0', false]),
@@ -320,6 +321,8 @@ function pairFrameRpc(
     if (blockHash !== undefined && hash !== word(blockHash, 'block hash'))
       throw new Error('Receipt block does not match the requested hash');
     const height = ethQuantity(header.number);
+    if (receiptHeight !== undefined && height !== ethQuantity(receiptHeight))
+      throw new Error('Receipt block height changed during account reads');
     async function canonical(state) {
       // Some clients resolve a block hash to its height internally. Recheck
       // after all reads so a reorg cannot mix policy and nonce across forks.
@@ -341,10 +344,11 @@ function pairFrameRpc(
     receiptFeeAsset = undefined,
     action = undefined,
     readRetiredEpoch = false,
-    checkTransfer = false
+    checkTransfer = false,
+    receiptHeight = undefined
   ) {
     const sender = getAddress(senderAddress);
-    const { header, hash, canonical } = await accountBlock(blockHash);
+    const { header, hash, canonical } = await accountBlock(blockHash, receiptHeight);
     const at = { blockHash: hash, requireCanonical: true };
     const [marker, factoryCode, implCode, code, count, balance] =
       await Promise.all([
@@ -437,7 +441,7 @@ function pairFrameRpc(
 
   function readReceiptAccount(review, receipt, asset = undefined) {
     const retired = receipt.status === '0x1' && review.action.kind === 'decideRecovery';
-    return readAccount(review.sender, receipt.blockHash, false, asset, undefined, retired);
+    return readAccount(review.sender, receipt.blockHash, false, asset, undefined, retired, false, receipt.blockNumber);
   }
 
   function project(transaction, review, receipt = undefined) {
@@ -533,12 +537,6 @@ function pairFrameRpc(
       receipt,
       fee === null ? undefined : receipt.frameFeeAsset
     );
-    const rotation = await confirmNativeAccountRotation(
-      review,
-      signed,
-      receipt,
-      async () => state
-    );
     // Display comes from the canonical signed envelope, not from persisted or
     // dapp-supplied labels. Older nodes may not retain raw receipt history.
     if (!transaction) {
@@ -561,6 +559,16 @@ function pairFrameRpc(
       }
     }
     const intent = project(transaction, review, receipt);
+    let rotation;
+    try {
+      rotation = await confirmNativeAccountRotation(review, signed, receipt, async () => state);
+    } catch (error) {
+      // The transaction and position were checked against a canonical block.
+      // Its end state alone cannot establish the effect of an earlier frame.
+      if (error instanceof FrameStateMismatch)
+        throw new UnverifiedFrameInclusion(error, receipt, action, intent);
+      throw error;
+    }
     return {
       receipt,
       rotation,
