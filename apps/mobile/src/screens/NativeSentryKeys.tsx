@@ -69,7 +69,6 @@ const roleLabel = (): Record<Role, string> => ({
 const schemeLabel = {
   'bls-basic': 'BLS Basic',
   'shrincs-sha256': 'SHRINCS (SHA-256)',
-  'slh-dsa-shake-128s': 'SLH-DSA (SHAKE-128s)',
   secp256k1: 'secp256k1',
 } satisfies Record<SentryAuthorityScheme, string>;
 const roles: Role[] = ['owner', 'operator', 'voting', 'collateral'];
@@ -164,7 +163,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
   const [busy, setBusy] = useState(true);
   const [active, setActive] = useState(false);
   const [role, setRole] = useState<Role>('operator');
-  const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [scheme, setScheme] = useState<SentryAuthorityScheme>('shrincs-sha256');
   const [ownerMaster, setOwnerMaster] = useState(false);
   const [label, setLabel] = useState('');
   const [privateKey, setPrivateKey] = useState('');
@@ -337,7 +336,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     setNotice(undefined);
     setOwnerMaster(false);
     setRole('operator');
-    setScheme('bls-basic');
+    setScheme('shrincs-sha256');
     navigate(owner, { kind: 'draft', multiple });
   };
   const preview = () => {
@@ -652,12 +651,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                   setOwnerMaster(false);
                   setRole(value);
                   setPrivateKey('');
-                  if (!isAllowedSentryKeyRoleScheme(value, scheme))
-                    setScheme(
-                      schemes.find((item) =>
-                        isAllowedSentryKeyRoleScheme(value, item)
-                      )!
-                    );
+                  setScheme('shrincs-sha256');
                 }}
               />
               <Choices
@@ -676,7 +670,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                   }
                 }}
               />
-              {role === 'owner' && ['slh-dsa-shake-128s','shrincs-sha256'].includes(scheme) && (
+              {role === 'owner' && scheme === 'shrincs-sha256' && (
                 <IdlePressable accessibilityRole="checkbox" accessibilityState={{ checked: ownerMaster, disabled: busy }}
                   disabled={busy} onPress={() => { if (editable()) { setPrivateKey(''); setOwnerMaster(!ownerMaster); } }} style={s.check}>
                   <Text>{ownerMaster ? '✓' : '○'} {t('sentry.ownerMaster')}</Text>
@@ -723,11 +717,11 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                     />
                   </View>
                   <BackupPasswordField
-                    label={t("mobile.sentryViews.privateKey")}
+                    label={role === 'collateral' && scheme === 'shrincs-sha256' ? t('sentry.coldBackup') : t("mobile.sentryViews.privateKey")}
                     value={privateKey}
                     onChange={(value) => {
                       if (!editable()) return;
-                      if (value.length > (ownerMaster ? CORE_OWNER_BACKUP_MAX : 130)) {
+                      if (value.length > (ownerMaster || (scheme === 'shrincs-sha256' && (role === 'collateral' || role === 'voting')) ? CORE_OWNER_BACKUP_MAX : 130)) {
                         setPrivateKey('');
                         setNotice({
                           text: t("mobile.sentryViews.enterOneCompletePrivateKey"),

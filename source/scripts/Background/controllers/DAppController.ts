@@ -12,6 +12,7 @@ import { isAccountCompatibleWithNetwork } from 'utils/accountCompatibility';
 import { getDappOrigin, matchAttestedDappOrigin } from 'utils/dappOrigin';
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 
+import { projectFrameAccount } from './frameSiteAccounts';
 import { clearProviderCache } from './message-handler/provider-cache';
 
 const dispatchPropertyChange = async (id: string) => {
@@ -119,6 +120,8 @@ const DAppController = (
       const account = store.getState().vault.accounts[type]?.[id];
       return account && removeXprv(account);
     },
+    projectAccount: (account, grant, network) =>
+      projectFrameAccount(account, grant, network, getWalletStateGeneration()),
     canPublishAccount: (account, type, network) =>
       canPublishAccountAddress(account, type, network.chainId),
     isAccountAvailable: (account, type, network) =>

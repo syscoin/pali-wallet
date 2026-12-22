@@ -7,9 +7,10 @@ Pali 连接请求是明确的用户批准。dapp 应只在用户点击连接按�
 ## EVM 连接
 
 ```js
-const provider = await getPaliEthereumProvider();
+const paliEvm = await getPaliEthereumProvider();
+if (!paliEvm) throw new Error('Select Pali Wallet.');
 
-const [address] = await provider.request({
+const [address] = await paliEvm.request({
   method: 'eth_requestAccounts',
   params: [],
 });
@@ -18,7 +19,7 @@ const [address] = await provider.request({
 ## UTXO 连接
 
 ```js
-const provider = window.pali;
+const provider = getPaliUtxoProvider();
 
 const [address] = await provider.request({
   method: 'sys_requestAccounts',
@@ -29,11 +30,11 @@ const [address] = await provider.request({
 ## 读取连接状态
 
 ```js
-const isEvmConnected = await window.ethereum.request({
+const isEvmConnected = await paliEvm.request({
   method: 'wallet_isConnected',
 });
 
-const account = await window.ethereum.request({
+const account = await paliEvm.request({
   method: 'wallet_getAccount',
 });
 ```
@@ -47,7 +48,7 @@ Pali 可以让许多 dapp origin 保持连接。对于单个 origin，Pali 会�
 对于 EVM 权限，`wallet_revokePermissions` 会将 dapp 从 Pali 断开。
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_revokePermissions',
   params: [{ eth_accounts: {} }],
 });

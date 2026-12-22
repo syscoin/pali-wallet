@@ -13,6 +13,8 @@ import {
   sentrySettingsStorageKey,
 } from '../../../shared/sentrySettings';
 import { withPasswordSentrySigningMaterial } from '../../../wallet/sentryApprovalHost.ts';
+import { createColdWithdrawals } from '../../../wallet/sentryColdWithdrawal';
+import { localNodeLink } from '../../../wallet/sentryNodeManagement';
 import { SharedSentryOperationApprovals } from '../../../wallet/sentryOperationApprovals';
 import {
   createLocalSentryOwner,
@@ -25,6 +27,9 @@ import { AsyncMutex } from 'utils/asyncMutex';
 import {
   captureSentryCollateralAdmission,
   getSentryCollateralReservations,
+  readColdWithdrawal,
+  finishColdWithdrawal,
+  submitColdWithdrawal,
   reserveSentryCollateral,
   type SentryCollateralReservation,
 } from 'utils/sentry/collateral';
@@ -140,6 +145,7 @@ const readJson = async (
 /** Background-only custodian. Sites receive capabilities or one approved signature, never a key inventory. */
 export class SentryController {
   private readonly mutex = new AsyncMutex();
+  private readonly withdrawals = createColdWithdrawals();
   private readonly operations: SharedSentryOperationApprovals;
   private readonly nodeManagement: ReturnType<
     typeof createExtensionSentryNodeManagement<SentryWalletScope>
@@ -278,6 +284,19 @@ export class SentryController {
     return this.settings(this.host.captureScope());
   }
 
+  public async reviewLocalNode(proTxHash: string) {
+    const scope = this.host.captureScope();
+    const network = getSentryNetwork(scope.network);
+    return this.nodeManagement.prepareLink(
+      {
+        version: 1,
+        proTxHash,
+        genesisHash: SENTRY_NETWORKS[network].genesisHash,
+      },
+      localNodeLink
+    );
+  }
+
   public async prepareLink(raw: unknown, origin: string): Promise<string> {
     return (await this.nodeManagement.prepareLink(raw, origin)).id;
   }
@@ -406,12 +425,10 @@ export class SentryController {
         params.ownerMaster !== undefined &&
         (params.ownerMaster !== true ||
           params.role !== 'owner' ||
-          !['slh-dsa-shake-128s', 'shrincs-sha256'].includes(params.scheme))
+          params.scheme !== 'shrincs-sha256')
       )
         throw new Error('An owner master requires the PQ owner role');
       const network = getSentryNetwork(scope.network);
-      if (params.scheme === 'shrincs-sha256' && params.role !== 'owner')
-        throw new Error('SHRINCS keys require the owner role');
       const entries = normalizeSentryKeyImportEntries(
         params.entries,
         params.scheme,
@@ -445,6 +462,9 @@ export class SentryController {
                 }
               : {
                   type: 'import',
+                  ...(params.scheme === 'shrincs-sha256' && {
+                    genesisHash: SENTRY_NETWORKS[network].genesisHash,
+                  }),
                   role: params.role || 'operator',
                   scheme: params.scheme,
                   secretKey: entry.secretKey,
@@ -491,6 +511,73 @@ export class SentryController {
       this.votes.clear();
       return { removedKeyId: params.id };
     });
+  }
+
+  public async reviewWithdrawal(reservation: SentryCollateralReservation) {
+    const scope = this.host.captureScope();
+    const network = getSentryNetwork(scope.network);
+    const recipient = scope.selectedPaymentAddress;
+    if (!recipient)
+      throw new Error('Select a PQ payment account to receive your collateral');
+    const check = () => {
+      this.assertCurrent(scope);
+      if (this.host.captureScope().selectedPaymentAddress !== recipient)
+        throw new Error('Receiving account changed');
+    };
+    return this.mutex.runExclusive(() =>
+      this.withdrawals.prepare(
+        {
+          check,
+          network,
+          recipient,
+          url: scope.network.url,
+          walletIdentity: scope.rootPublicIdentity,
+          settings: () => this.settings(scope),
+          fetch: (url, init) => fetch(url, init),
+          runCrypto: runSentryCrypto,
+          registry: {
+            captureSentryCollateralAdmission,
+            readColdWithdrawal,
+            finishColdWithdrawal,
+            submitColdWithdrawal,
+          },
+        },
+        reservation
+      )
+    );
+  }
+
+  public async confirmWithdrawal(params: {
+    acknowledgeNodeStops: boolean;
+    id: string;
+    password: string;
+  }) {
+    return this.mutex.runExclusive(() =>
+      this.withdrawals.confirm(
+        params.id,
+        params.acknowledgeNodeStops,
+        async (check) => {
+          check();
+          const scope = this.host.captureScope();
+          const seed = await this.host.getSeed(params.password);
+          check();
+          const vaultId = await getSentryVaultId(scope.rootPublicIdentity);
+          check();
+          return (id) =>
+            loadSentryKey({
+              vaultId,
+              id,
+              network: getSentryNetwork(scope.network),
+              seed,
+              assertCurrent: check,
+            });
+        }
+      )
+    );
+  }
+
+  public cancelWithdrawal() {
+    this.withdrawals.cancel();
   }
 
   public async releaseCollateral(params: {

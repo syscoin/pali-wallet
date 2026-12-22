@@ -7,15 +7,15 @@ Hören Sie auf Provider-Events, damit Ihre App synchron bleibt, wenn der Benutze
 ## EVM-Events
 
 ```js
-window.ethereum.on('accountsChanged', (accounts) => {
+paliEvm.on('accountsChanged', (accounts) => {
   console.log('EVM accounts', accounts);
 });
 
-window.ethereum.on('chainChanged', (chainId) => {
+paliEvm.on('chainChanged', (chainId) => {
   console.log('EVM chain', chainId);
 });
 
-window.ethereum.on('disconnect', (error) => {
+paliEvm.on('disconnect', (error) => {
   console.warn('Provider disconnected', error);
 });
 ```
@@ -36,7 +36,7 @@ Pali emittiert außerdem benutzerdefinierte Wallet-Benachrichtigungen, die vom E
 ## Provider-Zustandsmethoden
 
 ```js
-const evmState = await window.ethereum.request({
+const evmState = await paliEvm.request({
   method: 'wallet_getProviderState',
 });
 

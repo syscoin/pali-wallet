@@ -15,10 +15,21 @@ editable amount and recipient. Pending approvals or recovery can return
 you to the account overview first. The ordinary EVM balance and Max apply
 to the EVM account only.
 
-Use Pali itself for Guardian changes. On zkSYS, Pali declines dapp signing,
-raw submission and call batches. This includes sites connected through
-WalletConnect. A transfer cannot call the account or its installed recovery
-contract directly. Ordinary sends rotate the signing keys automatically.
+Use Pali itself for Guardian changes. On a registered deployment a site can
+request a [single Frame transaction](pq-launch-account-policy.md) from
+an eligible phrase-backed HD account by injection or WalletConnect. Pali
+declines site transactions from a zkSYS account with a custom validator,
+a freeze, a spending approval commitment or an installed recovery module.
+Raw submissions, call batches and legacy signatures remain unavailable.
+
+A [Frame message signature](frame-message.md) requires a separate review.
+Signing a message spends no funds and leaves the signing key in place.
+A receiving signature proves control of the key. Before depositing,
+check that the account can initiate a return. Protected accounts cannot
+use the website withdrawal flow.
+
+A transfer cannot call the account or its installed recovery contract
+directly. Ordinary sends rotate the signing keys automatically.
 
 In **Protect spending**, choose a separate approval key in this account
 or another local HD account. Both share the wallet phrase. For independent

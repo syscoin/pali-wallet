@@ -2,6 +2,7 @@ import { ZeroAddress, ZeroHash, dataSlice, getAddress, id, isHexString, keccak25
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import { pairPrivateGuardianFrameRpc, recoverSignedFrame } from './eip8141PrivateRpc.mjs';
 import { guardianToken } from './guardianToken.mjs';
+import { UnverifiedFrameInclusion } from './frameReceiptStatus.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianRecoveryProfile } from './guardianModule.mjs';
 import {
@@ -32,11 +33,15 @@ export function frozenQueue(receipt, account) {
   if (isHexString(topics[2], 32) && isHexString(data, 32) && BigInt(data) > 0n) return topics[2];
 }
 
+function matchesHandoffCall({ action }, intent) {
+  const call = intent?.actions?.[0];
+  return call?.authorization === 'dual' && call.to === action.target &&
+    call.data === action.data && BigInt(call.value) === action.value;
+}
+
 async function handoffEffect(request, { review, summary }, { receipt, intent, guardian }) {
   const { sender, action, signingHash } = review;
-  const call = intent.actions[0];
-  if (call?.authorization !== 'dual' || call.to !== action.target ||
-      call.data !== action.data || BigInt(call.value) !== action.value) return false;
+  if (!matchesHandoffCall(review, intent)) return false;
   if (receipt.status === '0x0') return true;
   // The approval event is emitted before the application frame. Require the
   // successful action as well, including the actual token transfer if relevant.
@@ -425,7 +430,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
               address, initCodeHash: info.initCodeHash, id: ref.id, recoveryAction: summary.recoveryAction,
             });
         });
-        return { id: tx, lookup, retry };
+        return { id: tx, info: { address }, lookup, retry };
       }
       function partial(saved) {
         const { grant } = saved;
@@ -497,7 +502,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     // Reuse only the state verified for this open account's overview.
     let overview;
-    async function handoffReceipt(fromHome = false) {
+    async function handoffReceipt(fromHome = false, expectedId) {
       const saved = await read('receipt/' + address);
       if (!saved?.ownerProof) return;
       const { ownerProof, review, summary } = saved;
@@ -505,15 +510,19 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           summary.signingHash !== review.signingHash || summary.authorization !== 'dual')
         throw Error('Saved Guardian transaction does not match this account.');
       const waiting = { handoff: true, summary };
+      const unavailable = { ...waiting, unavailable: true };
+      let matched;
       try {
         // The sender index can point to a pending or replacement transaction.
         // Recheck the signed bytes, receipt and canonical state on every reopen.
         const found = await request('eth_getTransactionBySenderAndNonce', [address, toQuantity(review.nonce)]);
         if (!found?.blockHash) return waiting;
+        if (expectedId && found.hash !== expectedId) return { ...unavailable, id: expectedId };
         const raw = found.raw ?? await request('eth_getRawTransactionByHash', [found.hash]);
         const ref = reference(found.hash, review);
         const tx = recoverSignedFrame(ref, raw, genesis, chainId);
-        if (keccak256(dataSlice(tx.frames[0].data, 112)) !== ownerProof) return waiting;
+        if (keccak256(dataSlice(tx.frames[0].data, 112)) !== ownerProof) return unavailable;
+        matched = { id: ref.id, hash: found.blockHash };
         if (fromHome && overview?.id === ref.id && overview.block === found.blockHash &&
             overview.marker === packGuardian(saved)) {
           const result = unpackGuardian(overview.verified);
@@ -523,27 +532,39 @@ export async function guardianSession(host, expectedGenesisHash, current) {
             request('eth_getTransactionReceipt', [ref.id]),
             request('eth_getBlockByNumber', [blockNumber, false]),
           ]);
-          if (network !== toQuantity(chainId) || first?.hash !== genesis || !current ||
-              header?.hash !== blockHash || header.number !== blockNumber || !Array.isArray(header.transactions) ||
-              header.transactions[Number(transactionIndex)] !== ref.id) return waiting;
+          if (network !== toQuantity(chainId) || first?.hash !== genesis) return unavailable;
+          if (current === null) return waiting;
+          if (header?.hash !== blockHash || header.number !== blockNumber || !Array.isArray(header.transactions) ||
+              header.transactions[Number(transactionIndex)] !== ref.id) return unavailable;
           if (packGuardian(current) === packGuardian(result.receipt))
             return { ...waiting, id: ref.id, result };
         }
         const result = await client.lookupSaved(ref, review, raw);
-        if (result?.receipt.blockHash !== found.blockHash || !await handoffEffect(request, saved, result)) return waiting;
+        if (result === null) return waiting;
+        if (result.receipt.blockHash !== found.blockHash || !await handoffEffect(request, saved, result))
+          return unavailable;
         overview = { id: ref.id, block: found.blockHash, marker: packGuardian(saved), verified: packGuardian(result) };
         return { ...waiting, id: ref.id, result };
-      } catch {
-        return waiting;
+      } catch (error) {
+        if (matched && error instanceof UnverifiedFrameInclusion &&
+            error.inclusion.id === matched.id && error.inclusion.hash === matched.hash &&
+            matchesHandoffCall(review, error.intent))
+          return { ...waiting, id: matched.id, inclusion: error.inclusion };
+        return unavailable;
       } finally { check(); }
     }
     async function lookup(submittedId, fromHome = false) {
       const saved = await receipt(submittedId);
       if (!saved) return submittedId ? undefined : handoffReceipt(fromHome);
       const { ref, raw, review, summary } = saved;
-      const result = await client.lookupSaved(ref, review, raw);
-      check();
-      return { id: ref.id, result, summary };
+      try {
+        const result = await client.lookupSaved(ref, review, raw);
+        return { id: ref.id, result, summary };
+      } catch (error) {
+        if (error instanceof UnverifiedFrameInclusion && error.inclusion.id === ref.id)
+          return { id: ref.id, summary, inclusion: error.inclusion };
+        return { id: ref.id, summary, unavailable: true };
+      } finally { check(); }
     }
     async function retry(id) {
       const saved = await receipt();

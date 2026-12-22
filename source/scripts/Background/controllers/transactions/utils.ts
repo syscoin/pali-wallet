@@ -22,6 +22,13 @@ import { readEvmRpcQuantity } from '../../../../shared/evmTransactionObservation
 import { isTransactionInBlock } from '../../../../shared/transactionBlockStatus';
 import store from 'state/store';
 import { TransactionsType } from 'state/vault/types';
+import {
+  EVM_ACTIVITY_LIMIT,
+  evmActivityPage,
+  isExplorerOnlyPending,
+  isTrackedEvmAttempt,
+} from 'utils/evmActivityPage';
+import { isEvmNonceReplacement } from 'utils/evmReplacement';
 
 import { ISysTransaction, IEvmTransactionResponse } from './types';
 
@@ -455,28 +462,12 @@ const retiredExplorerRows = new WeakMap<
   ReadonlySet<string>
 >();
 
-// Old merges could attach explorer provenance to a locally submitted row.
-const isExplorerOnlyPending = (tx: any): boolean =>
-  tx.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-  !isTransactionInBlock(tx) &&
-  !tx.blockHash &&
-  !(Number(tx.confirmations) > 0) &&
-  tx.data === undefined &&
-  tx.gasLimit === undefined &&
-  !tx.smartAccountExecutionFrom &&
-  !tx.balanceRefreshTokenAddresses &&
-  !tx.balanceRefreshNativeAddresses &&
-  !tx.isSpeedUp &&
-  !tx.isCancel &&
-  !tx.isReplaced &&
-  !tx.replacesHash;
-
 const evmHash = (tx: any): string => String(tx.hash || '').toLowerCase();
 
 const rowKey = (tx: any) =>
   isExplorerOnlyPending(tx)
     ? evmHash(tx)
-    : tx.nativeTransfers?.length
+    : tx.nativeTransfers?.length || tx.frameCandidateFor
     ? `${tx.chainId}:${evmHash(tx)}:${tx.blockHash}`
     : '';
 
@@ -568,27 +559,48 @@ export const validateAndManageUserTransactions = (
   });
 
   if (!expired.size && isEmpty(providerTxs)) return [];
-  const retainedSources = new Map(
+  const retained = new Map(
     kept
       .filter((tx) => !isExplorerOnlyPending(tx))
-      .map((tx) => [evmHash(tx), (tx as IEvmTransactionResponse).historySource])
+      .map((tx) => [evmHash(tx), tx as IEvmTransactionResponse])
   );
-  const result = treatAndSortTransactions([...kept, ...filteredTxs], 30).map(
-    (tx) => {
-      const evm = tx as IEvmTransactionResponse;
-      // An updated Frame can switch from a native credit to a token debit
-      // within the same inclusion. Derive the sign from the selected effects.
-      const row = refreshed.has(evmHash(evm))
-        ? { ...evm, direction: getEvmHistoryDirection(evm, userAddress) }
-        : tx;
-      if (
-        evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-        retainedSources.has(evmHash(evm))
+  const tracked = [...retained.values()].filter(isTrackedEvmAttempt);
+  const rows = [...kept, ...filteredTxs];
+  const sorted = treatAndSortTransactions(
+    rows,
+    tracked.length ? rows.length : EVM_ACTIVITY_LIMIT
+  );
+  const page = evmActivityPage(sorted, (tx) => {
+    const hash = evmHash(tx);
+    if (!isTransactionInBlock(tx)) return retained.has(hash);
+    const prior = retained.get(hash);
+    // A rapid receipt can settle any superseded attempt before indexing.
+    // Keep it until the vault clears its marker and retires the losing sends.
+    if (!refreshed.has(hash)) return Boolean(prior?.isReplaced);
+    return (
+      (prior && isTrackedEvmAttempt(prior)) ||
+      tracked.some((attempt) =>
+        isEvmNonceReplacement(attempt, tx, activeNetwork.chainId)
       )
-        return { ...row, historySource: retainedSources.get(evmHash(evm)) };
-      return row;
-    }
-  );
+    );
+  });
+  const result = page.map((tx) => {
+    const evm = tx as IEvmTransactionResponse;
+    // An updated Frame can switch from a native credit to a token debit
+    // within the same inclusion. Derive the sign from the selected effects.
+    const row = refreshed.has(evmHash(evm))
+      ? { ...evm, direction: getEvmHistoryDirection(evm, userAddress) }
+      : tx;
+    if (
+      evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
+      retained.has(evmHash(evm))
+    )
+      return {
+        ...row,
+        historySource: retained.get(evmHash(evm))?.historySource,
+      };
+    return row;
+  });
   if (expired.size) retiredExplorerRows.set(result, expired);
   return result;
 };

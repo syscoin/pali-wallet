@@ -112,7 +112,8 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
       async () => {
         const sdk = await import('@sidhujag/sysweb3-sentry/p2mr');
         const key = await sdk.p2mrPaymentBackupFromSeed(
-          new Uint8Array(48).fill(1)
+          new Uint8Array(32).fill(1),
+          SENTRY_NETWORKS.testnet.genesisHash
         );
         const network = SENTRY_NETWORKS.testnet;
         const address = sdk.sentryP2MRAddress(
@@ -137,6 +138,7 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
       'import a public synthetic BLS operator through the trusted wallet UI',
       async () => {
         await page.getByRole('button', { name: 'Import Sentry key' }).click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page.getByLabel('Key label').fill('Offline synthetic node');
         await page.getByLabel('Sentry private key (hex)').fill(OPERATOR_SECRET);
         await page.getByLabel('Wallet password').fill(E2E_CONFIG.password);
@@ -251,7 +253,7 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
   }
 });
 
-for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
+for (const scheme of ['bls-basic', 'shrincs-sha256'] as const) {
   test(`real ${scheme} operator authorization binds the reviewed NEVM address and rejects another network`, async ({}, info) => {
     test.setTimeout(180000);
     const sdk = await import('@sidhujag/sysweb3-sentry');
@@ -278,7 +280,11 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
     const key =
       scheme === 'bls-basic'
         ? await sdk.importSentryOperatorKey(scheme, OPERATOR_SECRET)
-        : await sdk.deriveSentryOperatorKey(scheme, '01'.repeat(48));
+        : await sdk.deriveSentryOperatorKey(
+            scheme,
+            '01'.repeat(48),
+            SENTRY_NETWORKS.testnet.genesisHash
+          );
     const chain = {
       genesisHash:
         '0000066e1a6b9cfeac8295dce0cc8d9170690a74bc4878cf8a0b412554f5c222',
@@ -287,20 +293,20 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
     const node = {
       proTxHash: 'ab'.repeat(32),
       operatorPublicKey: key.publicKey,
-      ...(scheme === 'slh-dsa-shake-128s'
+      ...(scheme === 'shrincs-sha256'
         ? {
             globalKeyVersion: 1,
             pqOwnerRecord: {
               commitment: sdk.sentryP2MRRoot(
                 chain.genesisHash,
                 'owner',
-                '61'.repeat(32)
+                '61'.repeat(48)
               ),
               keyVersion: 1,
               activatedHeight: 1000,
             },
             pqRecord: {
-              version: 1,
+              version: 2,
               profile: 1,
               keyVersion: 1,
               publicKey: key.publicKey,

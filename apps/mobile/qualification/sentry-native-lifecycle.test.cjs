@@ -47,6 +47,13 @@ test('the original window and scene fence new work and results while disposal ca
   assert.match(receive, /guard document\?\.ownsForegroundWindow == true else/);
 });
 
+test('only a stopped simulator worker gets additional document retirement time', () => {
+  const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
+  assert.match(retire, /if !retirementRequested \{[\s\S]*?#if targetEnvironment\(simulator\)[\s\S]*?let disposalSeconds = workerRetired \? 15 : 3\s*#else\s*let disposalSeconds = 3\s*#endif/);
+  assert.equal(retire.match(/asyncAfter/g)?.length, 1);
+  assert.match(retire, /self\.executionFailure = \.disposalTimeout\s*self\.finish\(clean: false\)/);
+});
+
 test('window removal remains behind document retirement and outstanding resource-read drainage', () => {
   assert.equal((source.match(/removeFromSuperview\(\)/g) ?? []).length, 1);
   const retire = section('func retire(contentProcessTerminated:', 'func detach()');
@@ -62,7 +69,7 @@ test('attachment preserves the isolated origin, pins, deadlines and poisoning bo
   assert.match(source, /pali-sentry-crypto:\/\/\\\(id\)\/index\.html/);
   assert.match(source, /hash == pin\.sha256/);
   assert.match(source, /worker-src/);
-  assert.match(source, /\.now\(\) \+ 3/);
+  assert.match(source, /\.now\(\) \+ \.seconds\(disposalSeconds\), execute: timeout/);
   assert.match(source, /poisoned = poisoned \|\| !clean/);
   assert.match(source, /message\.frameInfo\.isMainFrame/);
 });
@@ -78,13 +85,8 @@ test('native SDK timeout evidence requires one exact observed entry and leaves b
   const run = section('func runSentry(', 'func close()');
   assert.match(run, /self\.submitted \? \(self\.sdkStarted \? \.sdkJobTimeout : \.jobTimeout\) : \.readinessTimeout/);
   assert.equal((run.match(/asyncAfter\(deadline:/g) ?? []).length, 1);
-  assert.match(run, /var jobSeconds = 120\b/);
-  const allowance = run.match(/#if targetEnvironment\(simulator\)([\s\S]*?)#endif/)?.[1];
-  assert(allowance, 'The SHAKE timeout exception must remain simulator-only');
-  assert.match(allowance, /\["sign", "signManagement"\]\.contains\(type\)/);
-  assert.match(allowance, /key\["scheme"\] as\? String == "slh-dsa-shake-128s" \{\s*jobSeconds = 240\s*\}/);
-  assert.equal((run.match(/\bjobSeconds\s*=/g) ?? []).length, 2);
-  assert.match(run, /\.now\(\) \+ \.seconds\(jobSeconds\), execute: timeout/);
+  assert.match(run, /\.now\(\) \+ \.seconds\(120\), execute: timeout/);
+  assert.doesNotMatch(run, /slh-dsa-shake|jobSeconds/);
   const receive = section('fileprivate func receive(', 'fileprivate func fail(');
   const entry = receive.indexOf('type == "sdk-start"');
   assert(receive.indexOf('guard !isRevoked') < entry);

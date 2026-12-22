@@ -1,5 +1,7 @@
 import { webcrypto } from 'crypto';
 
+import { p2mrPaymentParameters } from '../shared/p2mrPaymentAddress';
+
 import { stageAccountRecovery } from './accountRecovery';
 import { importAccountWithRecovery } from './importedAccountRecovery';
 import { bindRegtestShrincsPublicKey } from './p2mrPaymentSigner';
@@ -503,7 +505,8 @@ it('restores a canonical Tanenbaum payment backup and its account identity offli
     '@sidhujag/sysweb3-sentry/p2mr'
   );
   const { backup: secret } = await p2mrPaymentBackupFromSeed(
-    new Uint8Array(48).fill(7)
+    new Uint8Array(32).fill(7),
+    p2mrPaymentParameters('testnet').genesisHash
   );
   try {
     const imported = await importAccountWithRecovery(

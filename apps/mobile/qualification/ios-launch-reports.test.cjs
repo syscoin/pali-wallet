@@ -117,7 +117,7 @@ test('missing, nonregular, malformed, mismatched and oversized reports remain di
 test('retains only validated isolated Sentry failure evidence on iOS', () => {
   const diagnostic = { step: 'service-sign', phase: 'started', elapsedMs: 120000,
     code: 'SENTRY_EXECUTION_FAILED', nativeExecutionCode: 'sdk-job-timeout' };
-  const failedStage = 'native isolated Sentry SHAKE service and owner authorization vectors';
+  const failedStage = 'native isolated Sentry SHRINCS service and owner authorization vectors';
   const capture = (sentryIsolatedDiagnostic) => collect({
     [filename('create')]: JSON.stringify(report({ failedStage, sentryIsolatedDiagnostic })),
   });

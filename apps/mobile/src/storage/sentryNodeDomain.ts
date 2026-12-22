@@ -113,6 +113,7 @@ export function inspectSentryNodeStore(
     const keys = [
       'txid',
       'vout',
+      ...(entry.signedWithdrawal === undefined ? [] : ['signedWithdrawal']),
       ...(entry.proTxHash === undefined ? [] : ['proTxHash']),
       ...(entry.rolloverFor === undefined ? [] : ['rolloverFor']),
       ...(entry.pendingRegistration === undefined

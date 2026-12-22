@@ -321,16 +321,7 @@ final class PaliSentryHost: SharedObject {
           self.fail(self.submitted ? (self.sdkStarted ? .sdkJobTimeout : .jobTimeout) : .readinessTimeout)
         }
         self.deadline = timeout
-        var jobSeconds = 120
-        #if targetEnvironment(simulator)
-        // The qualification simulator shares CPU with WebKit and SHAKE service signing can exceed two minutes.
-        if let job = envelope["job"] as? [String: Any], let type = job["type"] as? String,
-           ["sign", "signManagement"].contains(type), let key = job["key"] as? [String: Any],
-           key["scheme"] as? String == "slh-dsa-shake-128s" {
-          jobSeconds = 240
-        }
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(jobSeconds), execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(120), execute: timeout)
       } catch { self.fail() }
     }
   }
@@ -405,7 +396,14 @@ final class PaliSentryHost: SharedObject {
         self.finish(clean: false)
       }
       deadline = timeout
-      DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+      #if targetEnvironment(simulator)
+      // Simulator WebKit can stall on blank-page navigation after the worker has stopped.
+      // Never extend active cancellation or renew this deadline on later callbacks.
+      let disposalSeconds = workerRetired ? 15 : 3
+      #else
+      let disposalSeconds = 3
+      #endif
+      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(disposalSeconds), execute: timeout)
     }
     if contentProcessTerminated { document?.retire(contentProcessTerminated: true) }
     else if !submitted || workerRetired { document?.retire() }
@@ -517,7 +515,7 @@ private enum CompactSlots {
     let watch = key.hasPrefix("sys-payment-watch-v1.")
     let format = key.hasPrefix("sys-payment-v1.")
       ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
-      : key.hasPrefix("pali-frame-v1.") ? "^g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*$"
+      : key.hasPrefix("pali-frame-v1.") ? "^(g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*|g2[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*:([0-9a-f]{144}[01])+)$"
       : watch ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
       : "^(initial|active|retired|used|[0-9a-f]{96})$"
     guard next.range(of: format, options: .regularExpression) != nil

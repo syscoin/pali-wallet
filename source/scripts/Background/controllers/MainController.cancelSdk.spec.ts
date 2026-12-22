@@ -222,9 +222,11 @@ describe('Pali cancellation through the manifest-pinned installed SDK', () => {
     const installed = jest.requireActual(
       '@sidhujag/sysweb3-keyring/package.json'
     );
-    const manifest = jest.requireActual('../../../../package.json');
+    const { readQualificationSdkPin } = jest.requireActual(
+      '../../../../apps/mobile/scripts/qualification-sdk.cjs'
+    );
     expect(installed.version).toBe(
-      manifest.dependencies['@sidhujag/sysweb3-keyring']
+      readQualificationSdkPin(process.cwd()).version
     );
     expect(jest.isMockFunction(sdk.cancelSentTransaction)).toBe(false);
   });

@@ -1,7 +1,7 @@
 import { execFileSync } from 'child_process';
 import path from 'path';
 
-it('imports the real wallet SDK without proof dependencies and loads them only for a proof request', () => {
+it('loads the Frame proof module only for an explicit Frame deposit request', () => {
   const output = execFileSync(
     process.execPath,
     [
@@ -20,7 +20,7 @@ it('imports the real wallet SDK without proof dependencies and loads them only f
         net.connect = denyNetwork;
         net.createConnection = denyNetwork;
         global.fetch = denyNetwork;
-        const proof = new Set(['eth-proof', 'eth-util-lite', 'eth-object']);
+        const proof = new Set(['eth-proof', 'eth-util-lite', 'eth-object', './frame-proof']);
         const loads = [];
         const original = Module._load;
         Module._load = function(id) {
@@ -37,10 +37,17 @@ it('imports the real wallet SDK without proof dependencies and loads them only f
           const library = fromRoot('syscoinjs-lib');
           assert.equal(typeof sdk.KeyringManager, 'function');
           assert.equal(typeof software.SoftwareKeyring, 'function');
-          assert.equal(typeof library.utils.buildEthProof, 'function');
+          assert.equal(typeof library.utils.buildEthProof, 'undefined');
+          assert.equal(typeof library.utils.buildFrameEthProof, 'function');
           assert.deepEqual(loads, []);
-          await assert.rejects(library.utils.buildEthProof({}), /Proof dependency requested/);
-          assert.deepEqual(loads, ['eth-proof']);
+          const missingPolicy = await library.utils.buildFrameEthProof({});
+          assert.ok(missingPolicy instanceof Error);
+          assert.match(missingPolicy.message, /Frame deposit policy required/);
+          assert.deepEqual(loads, []);
+          const result = await library.utils.buildFrameEthProof({ frameDepositsOnly: true, provider: {} });
+          assert.ok(result instanceof Error);
+          assert.match(result.message, /Proof dependency requested/);
+          assert.deepEqual(loads, ['./frame-proof']);
           console.log(JSON.stringify({ startupProofImports: 0, proofRequestImports: loads }));
         })().catch(error => { console.error(error); process.exitCode = 1; });
       `,
@@ -53,6 +60,6 @@ it('imports the real wallet SDK without proof dependencies and loads them only f
   );
   expect(JSON.parse(output)).toEqual({
     startupProofImports: 0,
-    proofRequestImports: ['eth-proof'],
+    proofRequestImports: ['./frame-proof'],
   });
 });

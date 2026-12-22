@@ -82,5 +82,5 @@ it('derives the regtest key and signs using the draft stateless path', async () 
   expect(signature.length).toBe(5777 * 2);
   expect(
     createHash('sha256').update(Buffer.from(signature, 'hex')).digest('hex')
-  ).toBe('0ae7921f2b372e192921b480008f0f9ccee598ec82b279856be16c4ca222ec27');
+  ).toBe('3ef096a87043e7abd848e8f530bf3f8ba86d78c7923a4f5b8bdd94faaf586e0b');
 });

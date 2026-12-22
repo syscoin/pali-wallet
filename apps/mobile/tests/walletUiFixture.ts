@@ -16,6 +16,7 @@ let smartSubmissionLeaveCode: string | undefined;
 
 /** Leaf tests retain their native event ports; the real host has its own tests. */
 export function walletUiFixture(name: string, ports: Record<string, any>): Record<string, unknown> | undefined {
+  if (name === '../custody/nevmHistoryStore' && !Object.hasOwn(ports, name)) return { nativeNevmHistoryStore: undefined };
   if (name === '../custody/nativeCompactStore.ts') {
     const nativeCompactStore = () => ({ update: () => { throw Error('Unexpected payment journal use in UI fixture'); } });
     return { nativeCompactStore, nativePaymentWatchStore: nativeCompactStore() };

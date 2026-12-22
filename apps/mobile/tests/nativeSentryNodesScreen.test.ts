@@ -1,5 +1,7 @@
+import * as withdrawal from '../../../source/shared/sentryWithdrawal.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
+import { sentrySetupUrl } from '../../../source/shared/sentrySetup.ts';
 import { isSentryRegistrationId } from '../../../source/shared/sentryNodeLookup.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -66,7 +68,9 @@ function renderer() {
     '../EventEmitter/RCTDeviceEventEmitter': { addListener(_name: string, callback: () => void) { hardware = callback; } },
     './HardwareBackPressEvent': { HardwareBackPressEvent: class {} },
   }, true).default as { addEventListener(name: string, callback: () => boolean): { remove(): void } };
+  const openedUrls: string[] = [];
   const native = {
+    Linking: { async openURL(url: string) { openedUrls.push(url); } },
     Platform: { OS: 'android' }, BackHandler: back,
     AppState: { get currentState() { return active; }, addEventListener(event: string, listener: (state: string) => void) {
       if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event)!.add(listener);
@@ -79,7 +83,11 @@ function renderer() {
   const idle = createIdleComponentFixture(hook, native);
   const common = { '../platform/localization': nativeTranslationFixture, '../../../../source/shared/sentryNetworks': { SENTRY_NETWORKS }, '../../../../source/shared/sentryNodeLookup': { isSentryRegistrationId }, react: hook, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui, './IdleActivityBoundary': idle.components };
   const load = (name: string, additional: Record<string, unknown> = {}) => evaluate(readFileSync(new NodeURL(`../src/screens/${name}.tsx`, import.meta.url), 'utf8'), { ...common, ...additional });
+  const clipboard: string[] = [];
   const nodes = load('NativeSentryNodes', { '../custody/privateAuthentication': privateAuthentication,
+    '../../../../source/shared/sentrySetup': { sentrySetupUrl },
+    '../../../../source/shared/sentryWithdrawal': withdrawal,
+    'expo-clipboard': { async setStringAsync(value: string) { clipboard.push(value); return true; } },
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption } }).NativeSentryNodes as Component;
   const hub = load('NativeSentryHub', { './NativeSentryKeys': { NativeSentryKeys: 'NativeSentryKeys' }, './NativeSentryNodes': { NativeSentryNodes: 'NativeSentryNodes' } }).NativeSentryHub as Component;
   const expand = (value: unknown): unknown => {
@@ -90,7 +98,7 @@ function renderer() {
     return { ...element, children: element.children.flat(Infinity).map(expand) };
   };
   return {
-    nodes, hub, back,
+    nodes, hub, back, clipboard, openedUrls,
     render(component: Component, props: object) { cursor = 0; const tree = component(props); layouts.splice(0).forEach(run => run()); return expand(tree) as Element; },
     emit(event: string, state = '') { if (event === 'change') active = state; for (const listener of [...listeners.get(event) ?? []]) listener(state); },
     hardware: () => hardware(), defaults: () => defaults, dismisses: () => dismisses,
@@ -113,7 +121,7 @@ const field = (tree: Element, label: string) => find(tree, 'TextInput', 'accessi
 const press = (element: Element) => element.props.onPress({ nativeEvent: {} });
 const goBack = (tree: Element) => find(tree, 'Header').props.onBack();
 
-function fixture(options: { initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
+function fixture(options: { withdraw?: NativeSentryNodeManagement['withdraw']; initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
   const r = renderer();
   let snapshot: Snapshot = options.initial ?? empty, backs = 0, opened = 0;
   const calls = { list: 0, prepare: [] as { request: unknown; origin: string }[], confirm: [] as SentryNodeLinkReview[], cancel: [] as string[], release: [] as { reservation: unknown; acknowledgeNodeStops: boolean }[], dispose: 0, writes: 0 };
@@ -127,6 +135,7 @@ function fixture(options: { initial?: Snapshot; opening?: Promise<void>; prepari
     });
     const current = () => { check(); if (disposed) throw new Error('Manager disposed'); };
     const manager: NativeSentryNodeManagement = {
+      ...(options.withdraw && { withdraw: options.withdraw }),
       isAuthenticating: () => authentication.isAuthenticating(),
       async list() { calls.list++; current(); if (calls.list === options.listFailureAt) throw new Error('Private refresh error'); return snapshot; },
       async prepareLink(request, origin) { calls.prepare.push({ request, origin }); current(); await options.preparing; current(); return review; },
@@ -343,4 +352,50 @@ test('a refused release retires its callback and a new release form requires ack
   press(stale); await settle(); assert.equal(f.calls.release.length, 1); assert.equal(f.calls.writes, 0);
   press(button(tree, 'Remove wallet protection')); tree = f.render();
   assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); assert.equal(button(tree, 'Remove wallet protection').props.disabled, true); f.dispose();
+});
+
+test('mobile opens the verified Sysnode route and can copy it without exposing wallet data', async () => {
+  const f = fixture({ initial: { ...empty, network: 'mainnet', serviceUrl: 'https://sysnode.info',
+    linkedNodes: [node], collateral: [reservation] } });
+  const tree = await ready(f);
+  assert.match(text(tree), /Connect Pali mobile in Sysnode using WalletConnect/);
+  press(button(tree, 'Start in Sysnode'));
+  await settle();
+  assert.deepEqual(f.openedUrls, ['https://sysnode.info/nodes?setup=register']);
+  press(button(f.render(), 'Copy Sysnode setup link'));
+  await settle();
+  assert.deepEqual(f.clipboard, ['https://sysnode.info/nodes?setup=register']);
+  assert.match(text(f.render()), /setup link copied/);
+  assert.equal(f.calls.prepare.length, 0);
+  assert.equal(f.calls.writes, 0);
+  f.dispose();
+});
+
+test('does not turn a custom Sentry data service into a registration link', async () => {
+  const f = fixture({ initial: { ...empty, network: 'mainnet', serviceUrl: 'https://nodes.example' } });
+  const tree = await ready(f);
+  assert.match(text(tree), /Connect Pali mobile in Sysnode using WalletConnect/);
+  assert.equal(all(tree).some(el => el.props.title === 'Copy Sysnode setup link' || el.props.title === 'Start in Sysnode'), false);
+  assert.deepEqual(f.clipboard, []);
+  f.dispose();
+});
+
+test('cold withdrawal shows the exact payout and requires a stop confirmation, never removing protection',async()=>{
+  const sent:string[]=[];
+  const snapshot = {...empty,canWithdraw:true as const,collateral:[reservation],linkedNodes:[node]};
+  const txid='34'.repeat(32);
+  const f=fixture({initial:snapshot,withdraw:{
+    async prepare(value){assert.deepEqual(value,reservation);return {id:'one',proTxHash:node.proTxHash,txid,recipient:'tsys1zpayment',network:'testnet',amountSatoshis:'9999999998042',feeSatoshis:'1958',resubmit:false};},
+    async confirm(id,accepted){assert.equal(accepted,true);sent.push(id);return {txid,state:'unknown'};}
+  }});
+  let tree=await ready(f);
+  press(button(tree,'Withdraw collateral'));await settle();tree=f.render();
+  assert.match(text(tree),/99999\.99998042 TSYS/);
+  assert.match(text(tree),/0\.00001958 TSYS/);
+  assert.match(text(tree),/tsys1zpayment/);
+  assert.equal(button(tree,'Send to my wallet').props.disabled,true);
+  find(tree,'Switch','accessibilityLabel','Allow collateral spending').props.onValueChange(true);
+  press(button(f.render(),'Send to my wallet'));await settle();tree=f.render();
+  assert.match(text(tree),/No confirmation yet/);
+  assert.deepEqual(sent,['one']);assert.equal(f.calls.release.length,0);
 });

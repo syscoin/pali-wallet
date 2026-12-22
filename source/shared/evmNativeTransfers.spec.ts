@@ -56,6 +56,9 @@ it.each([
     const api = 'https://explorer-zk.' + domain + '/api';
     const url = buildAccountHistoryUrl(api, owner, 'txlist', 2);
     expect(url.searchParams.get('frame_transfers')).toBe('1');
+    expect(url.searchParams.get('frame_candidates')).toBe(
+      chain === 5757 ? '1' : null
+    );
     expect(url.searchParams.get('page')).toBe('2');
     for (const action of ['tokentx', 'pendingtxlist'])
       expect(
@@ -308,6 +311,54 @@ it.each([5757, 57057])(
   }
 );
 
+it('binds a paged token to the successful Frame on the same chain and block', () => {
+  const body = mapEvmAccountTransaction(
+    { ...frame, nativeTransfers: [] },
+    5757,
+    owner
+  );
+  const token = {
+    ...frame,
+    ...transfer,
+    contractAddress: outer,
+    type: undefined,
+  };
+  const placeholder = (event = token, chainId = 5757) =>
+    mergeEvmExplorerTransactions([], [event], chainId, true)[0] as any;
+  const join = (initial: any, next: any) =>
+    mergeEvmExplorerTransactions([initial], [], 5757, false, [next])[0];
+  const credit = placeholder();
+  const joined = join(body, credit);
+  expect(joined).toMatchObject({
+    ...body,
+    tokenSender: from,
+    tokenRecipient: owner,
+    tokenTransfer: credit.tokenTransfer,
+  });
+  expect(getEvmHistoryDirection(joined, owner)).toBe('received');
+  expect(join(credit, body)).toEqual(joined);
+  expect(join(body, { ...joined, confirmations: 99 })).toEqual(joined);
+  expect(join(body, { ...joined, tokenSender: undefined })).toBe(body);
+  expect(join(body, { ...joined, blockHash: frame.hash })).toBe(body);
+  expect(body.tokenTransfer).toBeUndefined();
+  expect(join(joined, placeholder({ ...token, value: '9' }))).toBe(joined);
+  for (const stale of [
+    placeholder({ ...token, blockHash: frame.hash }),
+    placeholder({ ...token, blockNumber: '4' }),
+    placeholder({ ...token, contractAddress: NATIVE_TRANSFER_EMITTER }),
+    placeholder(token, 57057),
+  ]) {
+    expect(join(body, stale)).toBe(body);
+    expect(join(stale, body)).toBe(body);
+  }
+  const failed = mapEvmAccountTransaction(
+    { ...frame, isError: '1' },
+    5757,
+    owner
+  );
+  expect(join(failed, credit)).toBe(failed);
+});
+
 it.each([5757, 57057])(
   'updates mixed Frame effects for the outer payer without a new block on %i',
   async (chainId) => {
@@ -351,3 +402,98 @@ it.each([5757, 57057])(
     }
   }
 );
+
+it('keeps an indexed failed Frame as a scoped lookup without crediting a payment', () => {
+  const row = {
+    ...frame,
+    isError: '1',
+    nativeTransfers: [],
+    nativeTransferCandidates: [transfer],
+  };
+  const tx = mapEvmAccountTransaction(row, 5757, owner);
+  expect(tx.frameCandidateFor).toBe(owner);
+  expect(tx.nativeTransferCandidates).toBeUndefined();
+  expect(tx.nativeTransfers).toEqual([]);
+  expect(getEvmHistoryDirection(tx, owner)).toBe('unknown');
+  expect(belongsToEvmHistoryAccount(tx, owner)).toBe(true);
+  expect(belongsToEvmHistoryAccount(tx, from)).toBe(false);
+  expect(belongsToEvmHistoryAccount(markEvmHistoryOrphaned(tx), owner)).toBe(
+    false
+  );
+  expect(
+    mapEvmAccountTransaction(row, 57057, owner).frameCandidateFor
+  ).toBeUndefined();
+  for (const overrides of [
+    { type: '2' },
+    { isError: '0' },
+    { blockHash: null },
+    { nativeTransferCandidates: [], frameCandidateFor: owner },
+    { nativeTransferCandidates: [{ ...transfer, to: outer }] },
+  ]) {
+    expect(
+      mapEvmAccountTransaction({ ...row, ...overrides }, 5757, owner)
+        .frameCandidateFor
+    ).toBeUndefined();
+  }
+});
+
+it('retains large account-only Frames without persisting a prefix or borrowing its amount', () => {
+  const events = Array.from({ length: 513 }, (_, index) => ({
+    ...transfer,
+    logIndex: String(index),
+  }));
+  const logs = events.map((_, index) => ({ ...receiptLog, index }));
+  const tx = mapEvmAccountTransaction(
+    { ...frame, nativeTransfers: events },
+    5757,
+    owner
+  );
+  expect(tx.frameCandidateFor).toBe(owner);
+  expect(tx.nativeTransfers).toBeUndefined();
+  expect(belongsToEvmHistoryAccount(tx, owner)).toBe(true);
+  expect(belongsToEvmHistoryAccount(tx, from)).toBe(false);
+  expect(getEvmHistoryDirection(tx, owner)).toBe('unknown');
+  const verified = getEvmFrameTransfers(tx, owner, logs);
+  expect(verified.nativeTransfers.map((event) => event.logIndex)).toEqual(
+    logs.map((log) => log.index)
+  );
+  expect(
+    getEvmFrameTransfers(tx, owner, [
+      ...logs,
+      { ...receiptLog, index: 0, removed: true },
+    ]).nativeTransfers
+  ).toEqual([]);
+  const sparse = logs.map((log, index) =>
+    index === 512 ? log : { ...log, topics: [] }
+  );
+  expect(getEvmFrameTransfers(tx, owner, sparse).nativeTransfers).toEqual([
+    { ...transfer, logIndex: 512 },
+  ]);
+  expect(getEvmFrameTransfers(tx, owner, [...logs, ...logs])).toMatchObject({
+    incomplete: true,
+    nativeTransfers: [],
+    tokenTransfers: [],
+  });
+  const failed = mapEvmAccountTransaction(
+    {
+      ...frame,
+      isError: '1',
+      nativeTransfers: [],
+      nativeTransferCandidates: events,
+    },
+    5757,
+    owner
+  );
+  expect(belongsToEvmHistoryAccount(failed, owner)).toBe(true);
+  expect(failed.nativeTransfers).toEqual([]);
+  const corrected = mapEvmAccountTransaction(frame, 5757, owner);
+  expect(
+    selectEvmHistoryRepresentatives([corrected, tx])[0].nativeTransfers
+  ).toBeUndefined();
+  expect(
+    selectEvmHistoryRepresentatives([tx, corrected])[0].frameCandidateFor
+  ).toBeUndefined();
+  expect(belongsToEvmHistoryAccount(markEvmHistoryOrphaned(tx), owner)).toBe(
+    false
+  );
+});

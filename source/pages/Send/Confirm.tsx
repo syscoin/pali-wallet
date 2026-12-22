@@ -341,6 +341,13 @@ export const SendConfirm = () => {
 
   // Handle both normal navigation and restoration
   const basicTxValues = state?.tx;
+  const showSignatureBudget =
+    isBitcoinBased &&
+    isPaymentSigner &&
+    !basicTxValues?.token &&
+    basicTxValues?.mayUseCompactSignature === true &&
+    location.pathname === '/send/confirm' &&
+    location.state?.external !== true;
   const reviewedErc20Units = useMemo(() => {
     if (isBitcoinBased || !basicTxValues) return undefined;
     const { amount, token, tokenAmountUnits, transactionType } = basicTxValues;
@@ -2754,6 +2761,11 @@ export const SendConfirm = () => {
                       return renderFeeAmount(feeAmount);
                     })()}
                   </span>
+                  {showSignatureBudget && (
+                    <p className="mt-1 text-content-secondary">
+                      {t('send.p2mrFeeBudget')}
+                    </p>
+                  )}
                 </div>
                 {nativeFeeNeedsRefresh && !feeCalculationError && (
                   <button
@@ -3127,6 +3139,7 @@ export const SendConfirm = () => {
                       psbt={basicTxValues.psbt}
                       reviewOnly={!showAdvancedDetails}
                       transaction={basicTxValues}
+                      showRequestedRate={showSignatureBudget}
                       showTechnicalDetails={true}
                       showTransactionOptions={true}
                     />

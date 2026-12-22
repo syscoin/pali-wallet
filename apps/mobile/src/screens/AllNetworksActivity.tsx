@@ -16,8 +16,9 @@ import { activityAssetIcon } from '../activity/assetIcon';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
 
 export type AccountActivityAction = 'cancel' | 'cancel-saved' | 'speed-up';
-export function AllNetworksActivity({ controller, accountLabel, navigation, onAction, initialTarget, onInitialTargetOpened }: {
+export function AllNetworksActivity({ controller, accountLabel, frameHistory, navigation, onAction, initialTarget, onInitialTargetOpened }: {
   controller: AccountActivityController;
+  frameHistory?: { networkId: string; entry: React.ReactNode };
   accountLabel: string;
   navigation?: ShellLeafNavigation;
   onAction?(entry: AccountActivityRow, action: AccountActivityAction, hash: string, assertCurrent: () => void, reference?: SmartAccountCancellationRequest): Promise<void>;
@@ -162,7 +163,9 @@ export function AllNetworksActivity({ controller, accountLabel, navigation, onAc
         check();
       })} />
       <IconButton label={t('mobile.activityViews.nativeActivity.activityOptions')} icon="settings" selected={sheet === 'options'} onPress={() => openSheet('options')} />
-    </View>} /></View>
+    </View>} />
+      {frameHistory && (snapshot.filter === 'all' || snapshot.filter === frameHistory.networkId) && frameHistory.entry}
+    </View>
     <FlatList ref={list} testID="account-activity-list" data={snapshot.rows} keyExtractor={entry => entry.key} contentContainerStyle={s.content}
       scrollEventThrottle={16} onScroll={event => { if (!scrollPosition.current.restore) scrollPosition.current.offset = event.nativeEvent.contentOffset.y; }}
       onLayout={restoreScroll} onContentSizeChange={(_width, height) => { scrollPosition.current.height = height; restoreScroll(); }}

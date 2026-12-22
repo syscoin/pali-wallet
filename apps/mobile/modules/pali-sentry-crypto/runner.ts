@@ -104,9 +104,7 @@ export async function runSentryJob<T extends SentryCryptoResult>(
         revoke(new Error('SENTRY_EXECUTION_CANCELLED'));
       }
     }, 250);
-    const simulatorShake = native.isIosSimulator === true &&
-      (job.type === 'sign' || job.type === 'signManagement') && job.key.scheme === 'slh-dsa-shake-128s';
-    timer = setTimeout(() => revoke(nativeExecutionError('SENTRY_EXECUTION_CANCELLED', { nativeExecutionCode: sdkStarted ? 'sdk-job-timeout' : 'job-timeout' })), simulatorShake ? 240000 : 120000);
+    timer = setTimeout(() => revoke(nativeExecutionError('SENTRY_EXECUTION_CANCELLED', { nativeExecutionCode: sdkStarted ? 'sdk-job-timeout' : 'job-timeout' })), 120000);
     check();
     const pending = context.runSentry(id, JSON.stringify({ version: 1, kind: 'sentry', job })).catch(error => {
       throw nativeBridgeExecutionError('SENTRY_EXECUTION_FAILED', error);
@@ -140,7 +138,11 @@ export async function runSentryJob<T extends SentryCryptoResult>(
       }
     } catch (error) {
       retirementFailed = true;
-      throw nativeBridgeExecutionError('SENTRY_EXECUTION_UNAVAILABLE', error);
+      throw recordNativeExecutionTiming(
+        nativeBridgeExecutionError('SENTRY_EXECUTION_UNAVAILABLE', error),
+        nativeStartedAt,
+        sdkStartedAt
+      );
     } finally {
       active = false;
     }

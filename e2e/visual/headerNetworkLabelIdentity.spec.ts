@@ -7,12 +7,17 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   networkRequestKey,
   observedHistoryCancellation,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -372,7 +377,7 @@ for (const scenario of [
   },
 ] as const) {
   test(`header network chooser retains readable exact identity for ${scenario.name}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -440,18 +445,12 @@ for (const scenario of [
       { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
     );
     const owner = fixture.evmAddresses[0];
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      for (const endpoint of [
-        'https://explorer.tanenbaum.io/api',
-        'https://explorer.syscoin.org/api',
-        'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
-      ]) {
-        const url = new URL(endpoint);
-        url.searchParams.set('module', 'account');
-        url.searchParams.set('action', action);
-        url.searchParams.set('address', owner);
-        if (action === 'txlist' || action === 'tokentx')
-          url.searchParams.set('sort', 'desc');
+    for (const endpoint of [
+      'https://explorer.tanenbaum.io/api',
+      'https://explorer.syscoin.org/api',
+      'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
+    ]) {
+      for (const { action, url } of initialAccountReads(endpoint, owner)) {
         addRead(url.href, {
           status: action === 'tokenlist' ? '1' : '0',
           message: action === 'tokenlist' ? 'OK' : 'No transactions found',
@@ -576,6 +575,7 @@ for (const scenario of [
         owner
       );
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (
           isOfflineWalletReleaseAbort(request, releasePage) ||
           canceledHistory(request)
@@ -727,6 +727,7 @@ for (const scenario of [
               observations.workerIdentity = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.switchNetwork('Syscoin NEVM', 'EVM');

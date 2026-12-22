@@ -12,12 +12,14 @@ import {
 
 import type {
   PaymentNetwork,
+  PaymentWindowSnapshot,
   ReadCompactBalance,
 } from '../../../../shared/p2mrPaymentAddress';
 
 export type AssetReadOwner = Readonly<{
   assertCurrent(): void;
   identityContext?: string;
+  paymentBalance?: PaymentWindowSnapshot;
   readCompactBalance?: ReadCompactBalance;
   signal: AbortSignal;
   utxoPaymentNetwork?: PaymentNetwork;

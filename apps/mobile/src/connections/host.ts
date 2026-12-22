@@ -63,6 +63,7 @@ export type NativeConnectionAccount = Readonly<{
 export type NativeConnectionSigningHost = Readonly<{
   repository: NativeConnectionRepository;
   calls: NativeConnectionRepository['calls'];
+  nevmFrame?: import('./nevmFrames.ts').NativeFrameHost;
   walletBindingId: string;
   /** Stable wallet/runtime lifetime, deliberately independent of lock state. */
   assertOwner(): void;

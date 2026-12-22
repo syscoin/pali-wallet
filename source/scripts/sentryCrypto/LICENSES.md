@@ -1,6 +1,13 @@
-## P2MR payment signer
+## SHRINCS signer and verifier
 
-The packaged payment worker uses FIPS 205 SLH-DSA-SHAKE-128s from Syscoin Core commit cd0b6408ebd7ce6d9eb984f89fb8945273a17306. Core pins pq-code-package/slhdsa-c commit 174c02e42257f95c210963272877c49dbb50070f. Markku-Juhani O. Saarinen originally wrote the implementation and donated it to the project. The build script selects SHAKE-128s and fixes the Syscoin payment context.
+The worker in `scripts/shrincs-dev/worker.rs` uses
+[AppliedPQC/shrincs-rs at 0ba917d](https://github.com/AppliedPQC/shrincs-rs/tree/0ba917d9f0a9989d033d9fc2a31b97de9e1de35f)
+([CC0-1.0](https://github.com/AppliedPQC/shrincs-rs/blob/0ba917d9f0a9989d033d9fc2a31b97de9e1de35f/LICENSE)).
+The build applies `grind-padding.patch` and `sha256-prefix-cache.patch` before compiling.
+
+## Retired P2MR payment signer
+
+The retired payment worker used FIPS 205 SLH-DSA-SHAKE-128s from Syscoin Core commit cd0b6408ebd7ce6d9eb984f89fb8945273a17306. Core pins pq-code-package/slhdsa-c commit 174c02e42257f95c210963272877c49dbb50070f. Markku-Juhani O. Saarinen originally wrote the implementation and donated it to the project. Its build selected SHAKE-128s and fixed the Syscoin payment context.
 
 MIT license
 -----------

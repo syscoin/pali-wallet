@@ -34,22 +34,33 @@ export function needsVisibleEvmPlacementCheck(
 
 const orphanedPlacement = Symbol('orphanedPlacement');
 const incompleteHistory = Symbol('incompleteHistory');
-const explorerHasMore = Symbol('explorerHasMore');
+const explorerPage = Symbol('explorerPage');
+export type EvmExplorerPage = {
+  displaced?: readonly string[];
+  hasMore: boolean;
+};
 
 export const markEvmExplorerHasMore = <T>(
   transactions: T[],
-  hasMore: boolean
+  hasMore: boolean,
+  displaced?: readonly string[]
 ): T[] =>
-  Object.defineProperty(transactions, explorerHasMore, { value: hasMore });
+  Object.defineProperty(transactions, explorerPage, {
+    value: { hasMore, displaced },
+  });
+
+export const getEvmExplorerPage = (
+  transactions: unknown
+): EvmExplorerPage | undefined =>
+  Array.isArray(transactions)
+    ? (transactions as unknown[] & { [explorerPage]?: EvmExplorerPage })[
+        explorerPage
+      ]
+    : undefined;
 
 export const getEvmExplorerHasMore = (
   transactions: unknown
-): boolean | undefined =>
-  Array.isArray(transactions)
-    ? (transactions as unknown[] & { [explorerHasMore]?: boolean })[
-        explorerHasMore
-      ]
-    : undefined;
+): boolean | undefined => getEvmExplorerPage(transactions)?.hasMore;
 
 export const markEvmHistoryIncomplete = <T>(transactions: T[]): T[] =>
   Object.defineProperty(transactions, incompleteHistory, { value: true });
@@ -100,6 +111,7 @@ export const markEvmHistoryOrphaned = <
 ) => ({
   ...transaction,
   nativeTransfers: undefined,
+  frameCandidateFor: undefined,
   blockNumber: null,
   blockHash: null,
   confirmations: 0,
@@ -279,7 +291,7 @@ export function displacedNativePayment(
   owner: string
 ) {
   if (
-    !previous.nativeTransfers?.length ||
+    (!previous.nativeTransfers?.length && !previous.frameCandidateFor) ||
     previous.historySource !==
       EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction ||
     !isSuccessfulFramePayment(previous) ||
@@ -329,23 +341,33 @@ export function displacedNativePayment(
   );
 }
 
+// Indexed hints can be saved for every transaction on a page. A single
+// transient receipt may contain many more logs, including unrelated events.
+const MAX_INDEXED_FRAME_TRANSFERS = 512;
+export const MAX_FRAME_RECEIPT_LOGS = 1024;
+
 export type EvmReceiptTokenTransfer = EvmNativeTransfer &
   Readonly<{ contractAddress: string }>;
-type FrameTransfer = EvmNativeTransfer & Readonly<{ contractAddress?: string }>;
+export type FrameTransfer = EvmNativeTransfer &
+  Readonly<{ contractAddress?: string }>;
 
 /** An empty provider receipt supersedes all indexed hints. Distinct positions
  * can represent equal payments. The outer fee payer may not be a participant. */
 function readFrameTransfers(
   tx: NativePlacement & { nativeTransfers?: unknown },
   owner: string,
-  logs?: readonly unknown[]
-): readonly FrameTransfer[] {
+  logs?: readonly unknown[],
+  partial: boolean | 'candidate' = false
+): readonly FrameTransfer[] | null {
+  if (logs && logs.length > MAX_FRAME_RECEIPT_LOGS) return null;
   const input = logs === undefined ? tx.nativeTransfers : logs;
   if (
     !Array.isArray(input) ||
     !input.length ||
-    input.length > 512 ||
-    !isSuccessfulFramePayment(tx) ||
+    !isZkSysHistoryFrame(tx) ||
+    !isMinedPlacement(tx) ||
+    mapExplorerReceiptStatus(tx).isError !== (partial ? '1' : '0') ||
+    (partial === true && !logs) ||
     !evmAddress.test(owner)
   )
     return [];
@@ -413,6 +435,9 @@ function readFrameTransfers(
       (from !== target && to !== target)
     )
       continue;
+    // An oversized, byte-bounded explorer page still identifies a lookup to try.
+    // Stop at the first matching hint without saving or crediting a prefix.
+    if (!logs && input.length > MAX_INDEXED_FRAME_TRANSFERS) return null;
     const previous = kept.get(logIndex);
     if (
       previous &&
@@ -438,16 +463,19 @@ function readFrameTransfers(
 export function getEvmFrameTransfers(
   tx: NativePlacement & { nativeTransfers?: unknown },
   owner: string,
-  logs?: readonly unknown[]
+  logs?: readonly unknown[],
+  partial = false
 ) {
   const nativeTransfers: EvmNativeTransfer[] = [];
   const tokenTransfers: EvmReceiptTokenTransfer[] = [];
-  for (const row of readFrameTransfers(tx, owner, logs)) {
+  const transfers = readFrameTransfers(tx, owner, logs, partial);
+  for (const row of transfers ?? []) {
     if ('contractAddress' in row && row.contractAddress) {
       tokenTransfers.push({ ...row, contractAddress: row.contractAddress });
     } else nativeTransfers.push(row);
   }
   return {
+    incomplete: transfers === null,
     nativeTransfers: Object.freeze(nativeTransfers),
     tokenTransfers: Object.freeze(tokenTransfers),
   };
@@ -465,14 +493,38 @@ export function mapEvmAccountTransaction(
       { ...tx, nativeTransfers: item.nativeTransfers },
       owner
     );
-    if (
+    if (nativeTransfers === null) tx.frameCandidateFor = owner.toLowerCase();
+    else if (
       nativeTransfers.length ||
       (Array.isArray(item.nativeTransfers) && item.nativeTransfers.length === 0)
     )
       tx.nativeTransfers = nativeTransfers;
   }
+  // A failed Frame can contain completed transfers. Keep only the lookup
+  // scope until the provider confirms the individual execution results.
+  if (chainId === CHAIN_IDS.ZKSYS_MAINNET && item.nativeTransferCandidates) {
+    const candidates = readFrameTransfers(
+      { ...tx, nativeTransfers: item.nativeTransferCandidates },
+      owner,
+      undefined,
+      'candidate'
+    );
+    if (candidates === null || candidates.length)
+      tx.frameCandidateFor = owner.toLowerCase();
+  }
   return tx;
 }
+
+const explorerTokenFields = (event: any, chainId: number) => ({
+  chainId,
+  contractAddress: event.contractAddress,
+  recipient: event.to,
+  value: event.tokenValue ?? event.value,
+  decimals: event.tokenDecimal,
+  symbol: event.tokenSymbol,
+  tokenId: event.tokenID ?? event.tokenId,
+  tokenStandard: event.tokenType ?? event.tokenStandard,
+});
 
 export const mapEvmExplorerTokenTransfer = (event: any, chainId: number) => ({
   ...mapEvmExplorerTransaction(
@@ -482,16 +534,7 @@ export const mapEvmExplorerTokenTransfer = (event: any, chainId: number) => ({
     EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
   ),
   tokenRecipient: event.to,
-  tokenTransfer: {
-    chainId,
-    contractAddress: event.contractAddress,
-    recipient: event.to,
-    value: event.tokenValue ?? event.value,
-    decimals: event.tokenDecimal,
-    symbol: event.tokenSymbol,
-    tokenId: event.tokenID ?? event.tokenId,
-    tokenStandard: event.tokenType ?? event.tokenStandard,
-  },
+  tokenTransfer: explorerTokenFields(event, chainId),
 });
 
 /** Recognize explicit empty account-history envelopes without hiding API errors. */
@@ -539,13 +582,50 @@ const evmHistorySourcePriority = (tx: any): number => {
   return 2;
 };
 
+// A Frame may pay SYS and move a token in opposite directions. Preserve
+// the outer fee payer and attach only events from the same inclusion.
+function withFrameToken<T extends NativePlacement>(
+  frame: T,
+  event: NativePlacement & { from?: string },
+  transfer: ReturnType<typeof explorerTokenFields> | undefined,
+  chainId: number,
+  sender = event.from
+): T {
+  if (
+    !isSuccessfulFramePayment(frame) ||
+    frame.chainId !== chainId ||
+    transfer?.chainId !== chainId ||
+    Number(event.blockNumber) !== Number(frame.blockNumber) ||
+    (event.blockHash &&
+      String(event.blockHash).toLowerCase() !==
+        frame.blockHash.toLowerCase()) ||
+    !evmAddress.test(sender || '') ||
+    !evmAddress.test(transfer.recipient) ||
+    !evmAddress.test(transfer.contractAddress) ||
+    transfer.contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER
+  )
+    return frame;
+  return {
+    ...frame,
+    tokenRecipient: transfer.recipient,
+    tokenSender: sender,
+    tokenTransfer: transfer,
+  };
+}
+
 /** Merge normalized display rows; never use source priority for signing authority. */
 function mergeNormalizedEvmHistory<
-  T extends { hash: string; timestamp?: number }
->(base: readonly T[], additional: readonly T[]): T[] {
+  T extends NativePlacement & {
+    from?: string;
+    hash: string;
+    historySource?: unknown;
+    tokenSender?: string;
+    tokenTransfer?: ReturnType<typeof explorerTokenFields>;
+    txid?: string;
+  }
+>(base: readonly T[], additional: readonly T[], chainId: number): T[] {
   const byHash = new Map<string, T>();
-  const key = (tx: T) =>
-    String(tx.hash || (tx as any).txid || '').toLowerCase();
+  const key = (tx: T) => String(tx.hash || tx.txid || '').toLowerCase();
 
   for (const tx of base) {
     const hash = key(tx);
@@ -557,11 +637,38 @@ function mergeNormalizedEvmHistory<
     const existing = byHash.get(hash);
     // Real explorer bodies replace local summaries and token placeholders.
     // Equal-priority rows retain the established initial-page precedence.
-    if (
-      !existing ||
-      evmHistorySourcePriority(tx) > evmHistorySourcePriority(existing)
-    )
+    if (!existing) {
       byHash.set(hash, tx);
+      continue;
+    }
+    const replace =
+      evmHistorySourcePriority(tx) > evmHistorySourcePriority(existing);
+    const body = replace ? tx : existing;
+    const token = replace ? existing : tx;
+    // A re-read can already carry a joined event. Its outer payer isn't
+    // necessarily the token sender, so never infer one from the other.
+    const sender =
+      token.historySource ===
+      EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
+        ? token.from
+        : token.historySource ===
+            EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction &&
+          token.tokenSender &&
+          isSuccessfulFramePayment(token)
+        ? token.tokenSender
+        : undefined;
+    if (
+      sender &&
+      token.chainId === chainId &&
+      body.historySource ===
+        EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction &&
+      !body.tokenTransfer
+    )
+      byHash.set(
+        hash,
+        withFrameToken(body, token, token.tokenTransfer, chainId, sender)
+      );
+    else if (replace) byHash.set(hash, tx);
   }
   return Array.from(byHash.values());
 }
@@ -577,7 +684,7 @@ export function mergeEvmExplorerTransactions<
   additionalBase?: readonly T[]
 ): T[] {
   const baseRows = additionalBase
-    ? mergeNormalizedEvmHistory(base, additionalBase)
+    ? mergeNormalizedEvmHistory(base, additionalBase, chainId)
     : base;
   const byHash = new Map<string, any>();
   for (const event of tokenEvents) {
@@ -589,30 +696,13 @@ export function mergeEvmExplorerTransactions<
   const merged = baseRows.map((tx) => {
     const event = byHash.get(String(tx.hash || '').toLowerCase());
     if (!event) return tx;
-    // A Frame may pay SYS and move a token in opposite directions. Preserve
-    // the outer fee payer and attach only events from the same inclusion.
-    const frame = tx as T & NativePlacement;
-    if (isZkSysHistoryFrame(frame)) {
-      if (
-        !isSuccessfulFramePayment(frame) ||
-        Number(event.blockNumber) !== Number(frame.blockNumber) ||
-        (event.blockHash &&
-          String(event.blockHash).toLowerCase() !==
-            frame.blockHash.toLowerCase()) ||
-        !evmAddress.test(event.from) ||
-        !evmAddress.test(event.to) ||
-        !evmAddress.test(event.contractAddress) ||
-        event.contractAddress.toLowerCase() === NATIVE_TRANSFER_EMITTER
-      )
-        return tx;
-      return {
-        ...tx,
-        tokenRecipient: event.to,
-        tokenSender: event.from,
-        tokenTransfer: mapEvmExplorerTokenTransfer(event, chainId)
-          .tokenTransfer,
-      };
-    }
+    if (isZkSysHistoryFrame(tx as NativePlacement))
+      return withFrameToken(
+        tx,
+        event,
+        explorerTokenFields(event, chainId),
+        chainId
+      );
     return annotateBase ? { ...tx, tokenRecipient: event.to } : tx;
   });
   const seen = new Set(baseRows.map((tx) => String(tx.hash).toLowerCase()));
@@ -678,7 +768,8 @@ export function getEvmHistoryDirection(
     : 'unknown';
 }
 export function belongsToEvmHistoryAccount(
-  tx: {
+  tx: NativePlacement & {
+    frameCandidateFor?: string;
     from?: string | null;
     nativeTransfers?: readonly EvmNativeTransfer[];
     smartAccountExecutionFrom?: string;
@@ -689,6 +780,12 @@ export function belongsToEvmHistoryAccount(
 ): boolean {
   return (
     getEvmHistoryDirection(tx, owner) !== 'unknown' ||
+    (tx.frameCandidateFor === owner.toLowerCase() &&
+      (isSuccessfulFramePayment(tx) ||
+        (tx.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
+          isZkSysHistoryFrame(tx) &&
+          isMinedPlacement(tx) &&
+          mapExplorerReceiptStatus(tx).isError === '1'))) ||
     tx.tokenRecipient?.toLowerCase() === owner.toLowerCase() ||
     tx.smartAccountExecutionFrom?.toLowerCase?.() === owner.toLowerCase()
   );
@@ -789,12 +886,15 @@ export const selectEvmHistoryRepresentatives = <
       // Timestamps belong to a hash, not the nonce shared by its replacements.
       if (existing && sameTransaction) {
         if (
-          existing.nativeTransfers?.length &&
+          (existing.nativeTransfers?.length || existing.frameCandidateFor) &&
+          !tx.frameCandidateFor &&
           tx.nativeTransfers === undefined &&
           existing.blockHash === tx.blockHash &&
+          isSuccessfulFramePayment(existing) &&
           isSuccessfulFramePayment(tx)
         ) {
           mergedTx.nativeTransfers = existing.nativeTransfers;
+          mergedTx.frameCandidateFor = existing.frameCandidateFor;
         }
         const TSTAMP_PROP = 'timestamp' as string;
         const BLOCKTIME_PROP = 'blockTime' as string;
@@ -843,8 +943,14 @@ export const selectEvmHistoryRepresentatives = <
           if (mergedTx.success !== undefined) mergedTx.success = !failed;
           if (mergedTx.status !== undefined)
             mergedTx.status = failed ? 'failed' : 'success';
-          if (failed || tx.nativeTransfers !== undefined)
+          if (
+            failed ||
+            tx.frameCandidateFor ||
+            tx.nativeTransfers !== undefined
+          ) {
             mergedTx.nativeTransfers = failed ? undefined : tx.nativeTransfers;
+            mergedTx.frameCandidateFor = tx.frameCandidateFor;
+          }
           if (failed || tx.tokenTransfer) {
             mergedTx.tokenSender = failed ? undefined : tx.tokenSender;
             mergedTx.tokenRecipient = failed ? undefined : tx.tokenRecipient;

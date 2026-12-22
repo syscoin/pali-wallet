@@ -12,6 +12,8 @@ export type DappGrant = {
   chain: INetwork['kind'];
   chainId: number;
   date: number;
+  /** WalletConnect namespaces are durable and commit to the displayed sender. */
+  frameAccount?: Readonly<{ genesis: string; owner: string; sender: string }>;
   host: string;
   logo?: string;
   utxoAccount?: { slip44: number; xpub: string };
@@ -28,6 +30,13 @@ export const dappGrantIdentity = (grant: DappGrant): string =>
     grant.chainId,
     grant.utxoAccount?.slip44,
     grant.utxoAccount?.xpub,
+    ...(grant.frameAccount
+      ? [
+          grant.frameAccount.owner,
+          grant.frameAccount.sender,
+          grant.frameAccount.genesis,
+        ]
+      : []),
   ]);
 
 export type DappRevocationOptions = Readonly<{

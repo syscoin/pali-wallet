@@ -12,6 +12,7 @@ const budget = {
   external: 1600000,
   // Include the worker's synchronous imports and all warm chunks.
   background: 4200000,
+  walletCore: 1500000,
   contentScript: 16000,
   // The isolated device page loads only when a Ledger operation is requested.
   ledgerHost: 2650000,
@@ -56,6 +57,7 @@ const core = path.join(directory, 'js/wallet-core.bundle.js');
 const scripts = {
   app: pageScripts('app'),
   external: pageScripts('external'),
+  walletCore: [core],
   background: [
     base,
     state,

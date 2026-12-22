@@ -70,10 +70,7 @@ function capture(job: SentryCryptoJob): SentryCryptoJob {
   return captured;
 }
 
-/**
- * Execute the shared SDK dispatcher. SHAKE signing needs an independently
- * qualified off-thread executor: the native import validator is not a signer.
- */
+/** Keep SHRINCS operations inside the isolated worker, including pre-activation preparation. */
 export function createSentryCryptoExecutor(
   load: () => Promise<RunSentryCrypto>,
   isolated: RunSentryCrypto | null
@@ -94,15 +91,17 @@ export function createSentryCryptoExecutor(
     try {
       job = capture(input);
       const needsIsolation =
+        job.type === 'verifyColdCollateral' ||
         job.type === 'signGuardianFrame' ||
-        (job.type === 'signPayment' || job.type === 'deriveRegtestShrincsPayment' || job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment') || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
-        (job.type === 'import' && (job.scheme === 'slh-dsa-shake-128s' || job.scheme === 'shrincs-sha256')) ||
-        ('key' in job && (job.key.scheme === 'slh-dsa-shake-128s' || job.key.scheme === 'shrincs-sha256')) ||
+        job.type === 'deriveFourShrincsPaymentKeys' ||
+        (job.type === 'deriveRegtestShrincsPayment' || job.type === 'signRegtestShrincsPayment' || job.type === 'verifyRegtestShrincsPayment') || job.type === 'deriveOwner' || job.type === 'importOwnerMaster' ||
+        (job.type === 'import' && job.scheme === 'shrincs-sha256') ||
+        ('key' in job && job.key.scheme === 'shrincs-sha256') ||
         ('context' in job && job.context.chain.era === 'pq-v4');
       let execute: RunSentryCrypto;
       if (needsIsolation) {
         if (isolated === null)
-          throw new Error('SENTRY_SHAKE_EXECUTION_UNAVAILABLE');
+          throw new Error('SENTRY_SHRINCS_EXECUTION_UNAVAILABLE');
         execute = isolated;
       } else {
         execution ??= load();
@@ -127,11 +126,11 @@ export function createSentryCryptoExecutor(
         if (
           'authorizations' in review &&
           review.authorizations.some(
-            (auth) => auth.scheme === 'slh-dsa-shake-128s' || auth.scheme === 'shrincs-sha256'
+            (auth) => auth.scheme === 'shrincs-sha256'
           )
         ) {
           if (isolated === null)
-            throw new Error('SENTRY_SHAKE_EXECUTION_UNAVAILABLE');
+            throw new Error('SENTRY_SHRINCS_EXECUTION_UNAVAILABLE');
           execute = isolated;
         }
       }
@@ -144,7 +143,7 @@ export function createSentryCryptoExecutor(
       check();
       if (
         error instanceof Error &&
-        error.message === 'SENTRY_SHAKE_EXECUTION_UNAVAILABLE'
+        error.message === 'SENTRY_SHRINCS_EXECUTION_UNAVAILABLE'
       )
         throw error;
       throw nativeExecutionError('SENTRY_EXECUTION_FAILED', error);

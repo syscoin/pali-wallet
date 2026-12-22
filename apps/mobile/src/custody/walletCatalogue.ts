@@ -998,6 +998,7 @@ export class NativeWalletCatalogue {
               (account.address && updated.address !== account.address) ||
               parseUtxoPublicIdentifier(updated.xpub, utxo).address !== updated.address) return invalid();
           group.accounts[selected.type][selected.index] = { ...account, paymentProfile: updated.paymentProfile,
+            ...(assignPublicRoot && updated.paymentCommitment && { paymentCommitment: updated.paymentCommitment }),
             xpub: updated.xpub, address: updated.address, paymentWatchPages: updated.paymentWatchPages ?? [] };
         } else if (mutation.kind === 'select') {
           active = { ...active, accountId: mutation.id };

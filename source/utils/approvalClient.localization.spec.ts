@@ -46,7 +46,7 @@ describe.each(Object.keys(locales))('%s approval guidance', (lng) => {
     i18n.init({
       lng,
       resources,
-      initImmediate: false,
+      initAsync: false,
       fallbackLng: false,
       interpolation: { escapeValue: true },
     })
@@ -83,7 +83,7 @@ it('projects the same raw error using the current language, without storing a tr
   await i18n.init({
     lng: 'en',
     resources,
-    initImmediate: false,
+    initAsync: false,
     fallbackLng: false,
   });
   const [message, key] = guidance[0];

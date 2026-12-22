@@ -4,6 +4,7 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { installImportStatus } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import { createPendingNativeChain } from '../harness/pendingNativeChain';
@@ -167,6 +168,7 @@ test('clearing UTXO Activity removes a stale local pending row and reloads Block
     await wallet.step(
       'send once through normal synthetic signing',
       async () => {
+        await installImportStatus(wallet!.context);
         await wallet!.importSeedAndCreatePassword();
         await wallet!.restoreLegacyTestnet(chain.fixture.userAddress);
         await wallet!.ensureOnHome();

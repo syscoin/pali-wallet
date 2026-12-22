@@ -288,7 +288,8 @@ async function ios() {
         }
       };
       await stage('readiness-create', () => prepareIosSimulator(run, device, runtime.identifier,
-        (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-create-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`)));
+        (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-create-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`),
+        { hostedImport: Boolean(prebooted) }));
       const httpCreate = httpCompanion ? await httpCompanion.begin('create', scenario) : '';
       await stage('launch-create', () => {
         try {
@@ -352,7 +353,8 @@ async function ios() {
         )
       );
       await stage('readiness-restart', () => prepareIosSimulator(run, device, runtime.identifier,
-        (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-restart-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`)));
+        (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-restart-readiness.json`), `${JSON.stringify(evidence, null, 2)}\n`),
+        { hostedImport: Boolean(prebooted) }));
       const httpRestart = httpCompanion ? await httpCompanion.begin('restart', scenario) : '';
       await stage('launch-restart', () => launchIos(run, device, `pali-wallet-qualification://run?phase=restart&scenario=${scenario}&address=${created.address}${httpRestart}`,
         (evidence) => fs.writeFileSync(path.join(output, `ios-${scenario}-restart-launch.json`), `${JSON.stringify(evidence, null, 2)}\n`)));

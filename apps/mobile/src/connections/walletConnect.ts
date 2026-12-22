@@ -1,11 +1,11 @@
 import {
   assertJsonWorkBudget,
-  assertPublicResponseBudget,
   assertProviderRequestBudget,
   DAPP_REQUEST_LIMITS,
+  DAPP_RESPONSE_LIMITS,
+  measureJsonWorkBudget,
 } from '../../../../source/utils/requestPayloadBudget.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
-import { CONNECTION_RECORD_LIMITS } from '../storage/connectionRecordKey.ts';
 import type {
   NativeConnectionBinding,
   NativeConnectionRepository,
@@ -209,7 +209,8 @@ const HEX = /^[0-9a-f]{64}$/;
 const MAX_PENDING_EVENTS = DAPP_REQUEST_LIMITS.pendingRequests;
 const MAX_REQUESTS_PER_PEER = DAPP_REQUEST_LIMITS.requestsPerOrigin;
 const MAX_PENDING_REQUEST_BYTES = 4 * DAPP_REQUEST_LIMITS.bytes;
-const MAX_SEEN_REQUEST_IDS = CONNECTION_RECORD_LIMITS.nodes;
+// The response history's node allowance must not expand replay tracking.
+const MAX_SEEN_REQUEST_IDS = 100_000;
 const DISCONNECT_REASON = Object.freeze({
   code: 6000,
   message: 'User disconnected',
@@ -329,6 +330,20 @@ function namespaces(value: unknown): WalletConnectNamespaces {
   }
   return Object.freeze(data) as WalletConnectNamespaces;
 }
+// Keep the wire session intact. WalletConnect can return the same grants in
+// another order between opening a request and handing off its response.
+function sessionSnapshot(current: WalletConnectSession): string {
+  const grants = Object.keys(current.namespaces).sort().map(name => {
+    const scope = current.namespaces[name]!;
+    return [name, Object.keys(scope).sort().map(field => {
+      const value = (scope as Record<string, unknown>)[field];
+      return [field, ['accounts', 'methods', 'events', 'chains'].includes(field) && Array.isArray(value)
+        ? [...value].sort() : value];
+    })];
+  });
+  return JSON.stringify({ ...current, namespaces: grants });
+}
+
 function session(value: unknown): WalletConnectSession {
   const data = record(copy(value));
   const peer = record(data.peer),
@@ -409,8 +424,8 @@ export async function openWalletConnectTransport(options: {
   const owned = <T>(promise: Promise<T>) => Promise.race([promise, aborted]);
   const listeners = new Map<EventName, (value: unknown) => void>();
   const proposals = new Map<number, WalletConnectProposal>();
-  const requests = new Map<string, Readonly<{ serialized: string; wire: WalletConnectRequest; session: string; history: unknown }>>();
-  const dispatchedRequests = new Set<string>();
+  const requests = new Map<string, Readonly<{ bytes: number; serialized: string; wire: WalletConnectRequest; session: string; history: unknown }>>();
+  const dispatchedRequests = new Map<string, 'sending' | 'expired' | 'uncertain'>();
   const preparedAccountAttempts = new WeakSet<WalletConnectRequest>();
   const updatingTopics = new Set<string>();
   // Core history is keyed globally by numeric id, including across topics. Never
@@ -427,7 +442,7 @@ export async function openWalletConnectTransport(options: {
     if (seenRequestIds.size >= MAX_SEEN_REQUEST_IDS) replayProofUnavailable = true;
     else seenRequestIds.add(id);
   };
-  let queuedEvents = 0;
+  let queuedEvents = 0, queuedBytes = 0, replyBytes = 0, pendingReplies = 0;
   let requestExpirySeconds: WalletConnectSdk['requestExpirySeconds'];
   const guard = (check = options.assertOwner) => {
     if (closed || options.signal.aborted) return fail();
@@ -443,11 +458,23 @@ export async function openWalletConnectTransport(options: {
       return fail();
     }
   };
+  let pendingStorage = 0;
   const storageCall = async <T>(operation: () => Promise<T>): Promise<T> => {
     guard();
-    const result = await operation();
-    guard();
-    return result;
+    // The SDK can issue storage operations before an event reaches dispatch.
+    // It may swallow write errors, so it cannot keep running after overflow.
+    if (pendingStorage >= MAX_PENDING_EVENTS) {
+      signalUnavailable();
+      return fail();
+    }
+    pendingStorage++;
+    try {
+      const result = await operation();
+      guard();
+      return result;
+    } finally {
+      pendingStorage--;
+    }
   };
   const protocolStorage: NativeConnectionRepository['transport'] =
     Object.freeze({
@@ -476,7 +503,10 @@ export async function openWalletConnectTransport(options: {
       void close().catch(() => undefined);
     }
   };
+  let resumePeerError: (() => void) | undefined;
   const cleanup = async () => {
+    resumePeerError?.();
+    resumePeerError = undefined;
     const failures: unknown[] = [];
     const attempt = async (operation: () => unknown) => {
       try {
@@ -596,13 +626,24 @@ export async function openWalletConnectTransport(options: {
     if (requests.get(key) !== admitted || dispatchedRequests.has(key) || admitted.wire.expiresAt <= Date.now()) return false;
     try {
       const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
-      return JSON.stringify(current) === admitted.session && pending.topic === binding.topic &&
+      return sessionSnapshot(current) === admitted.session && pending.topic === binding.topic &&
         JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
           verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
     } catch { return false; }
   };
   const retireRequest = (key: string, admitted: AdmittedRequest) => {
     if (requests.get(key) === admitted && !dispatchedRequests.has(key)) requests.delete(key);
+  };
+  const expireRequest = (key: string) => {
+    // Expiry retires authority immediately, but an SDK handoff still owns its
+    // slot until its final storage barrier settles.
+    const state = dispatchedRequests.get(key);
+    if (state === 'sending' || state === 'expired') {
+      dispatchedRequests.set(key, 'expired');
+      return;
+    }
+    requests.delete(key);
+    dispatchedRequests.delete(key);
   };
   const readProposal = (
     raw: unknown
@@ -632,28 +673,40 @@ export async function openWalletConnectTransport(options: {
     )
       return fail();
   };
-  const rejectPeerEvent = async (name: EventName, raw: unknown) => {
+  const rejecting = new Set<string>();
+  const rejectPeerEvent = async (name: EventName, rawId: unknown, rawTopic: unknown) => {
     if (closed) return;
     if (ownerOrStorageFailed()) {
       signalUnavailable();
       return;
     }
-    const field = (key: string) => {
-      if (!raw || typeof raw !== 'object') return undefined;
-      const descriptor = Object.getOwnPropertyDescriptor(raw, key);
-      return descriptor && 'value' in descriptor ? descriptor.value : undefined;
-    };
+    let reserved: string | undefined;
     try {
-      const id = checkedId(field('id'));
+      const id = checkedId(rawId);
       if (name === 'session_proposal') {
+        if (rejecting.size >= MAX_REQUESTS_PER_PEER) return;
+        const key = `proposal:${id}`;
+        if (proposals.has(id) || rejecting.has(key)) return;
         if (checkedId(record(client!.proposal.get(id)).id) !== id) return;
+        rejecting.add(key);
+        reserved = key;
         await client!.reject({
           id,
           reason: { code: -32602, message: 'Invalid connection proposal' },
         });
       } else if (name === 'session_request') {
-        const topic = checkedTopic(field('topic'));
+        const topic = checkedTopic(rawTopic), key = `${topic}:${id}`;
+        if (requests.has(key) || rejecting.has(key) || resumePeerError) return;
         if (record(client!.pendingRequest.get(id)).topic !== topic) return;
+        rejecting.add(key);
+        reserved = key;
+        // The SDK emits one active request across all peers. Keep its correlation
+        // outside eventTail until a refusal slot frees, or the entire queue stalls.
+        if (rejecting.size > MAX_REQUESTS_PER_PEER) {
+          await new Promise<void>(resolve => { resumePeerError = resolve; });
+          guard();
+          if (requests.has(key) || record(client!.pendingRequest.get(id)).topic !== topic) return;
+        }
         await client!.respond({
           topic,
           response: {
@@ -662,10 +715,16 @@ export async function openWalletConnectTransport(options: {
             error: { code: -32602, message: 'Invalid or unavailable request' },
           },
         });
-      }
+      } else return;
       await barrier();
     } catch {
       if (!closed && ownerOrStorageFailed()) signalUnavailable();
+    } finally {
+      if (reserved) {
+        rejecting.delete(reserved);
+        resumePeerError?.();
+        resumePeerError = undefined;
+      }
     }
   };
   const dispatch = (name: EventName, raw: unknown) => {
@@ -678,27 +737,43 @@ export async function openWalletConnectTransport(options: {
         rememberRequestId(id);
       } catch { replayProofUnavailable = true; }
     }
-    let data: Record<string, unknown>;
+    // There is no backpressure API on the SDK emitter. Never create an
+    // untracked reply when full, or silently lose a lifecycle transition.
+    if (queuedEvents >= MAX_PENDING_EVENTS) {
+      if (name !== 'session_request' && name !== 'session_proposal') signalUnavailable();
+      return;
+    }
+    let data: Record<string, unknown>, bytes = 0;
     try {
-      if (queuedEvents >= MAX_PENDING_EVENTS)
-        return void rejectPeerEvent(name, raw);
-      data = record(copy(raw, DAPP_REQUEST_LIMITS.bytes + 64 * 1024));
+      const available = MAX_PENDING_REQUEST_BYTES - queuedBytes;
+      bytes = measureJsonWorkBudget(raw, Math.min(available, DAPP_REQUEST_LIMITS.bytes + 64 * 1024));
+      data = record(JSON.parse(JSON.stringify(raw)));
     } catch {
-      return void rejectPeerEvent(name, raw);
+      // Only retain the correlation fields, never the rejected payload.
+      if (name !== 'session_request' && name !== 'session_proposal') return signalUnavailable();
+      try {
+        data = { id: checkedId(ownField(raw, 'id')) };
+        if (name === 'session_request') data.topic = checkedTopic(ownField(raw, 'topic'));
+      } catch { return; }
+      bytes = 0;
     }
     queuedEvents++;
+    queuedBytes += bytes;
+    const release = () => {
+      queuedEvents--;
+      queuedBytes -= bytes;
+    };
     eventTail = eventTail
       .then(async () => {
         if (closed) return;
+        if (!bytes) return fail();
         guard();
         await barrier();
         let event: WalletConnectTransportEvent;
         if (name === 'session_proposal') {
           const decoded = readProposal(data.params);
-          if (decoded.expiresAt !== null && decoded.expiresAt <= Date.now()) {
-            await rejectPeerEvent(name, raw);
-            return;
-          }
+          if (rejecting.has(`proposal:${decoded.id}`)) return;
+          if (decoded.expiresAt !== null && decoded.expiresAt <= Date.now()) return fail();
           const proposal = Object.freeze({
             ...decoded,
             verification: readVerification(
@@ -751,23 +826,20 @@ export async function openWalletConnectTransport(options: {
           );
           const key = `${current.binding.topic}:${id}`,
             serialized = JSON.stringify({ params: payload, verification });
-          if (requests.has(key)) return;
+          if (requests.has(key) || rejecting.has(key)) return;
           const peerRequests = [...requests.keys()].filter((key) =>
             key.startsWith(`${current.binding.topic}:`)
           ).length;
-          const totalBytes = [...requests.values()].reduce(
-            (total, value) => total + new TextEncoder().encode(value.serialized).length,
-            0
-          );
+          const requestBytes = new TextEncoder().encode(serialized).length;
+          const totalBytes = [...requests.values()].reduce((total, value) => total + value.bytes, 0);
           if (
             peerRequests >= MAX_REQUESTS_PER_PEER ||
             requests.size >= MAX_PENDING_EVENTS ||
-            totalBytes + new TextEncoder().encode(serialized).length >
-              MAX_PENDING_REQUEST_BYTES
+            totalBytes + requestBytes > MAX_PENDING_REQUEST_BYTES
           )
             return fail();
           const historical = await readHistory(current.binding.topic, id, options.assertOwner);
-          if (JSON.stringify(readSession(current.binding)) !== JSON.stringify(current)) return fail();
+          if (sessionSnapshot(readSession(current.binding)) !== sessionSnapshot(current)) return fail();
           const currentHistoryMatches = unresolvedHistoryMatches(historical, current.binding.topic, id, payload);
           const wire: WalletConnectRequest = Object.freeze({
               freshness: replayProofUnavailable || seenRequest || !currentHistoryMatches ||
@@ -784,7 +856,7 @@ export async function openWalletConnectTransport(options: {
                   : immutable(copy(request.params, DAPP_REQUEST_LIMITS.bytes)),
               verification,
             });
-          requests.set(key, Object.freeze({ serialized, wire, session: JSON.stringify(current), history: historical }));
+          requests.set(key, Object.freeze({ bytes: requestBytes, serialized, wire, session: sessionSnapshot(current), history: historical }));
           event = { type: 'request', request: wire };
         } else if (name === 'session_update') {
           event = {
@@ -798,26 +870,21 @@ export async function openWalletConnectTransport(options: {
         } else if (name === 'session_request_expire') {
           const id = checkedId(data.id);
           for (const key of requests.keys())
-            if (key.endsWith(`:${id}`)) {
-              requests.delete(key);
-              dispatchedRequests.delete(key);
-            }
+            if (key.endsWith(`:${id}`)) expireRequest(key);
           event = { type: 'request-expired', id };
         } else {
           const topic = checkedTopic(data.topic);
           for (const key of requests.keys())
-            if (key.startsWith(`${topic}:`)) {
-              requests.delete(key);
-              dispatchedRequests.delete(key);
-            }
+            if (key.startsWith(`${topic}:`)) expireRequest(key);
           event = { type: 'session-ended', topic };
         }
         guard();
         options.onEvent(Object.freeze(event));
       })
-      .catch(() => rejectPeerEvent(name, data))
-      .finally(() => {
-        queuedEvents--;
+      .then(release, () => {
+        // Keep the slot through the rejection's final storage barrier without
+        // blocking an unrelated session or expiry on a slow relay.
+        void rejectPeerEvent(name, data.id, data.topic).finally(release);
       });
   };
   try {
@@ -1037,17 +1104,30 @@ export async function openWalletConnectTransport(options: {
           typeof onDispatch !== 'function'
         )
           return Promise.reject(new WalletConnectTransportError());
+        // Reserve the detached response before the first asynchronous barrier.
+        let key: string, bytes: number, result: WalletConnectResponse;
+        try {
+          guard();
+          key = `${binding.topic}:${checkedId(id)}`;
+          if (!requests.has(key) || dispatchedRequests.has(key) || pendingReplies >= MAX_PENDING_EVENTS) return fail();
+          bytes = measureJsonWorkBudget(response,
+            Math.min(DAPP_RESPONSE_LIMITS.bytes, MAX_PENDING_REQUEST_BYTES - replyBytes),
+            DAPP_RESPONSE_LIMITS.depth, DAPP_RESPONSE_LIMITS.nodes);
+          result = JSON.parse(JSON.stringify(response)) as WalletConnectResponse;
+        } catch {
+          if (!closed && ownerOrStorageFailed()) signalUnavailable();
+          return Promise.reject(new WalletConnectTransportError());
+        }
+        const admitted = requests.get(key)!;
+        pendingReplies++;
+        replyBytes += bytes;
         let handedOff = false;
         // Approval authorizes the handoff. Later cancellation cannot recall it.
         const assertBeforeHandoff = () => {
           if (!handedOff) assertRequestCurrent();
         };
         return run(async () => {
-          const key = `${binding.topic}:${checkedId(id)}`;
-          const admitted = requests.get(key);
-          if (!admitted || !matchesPending(binding, id, admitted)) return fail();
-          assertPublicResponseBudget(response);
-          const result = JSON.parse(JSON.stringify(response)) as WalletConnectResponse;
+          if (!matchesPending(binding, id, admitted)) return fail();
           const names = Object.keys(record(result));
           if (names.length !== 1 || !['result', 'error'].includes(names[0]!))
             return fail();
@@ -1065,23 +1145,31 @@ export async function openWalletConnectTransport(options: {
             return fail();
           }
           guard(assertRequestCurrent);
-          dispatchedRequests.add(key);
+          dispatchedRequests.set(key, 'uncertain');
           const dispatchResult = onDispatch();
           if (dispatchResult !== undefined) {
             void Promise.resolve(dispatchResult).catch(() => undefined);
             return fail();
           }
           handedOff = true;
+          dispatchedRequests.set(key, 'sending');
           await client!.respond({
             topic: binding.topic,
             // The SDK forwards JSON data unchanged, while its declaration restricts it to strings.
             response: { ...result, id, jsonrpc: '2.0' } as Parameters<SignClient['respond']>[0]['response'],
           });
-          if (requests.get(key) === admitted) {
-            requests.delete(key);
-            dispatchedRequests.delete(key);
+        }, assertBeforeHandoff).then(() => {
+          requests.delete(key);
+          dispatchedRequests.delete(key);
+        }).finally(() => {
+          replyBytes -= bytes;
+          pendingReplies--;
+          if (handedOff && requests.get(key) === admitted) {
+            const expired = dispatchedRequests.get(key) === 'expired';
+            dispatchedRequests.set(key, 'uncertain');
+            if (expired) expireRequest(key);
           }
-        }, assertBeforeHandoff);
+        });
       },
       updateSessionAccount: (
         binding: NativeConnectionBinding,
@@ -1157,7 +1245,7 @@ export async function openWalletConnectTransport(options: {
             }
             if (!negotiated) return fail();
             const expected = Object.freeze({ ...original, namespaces: namespaces(next) });
-            const expectedSerialized = JSON.stringify(expected);
+            const expectedSerialized = sessionSnapshot(expected);
             const historical = await requestOwned(readHistory(binding.topic, id, assertRequestCurrent));
             assertTransportCurrent();
             if (historical !== admitted.history ||
@@ -1176,7 +1264,7 @@ export async function openWalletConnectTransport(options: {
               if (requests.get(key) !== admitted || dispatchedRequests.has(key)) return false;
               try {
                 const current = readSession(binding), pending = record(client!.pendingRequest.get(id));
-                return JSON.stringify(current) === expectedSerialized && pending.topic === binding.topic &&
+                return sessionSnapshot(current) === expectedSerialized && pending.topic === binding.topic &&
                   JSON.stringify({ params: copy(pending.params, DAPP_REQUEST_LIMITS.bytes + 1024),
                     verification: readVerification(pending.verifyContext, current.metadata.url) }) === admitted.serialized;
               } catch { return false; }

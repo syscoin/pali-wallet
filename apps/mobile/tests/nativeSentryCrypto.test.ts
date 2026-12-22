@@ -3,8 +3,8 @@ import test from 'node:test';
 import { nativeSentryCryptoFixture } from './fixtures/nativeSentryCrypto.ts';
 import type { RunSentryCrypto, SentryCryptoJob } from '../../../source/wallet/sentryCryptoJobs.ts';
 
-const job = (): Extract<SentryCryptoJob, { type: 'import' }> => ({ type: 'import', role: 'operator', scheme: 'slh-dsa-shake-128s', secretKey: '37'.repeat(64) });
-const publicKey = { role: 'operator', scheme: 'slh-dsa-shake-128s', publicKey: '37'.repeat(32) };
+const job = (): Extract<SentryCryptoJob, { type: 'import' }> => ({ type: 'import', role: 'operator', genesisHash: '11'.repeat(32), scheme: 'shrincs-sha256', secretKey: '37'.repeat(48) });
+const publicKey = { role: 'operator', scheme: 'shrincs-sha256', publicKey: '37'.repeat(48) };
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 test('native Sentry captures the job before lazy bootstrap and chooses only the fixed isolated host', async () => {
@@ -12,7 +12,7 @@ test('native Sentry captures the job before lazy bootstrap and chooses only the 
   let bootstraps = 0, loads = 0, captured: SentryCryptoJob | undefined;
   const execute = nativeSentryCryptoFixture({
     ready: () => { bootstraps++; return ready.promise; },
-    isolated: () => { loads++; return (async input => { captured = input; assert.equal('secretKey' in input && input.secretKey, '37'.repeat(64)); return publicKey; }) as RunSentryCrypto; },
+    isolated: () => { loads++; return (async input => { captured = input; assert.equal('secretKey' in input && input.secretKey, '37'.repeat(48)); return publicKey; }) as RunSentryCrypto; },
   });
   assert.equal(bootstraps, 0); assert.equal(loads, 0);
   const input = job(), result = execute(input, () => undefined);
@@ -52,7 +52,7 @@ test('retirement drains native Sentry work and erases its copied secret before r
   const work = execute(job(), () => { if (!active) throw Error('CANCELLED'); }).finally(() => { settled = true; });
   const rejected = assert.rejects(work, /CANCELLED/);
   await entered.promise; active = false; await nextTurn();
-  assert.equal(settled, false); assert.equal(captured && 'secretKey' in captured ? captured.secretKey : undefined, '37'.repeat(64));
+  assert.equal(settled, false); assert.equal(captured && 'secretKey' in captured ? captured.secretKey : undefined, '37'.repeat(48));
   finished.resolve(); await rejected;
   assert.equal(captured && 'secretKey' in captured ? captured.secretKey : undefined, '');
 });

@@ -5,12 +5,11 @@ const ForkTsCheckerWebpackPlugin = require('fork-ts-checker-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const NodePolyfillPlugin = require('node-polyfill-webpack-plugin');
-const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
 const { join, resolve } = require('path');
 const { DefinePlugin, IgnorePlugin, ProvidePlugin } = require('webpack');
 
 const ethersPublicAliases = require('./ethersPublicAliases');
+const isMemoizeOnly = require('./isMemoizeOnly');
 const {
   createIdenticalDependencyDedupPlugins,
 } = require('./plugins/deduplicateIdenticalDependencies');
@@ -171,12 +170,11 @@ module.exports = {
         },
       },
       {
-        // Only the reviewed @metamask/utils 11.11.0 helper uses memoize alone.
-        // A changed caller must retain its own Lodash resolution.
-        test: (file) =>
-          /[\\/]@metamask[\\/]utils[\\/]dist[\\/]hex\.cjs$/.test(file) &&
-          createHash('sha256').update(readFileSync(file)).digest('hex') ===
-            'c2cca8c2325ac441b85ea1bff89cdf51f12db4f6e7dec96a96c3659275c2b03c',
+        test: /[\\/]node_modules[\\/](?:bip32|bitcoinjs-lib|ecpair)[\\/]src[\\/]cjs[\\/].+\.cjs$/,
+        use: join(__dirname, 'loaders/directValibot.js'),
+      },
+      {
+        test: isMemoizeOnly,
         resolve: { alias: { lodash$: join(__dirname, 'sdkMemoize.js') } },
       },
       {

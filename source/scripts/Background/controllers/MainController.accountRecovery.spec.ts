@@ -118,40 +118,160 @@ describe('non-destructive account recovery boundaries', () => {
     jest.restoreAllMocks();
   });
 
-  it('does not query an empty pending address or report a network error', async () => {
-    const account = {
-      id: 0,
-      address: '',
-      xpub: '',
-      xprv: '',
-      paymentProfile: 'shrincs-pending',
-      paymentIdentity: '1'.repeat(64),
-      paymentDerivationIndex: 0,
-    };
-    currentState.vault.accounts.HDAccount[0] = account;
-    currentState.vault.isBitcoinBased = true;
-    wallet.updateUserNativeBalance = jest.fn();
-    wallet.updateUserTransactionsState = jest.fn();
-    wallet.updateAssetsFromCurrentAccount = jest.fn();
-    await expect(
-      MainController.prototype.getLatestUpdateForCurrentAccount.call(
-        wallet,
-        false,
-        true
-      )
-    ).resolves.toBe(false);
-    expect(store.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'vaultGlobal/setPostNetworkSwitchLoading',
-        payload: false,
-      })
+  describe('initial public payment profile activation', () => {
+    let persist: jest.SpyInstance;
+    beforeEach(() => {
+      const account = {
+        id: 0,
+        address: '',
+        xpub: '',
+        xprv: '',
+        paymentProfile: 'shrincs-pending',
+        paymentIdentity: '1'.repeat(64),
+        paymentDerivationIndex: 0,
+      };
+      currentState.vault.accounts.HDAccount[0] = account;
+      wallet.getP2MRPaymentActive = jest.fn().mockResolvedValue(true);
+      keyring.activateP2MRPaymentAccount = jest.fn().mockResolvedValue({
+        ...account,
+        paymentProfile: 'p2mr-hd-v1',
+        address: 'activated',
+        xpub: 'p2mrw1:page',
+      });
+      persist = jest
+        .spyOn(storeModule, 'persistPaymentAccountProfile')
+        .mockImplementation(async (updated, type, check) => {
+          check();
+          currentState.vault.accounts[type][updated.id] = updated;
+        });
+    });
+
+    it('activates after setup has released the wallet and before its first balance update', async () => {
+      wallet.resetWalletState = jest.fn();
+      keyring.initializeWalletSecurely = jest
+        .fn()
+        .mockResolvedValue(currentState.vault.accounts.HDAccount[0]);
+      wallet.getP2MRPaymentActive.mockImplementation(
+        async () => !wallet.isCreatingWallet
+      );
+      await wallet.createWallet('password', 'test seed');
+      await jest.advanceTimersByTimeAsync(10);
+      expect(persist).toHaveBeenCalledTimes(1);
+      expect(wallet.getLatestUpdateForCurrentAccount).toHaveBeenCalledTimes(1);
+      expect(persist.mock.invocationCallOrder[0]).toBeLessThan(
+        wallet.getLatestUpdateForCurrentAccount.mock.invocationCallOrder[0]
+      );
+    });
+
+    it.each([true, false])(
+      'uses the selected profile before a network refresh (sync=%s)',
+      async (sync) => {
+        wallet.ensureActiveAccountCompatibleWithNetwork = jest
+          .fn()
+          .mockResolvedValue(false);
+        wallet.isStartingUp = true;
+        jest
+          .spyOn(storeModule, 'persistCommittedWalletState')
+          .mockResolvedValue(undefined);
+        await wallet.handleNetworkChangeSuccess(
+          SYSCOIN_UTXO_MAINNET_NETWORK,
+          sync,
+          57
+        );
+        await Promise.resolve();
+        expect(persist).toHaveBeenCalledTimes(1);
+        expect(wallet.getLatestUpdateForCurrentAccount).toHaveBeenCalledTimes(
+          1
+        );
+        expect(persist.mock.invocationCallOrder[0]).toBeLessThan(
+          wallet.getLatestUpdateForCurrentAccount.mock.invocationCallOrder[0]
+        );
+      }
     );
-    expect(wallet.updateUserNativeBalance).not.toHaveBeenCalled();
-    expect(wallet.updateUserTransactionsState).not.toHaveBeenCalled();
-    expect(wallet.updateAssetsFromCurrentAccount).not.toHaveBeenCalled();
-    expect(store.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'vaultGlobal/switchNetworkError' })
+
+    it.each(['network', 'wallet', 'account'])(
+      'does not activate after a superseding %s selection',
+      async (which) => {
+        wallet.getP2MRPaymentActive.mockImplementation(async () => {
+          if (which === 'wallet') wallet.walletSessionGeneration++;
+          else if (which === 'network') wallet.networkRequestGeneration++;
+          else
+            currentState.vault.activeAccount = {
+              type: KeyringAccountType.HDAccount,
+              id: 7,
+            };
+          return true;
+        });
+        await expect(wallet.refreshSelectedPaymentProfile()).rejects.toThrow();
+        expect(keyring.activateP2MRPaymentAccount).not.toHaveBeenCalled();
+        expect(persist).not.toHaveBeenCalled();
+      }
     );
+
+    it.each(['missing', 'offline'])(
+      'keeps a public account pending when SDK revalidation is %s',
+      async (outcome) => {
+        wallet.withOwnedUtxoRead = jest.fn((_scope, _check, consume) =>
+          consume({
+            getPublicShrincsPaymentStatus: async () => {
+              if (outcome === 'offline') throw new Error('Connection lost');
+              return undefined;
+            },
+          })
+        );
+        keyring.activateP2MRPaymentAccount.mockImplementation(() =>
+          wallet.readWalletPublicShrincsPaymentStatus(
+            currentState.vault.activeNetwork,
+            () => undefined
+          )
+        );
+        await expect(
+          wallet.refreshSelectedPaymentProfile()
+        ).resolves.toBeUndefined();
+        expect(keyring.activateP2MRPaymentAccount).toHaveBeenCalledTimes(1);
+        expect(persist).not.toHaveBeenCalled();
+      }
+    );
+
+    it('propagates a failed payment profile commit', async () => {
+      persist.mockRejectedValue(new Error('Storage unavailable'));
+      await expect(wallet.refreshSelectedPaymentProfile()).rejects.toThrow(
+        'Storage unavailable'
+      );
+    });
+
+    it('does not query an empty pending address or report a network error', async () => {
+      currentState.vault.isBitcoinBased = true;
+      wallet.updateUserNativeBalance = jest.fn();
+      wallet.updateUserTransactionsState = jest.fn();
+      wallet.updateAssetsFromCurrentAccount = jest.fn();
+      await expect(
+        MainController.prototype.getLatestUpdateForCurrentAccount.call(
+          wallet,
+          false,
+          true
+        )
+      ).resolves.toBe(false);
+      expect(store.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'vaultGlobal/setPostNetworkSwitchLoading',
+          payload: false,
+        })
+      );
+      expect(wallet.updateUserNativeBalance).not.toHaveBeenCalled();
+      expect(wallet.updateUserTransactionsState).not.toHaveBeenCalled();
+      expect(wallet.updateAssetsFromCurrentAccount).not.toHaveBeenCalled();
+      expect(store.dispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'vaultGlobal/switchNetworkError' })
+      );
+    });
+
+    it('leaves a pending profile untouched when activation status is unavailable', async () => {
+      wallet.getP2MRPaymentActive.mockRejectedValue(new Error('offline'));
+      await wallet.refreshSelectedPaymentProfile();
+      expect(keyring.activateP2MRPaymentAccount).not.toHaveBeenCalled();
+      expect(persist).not.toHaveBeenCalled();
+    });
   });
 
   it('clears its account-switch guard if synchronous persistence rejects', async () => {

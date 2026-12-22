@@ -24,8 +24,6 @@ const bnAnchors = [
   'create-ecdh',
   'diffie-hellman',
   'elliptic',
-  'eth-util-lite',
-  'ethereumjs-util',
   'miller-rabin',
   'public-encrypt',
 ];
@@ -115,9 +113,14 @@ it('shares the matching base codecs without replacing the older version', async 
   expect(result).toEqual({ shared: true, separate: true, encoded: '19p' });
 });
 
-it('shares Ledger version checks only when their internal files match', async () => {
+it('resolves one Ledger semver without aliasing a different implementation', async () => {
   const management = installed('semver', '@ledgerhq/device-management-kit');
   const contacts = installed('semver', '@ledgerhq/device-contacts-kit');
+  expect(contacts).toBe(management);
+  expect(installed('semver', '@ledgerhq/device-signer-kit-ethereum')).toBe(
+    management
+  );
+  expect(installed('semver', '@ledgerhq/signer-utils')).toBe(management);
   const copy = path.join(
     directory,
     'node_modules/@ledgerhq/device-contacts-kit/node_modules/semver'
@@ -144,14 +147,11 @@ it('shares Ledger version checks only when their internal files match', async ()
   const baseline = await compile(source, false);
   const bundled = await compile(source);
   expect(baseline.result).toEqual({
-    shared: false,
+    shared: true,
     checks: [false, true, '1.11.0', null],
   });
-  expect(bundled.result).toEqual({
-    shared: true,
-    checks: baseline.result.checks,
-  });
-  expect(bundled.resources).not.toContain(contacts);
+  expect(bundled.result).toEqual(baseline.result);
+  expect(bundled.resources).toContain(path.join(copy, 'index.js'));
   expect(bundled.resources).toContain(management);
 });
 
@@ -162,14 +162,9 @@ it('shares identical browser streams while preserving a different installed majo
       'readable-browser.js'
     );
   const modern = browserEntry('stream-browserify');
-  const legacy = browserEntry('level-iterator-stream');
+  const legacy = browserEntry('browserify-sign');
   const source = `
-    const streams = [${[
-      'keccak',
-      'merkle-patricia-tree',
-      'stream-http',
-      'stream-browserify',
-    ]
+    const streams = [${['stream-http', 'stream-browserify']
       .map((anchor) => `require(${JSON.stringify(browserEntry(anchor))})`)
       .join(',')}];
     const legacy = require(${JSON.stringify(legacy)});
@@ -313,7 +308,6 @@ it('deduplicates identical BN5 copies without sharing the BN4 constructor', asyn
     'coinselectsyscoin',
     'browserify-rsa',
     'browserify-sign',
-    'rlp',
   ];
   const paths = anchors.map((anchor, index) => {
     const original = installed('bn.js', anchor);
@@ -603,8 +597,28 @@ it('shares matching varuint copies and keeps the previous version separate', asy
 });
 
 it('shares equivalent safe-buffer copies without merging other versions', async () => {
-  const a = installed('safe-buffer', 'level-iterator-stream');
-  const b = installed('safe-buffer', 'level-ws');
+  const a = installed('safe-buffer', 'readable-stream');
+  // Yarn hoists the legacy consumers together. Exercise a real duplicate
+  // while keeping the browser Buffer dependency identical for both copies.
+  const modules = path.join(
+    directory,
+    'node_modules',
+    'legacy',
+    'node_modules'
+  );
+  const copyRoot = path.join(modules, 'safe-buffer');
+  fs.mkdirSync(copyRoot, { recursive: true });
+  const b = path.join(copyRoot, 'index.js');
+  fs.copyFileSync(a, b);
+  fs.copyFileSync(
+    path.join(path.dirname(a), 'package.json'),
+    path.join(copyRoot, 'package.json')
+  );
+  fs.symlinkSync(
+    path.dirname(require.resolve('buffer/')),
+    path.join(modules, 'buffer'),
+    'junction'
+  );
   const newer = installed('safe-buffer');
   const baseline = await compile(
     `
@@ -629,7 +643,7 @@ it('shares equivalent safe-buffer copies without merging other versions', async 
     };`);
   expect(baseline.resources).toEqual(expect.arrayContaining([a, b, newer]));
   expect(deduplicated.resources).toContain(a);
-  if (a !== b) expect(deduplicated.resources).not.toContain(b);
+  expect(deduplicated.resources).not.toContain(b);
   expect(deduplicated.resources).toContain(newer);
   // Both versions expose the same underlying Buffer object; module paths
   // above prove that the different version remains in the compilation.

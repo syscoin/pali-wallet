@@ -1,18 +1,18 @@
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 import { mnemonicToSeedSync } from 'bip39';
-import { HDNodeWallet, ZeroHash, getAddress, hexlify, id, isHexString } from 'ethers';
+import { HDNodeWallet, ZeroHash, getAddress, hexlify, id, isHexString, sha256 as hashMessageKey } from 'ethers';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
+import { zksysHdRoot, zksysHdScope as scope } from './frameHdRoot.ts';
 import { frameJournalCipher } from './frameJournalCipher.ts';
 import { checkedGuardianJob, guardianCustody } from './guardianCustody.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
+import { messagePublicKey } from './frameCredential.ts';
 import { guardianRolePath } from './guardianRole.mjs';
-import { guardianVerifier } from './guardianVerifier.ts';
+import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
 
 const chainId = guardianDeployment.chainId;
-const scope = 'Pali/zkSYS/Frame/v1';
-const path = index => 'account/60/5757/' + index;
 
 // No derivation path or role seed is accepted from an RPC or another device.
 function hdKeys(root, run, check, slots) {
@@ -36,7 +36,9 @@ function hdKeys(root, run, check, slots) {
     if (!isHexString('0x' + publicKey, 48)) throw Error('Invalid Frame opening.');
     return {
       publicKey: '0x' + publicKey,
-      salt: hexlify(hkdf(sha256, root, 'shrincs-private-v1', label.salt, 32)),
+      salt: key.role === 'owner'
+        ? hashMessageKey(await messagePublicKey(root, label.key, run, check))
+        : hexlify(hkdf(sha256, root, 'shrincs-private-v1', label.salt, 32)),
     };
   });
 
@@ -47,16 +49,12 @@ function hdKeys(root, run, check, slots) {
     async sign(job) {
       if (job.index !== null && (job.index !== 0 || !slots)) throw Error('No compact signing grant.');
       const { signingHash } = await checkedGuardianJob(job, opening);
-      return withKey(job.key, async secretKey => {
-        const digest = signingHash.slice(2);
-        const { signature } = await run(job.index === 0 ? {
-          type: 'signGuardianFrame', secretKey, digest, reservedSlot: 0,
-          expectedPublicKey: (job.key.role === 'owner' ? job.plan.owner : job.plan.approver).publicKey.slice(2),
-        } : {
-          type: 'signRegtestShrincsPayment', domain: 'private-zksys', digest, secretKey,
-        }, check);
-        return '0x' + signature;
-      });
+      const reservation = job.index === 0 ? {
+        index: job.index,
+        publicKey: (job.key.role === 'owner' ? job.plan.owner : job.plan.approver).publicKey,
+      } : null;
+      return withKey(job.key, secretKey =>
+        signHdFrame(run, check, secretKey, signingHash, reservation));
     },
   }));
 }
@@ -116,7 +114,7 @@ export async function guardianHdAccess({ phrase, index, accounts, current, run, 
         if (evm.deriveChild(entry.index).address !== getAddress(entry.address))
           throw Error('Saved account does not match this wallet.');
         const name = entry.index === index ? 'primary' : 'hd-' + entry.index;
-        const root = hkdf(sha256, seed, scope, path(entry.index), 48);
+        const root = zksysHdRoot(seed, entry.index);
         roots.set(name, root);
         keys.set(name, hdKeys(root, run, check, slotsFor?.(entry.index)));
         names.set(name, entry.label || 'Account ' + (entry.index + 1));

@@ -172,6 +172,58 @@ describe('approval editing', () => {
     ).toBeNull();
   });
 
+  it('requires the entire approval calldata to be canonical before summarizing it', () => {
+    const abi = new Interface([
+      ...ERC20_ABI,
+      'function setApprovalForAll(address operator,bool approved)',
+    ]);
+    const calls = [
+      abi.encodeFunctionData('approve', [SPENDER, 0]),
+      abi.encodeFunctionData('increaseAllowance', [SPENDER, 7]),
+      abi.encodeFunctionData('decreaseAllowance', [SPENDER, 7]),
+      abi.encodeFunctionData('setApprovalForAll', [SPENDER, false]),
+    ];
+    for (const data of calls) {
+      expect(
+        decodeApprovalData(data.toUpperCase().replace(/^0X/, '0x')).isApproval
+      ).toBe(true);
+      for (const extra of ['00', '00'.repeat(32)]) {
+        expect(decodeApprovalData(data + extra)).toEqual({ isApproval: false });
+        expect(
+          summarizeApproval(data + extra, SPENDER, { standard: 'ERC-721' })
+        ).toBeNull();
+      }
+      expect(decodeApprovalData(data.slice(0, -2))).toEqual({
+        isApproval: false,
+      });
+    }
+    const operator = calls[3];
+    expect(
+      decodeApprovalData(operator.slice(0, -64) + '0'.repeat(63) + '2')
+    ).toEqual({ isApproval: false });
+    const dirtyAddress = calls[0].slice(0, 10) + '01' + calls[0].slice(12);
+    expect(decodeApprovalData(dirtyAddress)).toEqual({ isApproval: false });
+    expect(summarizeApproval(dirtyAddress, SPENDER)).toBeNull();
+    expect(
+      summarizeApproval(calls[0], SPENDER, {
+        standard: 'ERC-20',
+        token: {
+          contractAddress: SPENDER,
+          decimals: 6,
+          name: 'Token',
+          symbol: 'TOK',
+        },
+      })
+    ).toMatchObject({
+      isRevocation: true,
+      amountUnits: '0',
+      canEditAmount: true,
+    });
+    expect(
+      summarizeApproval(operator, SPENDER, { standard: 'ERC-1155' })
+    ).toMatchObject({ isRevocation: true, approved: false });
+  });
+
   it('separates NFT token identifiers from allowances and operator permissions', () => {
     const data = new Interface(ERC20_ABI).encodeFunctionData('approve', [
       ZERO,

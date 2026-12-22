@@ -19,6 +19,7 @@ import { findSentryWalletPath } from '../utils/sentry/walletAuthority.ts';
 import {
   getExactAssetAllocations,
   resolvePreviousTransactions,
+  type RawTransactionBatchFetcher,
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
 
@@ -48,6 +49,7 @@ type ReplacementRequest = Readonly<{
   feeRateSatoshisPerVbyte?: string;
   feeSatoshis?: string;
   fetchPreviousTransaction: (txid: string) => Promise<unknown>;
+  fetchPreviousTransactions?: RawTransactionBatchFetcher;
   getPathHints?: (
     address: string
   ) => readonly string[] | Promise<readonly string[]>;
@@ -229,6 +231,7 @@ export function utxoReplacementReads(
   const { address, xpub } = scope.account;
   let hints: Promise<Map<string, string[]>> | undefined;
   return {
+    fetchPreviousTransactions: read.fetchPreviousTransactions,
     async getPathHints(target: string): Promise<readonly string[]> {
       read.assertCurrent();
       if (address === xpub) return [];
@@ -288,6 +291,7 @@ export async function prepareUtxoReplacement({
   isOwnedAddress,
   getPathHints,
   fetchPreviousTransaction,
+  fetchPreviousTransactions,
   assertCurrent,
   onFundingProgress,
 }: ReplacementRequest) {
@@ -366,7 +370,10 @@ export async function prepareUtxoReplacement({
         ((completed, total) => {
           check();
           onFundingProgress(completed, total);
-        })
+        }),
+      'interactive',
+      undefined,
+      fetchPreviousTransactions
     );
     check();
     const funding = original.ins.map(({ index }, i) => {

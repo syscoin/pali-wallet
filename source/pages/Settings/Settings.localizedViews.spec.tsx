@@ -141,7 +141,7 @@ afterEach(cleanup);
 const mount = async (locale: Locale, component: React.ReactElement) => {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     resources: Object.fromEntries(

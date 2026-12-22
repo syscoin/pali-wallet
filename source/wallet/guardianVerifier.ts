@@ -25,3 +25,35 @@ export function guardianVerifier(run: RunSentryCrypto, check: () => void) {
     return verified === true;
   };
 }
+
+// Both HD flows reach the same worker after their own review and reservation.
+// Stateless signing never forwards a slot to the worker.
+export async function signHdFrame(
+  run: RunSentryCrypto,
+  check: () => void,
+  secretKey: string,
+  signingHash: string,
+  reservation: { index: 0; publicKey: string } | null
+) {
+  check();
+  const digest = signingHash.slice(2);
+  const { signature } = await run<{ signature: string }>(
+    reservation
+      ? {
+          type: 'signGuardianFrame',
+          secretKey,
+          digest,
+          reservedSlot: reservation.index,
+          expectedPublicKey: reservation.publicKey.slice(2).toLowerCase(),
+        }
+      : {
+          type: 'signRegtestShrincsPayment',
+          domain: 'private-zksys',
+          digest,
+          secretKey,
+        },
+    check
+  );
+  check();
+  return '0x' + signature;
+}

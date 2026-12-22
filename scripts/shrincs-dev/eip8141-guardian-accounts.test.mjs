@@ -395,13 +395,14 @@ for (const compact of [false, true]) {
     assert.equal(transfer.target.toLowerCase(), token);
     assert.equal(transfer.value, 0n);
     assert.equal(transfer.data, call('transfer(address,uint256)') + abi.encode(['address','uint256'], [payment.recipient,77n]).slice(2));
+    assert.equal(tx.tip, 0n);
     Object.assign(s.receipt, {
-      gasUsed: '0x4', effectiveGasPrice: '0x2', frameFeePaid: '0x9',
+      gasUsed: toQuantity(500000n), effectiveGasPrice: toQuantity(1000n), frameFeePaid: toQuantity(500000000n),
       frameFeeAsset: { kind: 'prepaidZkSys', tank: pins.gasTank.address },
     });
     assert.equal(await click('Check receipt'), 'Transaction confirmed');
     assert.equal(s.tokenReads, 3);
-    assert.equal(row('Fee paid'), '0.000000000000000009 zkSYS');
+    assert.equal(row('Fee paid'), '0.0000000005 zkSYS');
     assert.equal(row('Estimated fee reserve'), undefined);
     assert.deepEqual(counts(), [1, 1]);
   });
@@ -838,15 +839,16 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
     }
     return request(method, params);
   } }, genesis, () => true)).open();
-  const waiting = async () => assert.deepEqual(await view.handoffReceipt(), { handoff: true, summary: partial.summary });
-  await waiting();
+  const pending = { handoff: true, summary: partial.summary };
+  const unavailable = async () => assert.deepEqual(await view.handoffReceipt(), { ...pending, unavailable: true });
+  assert.deepEqual(await view.handoffReceipt(), pending);
   index = { hash: s.accepted, blockHash: block };
   const log = (address, topics, data) => ({ address, topics, data, blockHash: block, transactionHash: s.accepted });
   s.receipt.logs = [log(first.primary.address, [
     '0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2', toBeHex(3, 32), partial.summary.signingHash,
   ], ZeroHash)];
   if (token) {
-    await waiting();
+    await unavailable();
     s.receipt.logs.push(log(guardianToken.address, [
       '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
       toBeHex(first.primary.address, 32), toBeHex(transfer.action.target, 32),
@@ -871,7 +873,7 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   ]) {
     const previous = object[key];
     object[key] = value;
-    assert.deepEqual(await recent(), { handoff: true, summary: partial.summary }, key);
+    assert.deepEqual(await recent(), key === 'receipt' ? pending : { ...pending, unavailable: true }, key);
     object[key] = previous;
   }
   const saved = [...a.records];
@@ -892,12 +894,17 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   ]) {
     const prior = object[field];
     object[field] = value;
-    await waiting();
+    if (field === 'approval' || field === 'commitment') {
+      const unresolved = await view.handoffReceipt();
+      assert.equal(unresolved.result, undefined);
+      assert.equal(unresolved.inclusion.id, seen.id);
+      assert.equal(unresolved.inclusion.hash, block);
+    } else await unavailable();
     object[field] = prior;
   }
   assert.equal((await view.lookup()).id, seen.id);
   s.canonical = { ...header, hash: bytes(91) };
-  await waiting();
+  await unavailable();
   s.canonical = header;
   s.receipt.status = s.receipt.frameReceipts.at(-1).status = '0x0';
   assert.equal((await view.lookup()).result.action, '0x0');
@@ -914,7 +921,7 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
     s.receipt.transactionHash = s.accepted;
     for (const item of s.receipt.logs) item.transactionHash = s.accepted;
     s.requests.length = 0;
-    await waiting();
+    await unavailable();
     assert.ok(!s.requests.includes('eth_getTransactionReceipt'));
   }
   assert.deepEqual([a.signatures(), b.signatures(), s.sends], [1, 1, 1]);
@@ -1844,7 +1851,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
         type: '0x6', status: '0x1', transactionHash: reply, transactionIndex: '0x1',
         from: original.address, payer: original.address, blockHash: block, blockNumber: header.number,
         frameReceipts: tx.frames.map(() => ({ status: '0x1' })),
-        frameFeePaid: '0xb', gasUsed: '0x3', effectiveGasPrice: '0x3',
+        frameFeePaid: toQuantity(600000000n), gasUsed: toQuantity(600000n), effectiveGasPrice: toQuantity(1000n),
         frameFeeAsset: { kind: 'prepaidZkSys', tank: pins.gasTank.address },
       };
     }
@@ -1886,7 +1893,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await click('Check receipt');
   assert.equal(row('Hash'), id);
   assert.equal(row('Account'), original.address);
-  assert.equal(row('Fee paid'), '0.000000000000000011 zkSYS');
+  assert.equal(row('Fee paid'), '0.0000000006 zkSYS');
   assert.equal(row('Estimated fee source'), undefined);
   assert.equal(row('Estimated fee reserve'), undefined);
 
@@ -1903,7 +1910,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   assert.equal(row('Effect'), undefined);
   assert.equal(row('Cancels queued request'), undefined);
   assert.equal(row('Hash'), id);
-  assert.equal(row('Fee paid'), '0.000000000000000011 SYS');
+  assert.equal(row('Fee paid'), '0.0000000006 SYS');
   delete s.receipt.frameFeeAsset;
   await click('Check again');
   assert.equal(row('Fee paid'), 'Not verified');
@@ -2077,13 +2084,14 @@ for (const [survivor, required] of [
 for (const delay of [0n, 3600n]) {
   test('Guardian QR: protect, send, deploy and enable recovery with delay ' + delay, async t => {
     async function device(seed) {
-      const { host, journal, signatures } = await session(t, seed);
+      const { host, journal, signatures, records } = await session(t, seed);
       const phrase = Mnemonic.fromEntropy(bytes(seed, 16)).phrase;
+      let active = true;
       const unlock = () => guardianHdAccess({
-        phrase, index: 0, crypto, current() {}, run: host.run,
+        phrase, index: 0, crypto, current() { if (!active) throw Error('Account changed'); }, run: host.run,
         accounts: [{ index: 0, address: HDNodeWallet.fromPhrase(phrase).address }],
       });
-      return { access: await unlock(), unlock, journal, signatures };
+      return { access: await unlock(), unlock, journal, signatures, records, select(on) { active = on; } };
     }
     const a = await device(1), b = await device(2), c = await device(3);
     const d = delay ? await device(4) : undefined;
@@ -2097,7 +2105,9 @@ for (const delay of [0n, 3600n]) {
     for (const side of [b, d].filter(Boolean))
       remote.set(side.access.primary.address, (await onChain(side.access)).request);
     const sender = a.access.primary.address, local = b.access.primary.address;
+    let offline = false;
     const rpc = (method, params) =>
+      offline && method === 'eth_getTransactionReceipt' ? Promise.reject(Error('RPC offline')) :
       method === 'eth_getTransactionBySenderAndNonce'
         ? Promise.resolve(s.receipt && { hash: s.accepted, raw: s.raw, blockHash: block }) :
       (remote.get(method === 'eth_call' ? params[0].to : params[0]) ?? request)(method, params);
@@ -2311,6 +2321,8 @@ for (const delay of [0n, 3600n]) {
         }
         await resumeCompanion();
         await exchangeCard();
+        // The remote deployment is no longer available in this fixture.
+        if (deploying) assert.equal(row(owner.view(), 'Paired request'), 'Receipt unavailable');
         if (guardian) {
           review = await configure(owner);
           assert.equal(row(review, 'Account'), sender);
@@ -2424,7 +2436,7 @@ for (const delay of [0n, 3600n]) {
         assert.equal(app.data, action.data);
         if (proposed) assert.equal(row(review, 'Proposal'), summary.proposal);
         owner = await open(a, owner);
-        assert.equal(row(owner.view(), 'Paired request'), 'Receipt pending', kind);
+        assert.equal(row(owner.view(), 'Paired request'), 'Receipt unavailable', kind);
         if (replacement) s.remote.s.module = fixture({}, route).s.module;
         else if (kind === 'freeze') {
           assert.equal(row(review, 'Queued at review'), bytes(45));
@@ -2458,6 +2470,48 @@ for (const delay of [0n, 3600n]) {
       }
       delete s.remote;
       if (payment) {
+        assert.equal(row(await back(approver), 'Account'), local);
+        assert.equal((await click(approver, 'Recent transaction')).title, 'No saved transaction');
+
+        // The first payment rotated both keys. Only a live, uninterrupted
+        // reconnect on the same account may restore the second payment.
+        const draft = { recipient: bytes(9, 20), amount: formatEther(43n) };
+        const asset = delay ? 'zkSYS' : 'SYS';
+        async function reconnect() {
+          assert.deepEqual((await click(owner, 'Send')).fields.map(f => f.value), ['', '']);
+          if (delay) await click(owner, 'Send zkSYS instead', draft);
+          assert.equal((await click(owner, 'Review payment', draft)).title, 'Scan a fresh approval card');
+          await click(owner, 'Choose approval key');
+        }
+        const records = new Map(a.records);
+        await reconnect();
+        assert.equal((await back(owner)).title, 'Guardian');
+        await reconnect();
+        await resumeCompanion();
+        await click(owner, 'Scan approval card');
+        const interrupted = await scan(owner, await click(approver, 'Show approval card'));
+        const index = interrupted.actions.findIndex(a => a.label === 'Use this key');
+        assert.notEqual(index, -1);
+        a.select(false);
+        await assert.rejects(owner.act({ rev: interrupted.rev, op: 'action', index }), /Unlock Guardian again/);
+        assert.deepEqual(a.records, records);
+        a.select(true);
+        owner = await open(a, owner);
+        await reconnect();
+        await back(approver);
+        await exchangeCard();
+        const resumed = owner.view();
+        assert.equal(resumed.title, 'Send ' + asset);
+        assert.equal(resumed.subtitle, 'From zkSYS Frame ' + sender);
+        assert.deepEqual(resumed.fields.map(f => f.value), Object.values(draft));
+        assert.ok(!resumed.actions.some(a => a.label.startsWith('Sign')));
+        const fresh = await click(owner, 'Review payment', { ...draft, amount: formatEther(44n) });
+        assert.equal(row(fresh, 'Amount'), formatEther(44n) + ' ' + asset);
+        assert.equal(row(fresh, 'Recipient'), draft.recipient);
+        expectCounts(delay ? 2 : 1, 1, delay ? 2 : 1);
+        await back(owner);
+        await back(owner);
+
         const { accepted, raw, sends } = s;
         s.canonical = { ...header, transactions: s.transactions };
         s.requests.length = 0;
@@ -2467,9 +2521,34 @@ for (const delay of [0n, 3600n]) {
         assert.ok(!s.requests.includes('eth_getCode'));
         assert.equal((await click(owner, 'Check again')).title, 'Transaction confirmed');
         assert.ok(s.requests.includes('eth_getCode'));
+        await resumeCompanion();
+        assert.equal((await click(approver, 'Recent transaction')).title, 'Transaction confirmed');
+        const initial = counts();
+        for (const side of [owner, approver]) {
+          offline = true;
+          const failed = await click(side, 'Check again');
+          offline = false;
+          assert.equal(failed.title, 'Receipt unavailable');
+          assert.equal(row(failed, 'Owner account'), sender);
+          assert.deepEqual(failed.actions.map(a => a.label), ['Check again']);
+          const before = s.commitment;
+          s.commitment = bytes(79);
+          const included = await click(side, 'Check again');
+          s.commitment = before;
+          assert.equal(included.title, 'Included · Account state unverified');
+          assert.match(included.notice, /Included in block [0-9]+.*Do not resend or sign again/);
+          assert.equal(row(included, 'Hash'), accepted);
+          assert.deepEqual(included.actions.map(a => a.label), ['Check again']);
+          s.canonical.hash = bytes(91);
+          assert.equal((await click(side, 'Check again')).title, 'Receipt unavailable');
+          s.canonical.hash = block;
+          const valid = await click(side, 'Check again');
+          assert.equal(valid.title, 'Transaction confirmed');
+          assert.equal(row(valid, 'Hash'), accepted);
+          assert.equal(row(valid, 'Account'), sender);
+          assert.deepEqual(counts(), initial);
+        }
         delete s.canonical;
-        assert.equal(row(await back(approver), 'Account'), local);
-        assert.equal((await click(approver, 'Recent transaction')).title, 'No saved transaction');
         Object.assign(s, pending, { accepted, raw: undefined, sends, receipt: null, transactions: [] });
         const rewound = await click(owner, 'Check again');
         assert.equal(rewound.title, 'No receipt yet');

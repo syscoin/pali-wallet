@@ -215,7 +215,7 @@ function AppContent({ availableWatchNetworks }: AppProps) {
   const [watchAccounts] = useState(() => new WatchAccounts(publicAccountRecords));
   const [pairingInbox] = useState(() => new NativePairingInbox());
   const incomingPairing = useSyncExternalStore(pairingInbox.subscribe, pairingInbox.getSnapshot, pairingInbox.getSnapshot);
-  const pairingHandled = useCallback((id: string) => pairingInbox.consume(id), [pairingInbox]);
+  const pairingHandled = useCallback((id: string, paired?: boolean) => pairingInbox.consume(id, paired), [pairingInbox]);
   const watchState = useSyncExternalStore(watchAccounts.subscribe, watchAccounts.getSnapshot, watchAccounts.getSnapshot);
   const [catalogue, setCatalogue] = useState<NativeWalletCatalogueSnapshot | null>(null);
   const [requestedHdId, setRequestedHdId] = useState<string | undefined>();
@@ -1940,15 +1940,10 @@ function SecurityGate(props: AppProps) {
     </SafeAreaView>
   );
 }
-// Metro omits the retained development signer from normal release bundles.
-const FreshP2mrView = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  ? (require('./src/crypto/FreshP2mrView') as typeof import('./src/crypto/FreshP2mrView')).default : null;
 export default function App(props: AppProps = {}) {
   return (
     <SafeAreaProvider>
       <SecurityGate {...props} />
-      {FreshP2mrView && <FreshP2mrView/>}
     </SafeAreaProvider>
   );
 }

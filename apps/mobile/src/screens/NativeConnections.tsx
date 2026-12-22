@@ -37,11 +37,11 @@ function permissionRows(methods: readonly string[]) {
   const groups = new Set<string>(['viewAddress']);
   for (const method of methods) {
     if (['eth_accounts', 'eth_requestAccounts', 'sys_requestAccounts'].includes(method)) continue;
-    if (['eth_sendTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
+    if (['eth_sendTransaction', 'pali_sendFrameTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
     else if (/^(personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
     else if (['eth_getEncryptionPublicKey', 'eth_decrypt'].includes(method)) groups.add('requestEncryption');
     else if (['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'sys_switchChain', 'eth_changeUTXOEVM', 'sys_changeUTXOEVM'].includes(method)) groups.add('requestNetwork');
-    else if (['wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
+    else if (['pali_getFrameAccount', 'wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
     else if (/^(eth_get|eth_(blockNumber|gasPrice|protocolVersion|syncing|call|estimateGas|coinbase|hashrate|mining|new|uninstall)|net_|web3_|personal_ecRecover|sys_(get|is|transaction)|wallet_(get|showCallsStatus))/.test(method)) groups.add('readNetwork');
     else groups.add('requestOther');
   }
@@ -147,7 +147,7 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
   getP2MRPaymentActive?: NativeAccountView['getP2MRPaymentActive'];
   onBack(): void;
   incomingPairing?: NativePairingEntry | null;
-  onPairingHandled?(id: string): void;
+  onPairingHandled?(id: string, paired?: boolean): void;
   initialScan?: boolean;
   onScanStarted?(): void;
   onScanFinished?(): void;
@@ -233,10 +233,16 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
       if (!active || !current.active || current.revision !== revision || !latest.connectionsEnabled || latest.connectionSettingsBusy || latest.status !== 'ready' ||
           !latest.network || latest.proposals.length || latest.accountChangeReview || latest.signingReview || latest.psbtReview) return;
       handledEntry.current = incomingPairing.id;
-      onPairingHandled(incomingPairing.id);
       const expired = incomingPairing.expiresAt <= Date.now();
       setEntryExpired(expired);
-      if (!expired) void controller.pair(incomingPairing.uri).catch(() => undefined);
+      if (expired) {
+        onPairingHandled(incomingPairing.id);
+        return;
+      }
+      void controller.pair(incomingPairing.uri).then(
+        () => onPairingHandled(incomingPairing.id, true),
+        () => onPairingHandled(incomingPairing.id)
+      );
     });
     return () => { active = false; };
   }, [controller, incomingPairing, onPairingHandled, proposal, scanning, snapshot.accountChangeReview, snapshot.signingReview, snapshot.psbtReview, snapshot.network, snapshot.status, snapshot.connectionsEnabled, snapshot.connectionSettingsBusy]);
@@ -351,7 +357,7 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
 
   return <SafeAreaView edges={['top']} style={s.container}><Screen gap={14} scrollResetKey={proposal ? `proposal:${proposal.id}` : 'connections'} footer={proposal ? <View style={s.actions}>
     <Button title={t('buttons.reject')} variant="secondary" style={s.action} onPress={() => invoke(() => controller.reject(proposal.id))} />
-    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : t('buttons.connect')}
+    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : selectedPermissions?.frameSender === null ? t('mobile.importAccount.review') : t('buttons.connect')}
       style={s.action} disabled={busy || expired || !selectedPermissions?.canApprove || !selectedAccountId || !snapshot.network}
       onPress={() => {
         if (selectedAccountId && selectedPermissions?.canApprove && snapshot.network && !expired) invoke(() => controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision));
@@ -381,6 +387,10 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
             {account.id === selectedAccountId && <Icon name="check" color={colors.blue} size={20} />}
           </IdlePressable>)}
         </View>
+        {selectedPermissions?.frameSender !== undefined && <View style={s.fact}>
+          <Text style={s.factLabel}>{t('settings.pqFrameAccount')}</Text>
+          <Text selectable style={s.factValue}>{selectedPermissions.frameSender ?? t('mobile.importAccount.review')}</Text>
+        </View>}
         {renderPermissions(selectedPermissions?.methods ?? [], proposal)}
         {!selectedPermissions?.canApprove && proposal.verification.validation !== 'INVALID' && !proposal.verification.isScam && <Notice title={t('mobile.connections.unsupportedTitle')} body={t('mobile.connections.unsupportedBody')} />}
       </> : <Card style={s.card}>

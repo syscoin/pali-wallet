@@ -28,4 +28,4 @@ Open **Add Account** on the original network. For an existing ECDSA account, cho
 
 Once P2MR payments are active, recreate software P2MR accounts in their original order after restoring the wallet recovery phrase. Pali derives their keys from the phrase. It does not discover these accounts automatically.
 
-Imported keys and accounts created with independent random keys need their own payment backup. Export it while you have access, keep the complete record private and import it on the original network.
+Imported keys and accounts created with independent random keys need their own network-bound `syspqkey2:` payment backup. Export it while you have access, keep the complete record private and import it on the original network.

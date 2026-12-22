@@ -6,11 +6,16 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { dismissRejectedApproval } from '../harness/dismissRejectedApproval';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -309,7 +314,7 @@ for (const viewport of [
   { width: 320, height: 360 },
 ]) {
   test(`native connection-account focus stays exposed above actions at ${viewport.width}x${viewport.height}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -377,18 +382,10 @@ for (const viewport of [
       { syscoin: { usd: 0.125, usd_24h_change: 0 } }
     );
     for (const owner of fixture.evmAddresses)
-      for (const action of [
-        'tokenlist',
-        'txlist',
-        'pendingtxlist',
-        'tokentx',
-      ]) {
-        const url = new URL('https://explorer.tanenbaum.io/api');
-        url.searchParams.set('module', 'account');
-        url.searchParams.set('action', action);
-        url.searchParams.set('address', owner);
-        if (action === 'txlist' || action === 'tokentx')
-          url.searchParams.set('sort', 'desc');
+      for (const { action, url } of initialAccountReads(
+        'https://explorer.tanenbaum.io/api',
+        owner
+      )) {
         addRead(url.href, {
           status: action === 'tokenlist' ? '1' : '0',
           message: action === 'tokenlist' ? 'OK' : 'No transactions found',
@@ -458,6 +455,7 @@ for (const viewport of [
       });
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           unexpectedWalletHttpFailures.push({
@@ -501,6 +499,7 @@ for (const viewport of [
               observations.workerIdentity = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.gotoRoute('#/settings/account/new');

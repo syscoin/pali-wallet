@@ -34,7 +34,7 @@ it('matches draft Python owner signatures and refuses payment contexts and chang
       false
     );
     expect(
-      await owner.verify(pk, digest, 'SYS_P2MR_SHRINCS_OWNER_DEV', proof)
+      await owner.verify(pk, digest, 'SYS_P2MR_SHRINCS_OWNER_SPEND_V1', proof)
     ).toBe(false);
     expect(await owner.verify(pk, digest, context, proof.subarray(1))).toBe(
       false

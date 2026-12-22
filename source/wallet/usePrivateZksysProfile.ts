@@ -1,6 +1,10 @@
 import { formatUnits } from 'ethers/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  inclusionNotice,
+  UnverifiedFrameInclusion,
+} from './frameReceiptStatus.mjs';
 import { pairOrdinaryProfile, usesOrdinaryNode } from './ordinaryZksysProfile';
 import {
   lookupPrivateWalletFrame,
@@ -140,6 +144,17 @@ export function usePrivateZksysProfile(
   const [replacements, setReplacements] = useState<readonly string[]>([]);
   const [replacementDraft, setReplacementDraft] = useState<FrameReplacement>();
   const [lookupResult, setLookupResult] = useState('');
+  const [included, setIncluded] = useState<ReadonlySet<string>>(new Set());
+  const receiptKey = (ref: PrivateReceiptRef) => ref.genesis + ':' + ref.id;
+  const clearPending = (ref: PrivateReceiptRef) =>
+    setReceipt((current) =>
+      current &&
+      'pending' in current &&
+      current.id === ref.id &&
+      current.genesis === ref.genesis
+        ? undefined
+        : current
+    );
   const [lookupIntent, setLookupIntent] =
     useState<
       NonNullable<
@@ -182,6 +197,7 @@ export function usePrivateZksysProfile(
     owned.current = undefined;
     setNativeSender(undefined);
     setShowEnrollment(false);
+    setIncluded(new Set());
     setReplacementDraft(undefined);
     running.current = false;
     setReplacements([]);
@@ -289,8 +305,68 @@ export function usePrivateZksysProfile(
         nativeSender?.backup === account.backup &&
         senderAddress === ref.frame.sender.toLowerCase() &&
         ref.genesis === native &&
+        !included.has(receiptKey(ref)) &&
         !supersededIds.has(ref.id)
     );
+  async function readFrame(
+    host: Parameters<typeof unlockPrivateProfile>[0],
+    ref: PrivateReceiptRef,
+    resubmit = false
+  ) {
+    if (!account) return;
+    const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
+    const key = receiptKey(ref);
+    const markIncluded = () => {
+      host.current();
+      clearPending(ref);
+      setIncluded((old) => new Set(old).add(key));
+    };
+    try {
+      if (resubmit)
+        await retryPrivateWalletFrame(host, account, rpc, storage, ref);
+      const result = await lookupPrivateWalletFrame(host, account, rpc, ref);
+      host.current();
+      if (!result) {
+        setIncluded((old) => {
+          const next = new Set(old);
+          next.delete(key);
+          return next;
+        });
+        setLookupResult(ref.id + ' · Awaiting inclusion');
+        return;
+      }
+      markIncluded();
+      setLookupIntent(result.intent);
+      setLookupResult(
+        ref.id +
+          ' · ' +
+          (result.action === '0x1'
+            ? 'Application succeeded'
+            : result.action === '0x0'
+            ? 'Application reverted'
+            : 'Application skipped') +
+          ' · Owner rotation ' +
+          result.rotation +
+          ' · ' +
+          formatFramePaidFee(result)
+      );
+      await storage.settled(ref);
+    } catch (failure) {
+      if (
+        !(failure instanceof UnverifiedFrameInclusion) ||
+        failure.inclusion.id !== ref.id ||
+        rpc.genesis !== ref.genesis
+      )
+        throw failure;
+      // This is a display state only. The signed record must remain recoverable.
+      markIncluded();
+      setLookupResult(ref.id + ' · ' + inclusionNotice(failure.inclusion));
+    } finally {
+      const records = await storage.list();
+      host.current();
+      setEntries(records);
+    }
+  }
   const reviewedReplacement =
     review && 'replacement' in review ? review.replacement : undefined;
   const displayedFields = replacementDraft
@@ -363,29 +439,7 @@ export function usePrivateZksysProfile(
       operation(async (host) => {
         if (!account || !canUseFrameRecord(ref)) return;
         clearLookup();
-        const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
-        try {
-          await retryPrivateWalletFrame(host, account, rpc, storage, ref);
-          const included = await lookupPrivateWalletFrame(
-            host,
-            account,
-            rpc,
-            ref
-          );
-          if (included) await storage.settled(ref);
-          host.current();
-          setLookupIntent(included?.intent);
-          setLookupResult(
-            ref.id +
-              (included
-                ? ' · Included · ' + formatFramePaidFee(included)
-                : ' · Awaiting inclusion')
-          );
-        } finally {
-          const records = await storage.list();
-          host.current();
-          setEntries(records);
-        }
+        await readFrame(host, ref, true);
       }),
     lookup: (ref: PrivateReceiptRef | 'legacy') =>
       operation(async (host) => {
@@ -394,34 +448,7 @@ export function usePrivateZksysProfile(
         if (native || (ref !== 'legacy' && ref.frame)) {
           if (!native || ref === 'legacy' || !ref.frame)
             throw Error('Select the frame payment and its paired genesis.');
-          const rpc = pairNativeFrameNode(host, fields.manifest, fields.port);
-          const result = await lookupPrivateWalletFrame(
-            host,
-            account,
-            rpc,
-            ref
-          );
-          if (result) await storage.settled(ref);
-          const records = await storage.list();
-          host.current();
-          setEntries(records);
-          setLookupIntent(result?.intent);
-          setLookupResult(
-            result
-              ? ref.id +
-                  ' · ' +
-                  (result.action === '0x1'
-                    ? 'Application succeeded'
-                    : result.action === '0x0'
-                    ? 'Application reverted'
-                    : 'Application skipped') +
-                  ' · Owner rotation ' +
-                  result.rotation +
-                  ' · ' +
-                  formatFramePaidFee(result)
-              : ref.id + ' · Awaiting inclusion'
-          );
-          if (result) setReceipt(undefined);
+          await readFrame(host, ref);
           return;
         }
         const pair = pairWithNode(host, account);
@@ -438,14 +465,7 @@ export function usePrivateZksysProfile(
           const records = await storage.list();
           host.current();
           setEntries(records);
-          setReceipt((current) =>
-            current &&
-            'pending' in current &&
-            current.id === selected.id &&
-            current.genesis === selected.genesis
-              ? undefined
-              : current
-          );
+          clearPending(selected);
         }
         const text = (selected.expected ? '' : 'ID only · ') + result.text;
         host.current();

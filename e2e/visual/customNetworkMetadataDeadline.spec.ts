@@ -175,7 +175,7 @@ const registration = (page: Page, chainId: number) =>
 // the exact-RPC validation and chain metadata caches used by the second.
 const exerciseMetadata = async (scenario: 'fast' | 'slow', info: TestInfo) => {
   test.setTimeout(120000);
-  expect(process.version).toBe('v26.12.1');
+  expect(process.version).toBe('v26.15.1');
   expect(info.config.workers).toBe(1);
   expect(info.retry).toBe(0);
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);

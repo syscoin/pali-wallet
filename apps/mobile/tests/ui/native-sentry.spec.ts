@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 test.use({
   baseURL: process.env.PALI_NATIVE_SEND_UI_URL ?? 'http://127.0.0.1:4179',
 });
-const secret = '13'.repeat(32);
+const secret = '13'.repeat(48);
 
 test('Sentry service settings are a secondary authenticated form with exact fee units', async ({
   page,
@@ -167,7 +167,7 @@ test('batch paste renders only ordered public keys and uses one confirmation', a
 }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/?sentry=1');
-  await batch(page, `Node one | ${secret}\nNode two | ${'24'.repeat(32)}`);
+  await batch(page, `Node one | ${secret}\nNode two | ${'24'.repeat(48)}`);
   await expect(page.getByLabel('Private key', { exact: true })).toHaveCount(0);
   const first = page.getByText('Node one', { exact: true });
   const second = page.getByText('Node two', { exact: true });
@@ -176,7 +176,7 @@ test('batch paste renders only ordered public keys and uses one confirmation', a
   );
   expect(await page.locator('body').textContent()).not.toContain(secret);
   expect(await page.locator('body').textContent()).not.toContain(
-    '24'.repeat(32)
+    '24'.repeat(48)
   );
   const save = page.getByRole('button', { name: 'Save keys', exact: true });
   await reachable(save);
@@ -206,7 +206,7 @@ test('duplicates and oversized clipboard text cannot become a partial batch revi
   ).toBeVisible();
   await page.evaluate(
     (value) => window.__nativeSentryFixture.setClipboard(value),
-    `Node one | ${secret}` + '\n'.repeat(6001)
+    `Node one | ${secret}` + '\n'.repeat(8101)
   );
   await page
     .getByRole('button', { name: 'Paste and review keys', exact: true })
@@ -229,7 +229,7 @@ test('batch expiry removes the public confirmation', async ({
   await page.clock.install();
   await page.setViewportSize({ width: 320, height: 360 });
   await page.goto('/?sentry=1');
-  await batch(page, `Node one | ${secret}\nNode two | ${'24'.repeat(32)}`);
+  await batch(page, `Node one | ${secret}\nNode two | ${'24'.repeat(48)}`);
   await page.clock.runFor(90001);
   await expect(
     page.getByText('Review expired. Start again to continue.', { exact: true })

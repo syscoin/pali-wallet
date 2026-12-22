@@ -285,7 +285,7 @@ test('busy signing, device prompts and long diagnostic overlays fit small window
     import ${JSON.stringify(path.join(root, 'source/assets/fonts/index.css'))};
     const query=new URLSearchParams(location.search), locale=query.get('locale')||'en', mode=query.get('mode');
     const copy=locale==='de'?de:en;
-    i18next.init({lng:locale,initImmediate:false,resources:{en:{translation:en},de:{translation:de}},interpolation:{escapeValue:false}});
+    i18next.init({lng:locale,initAsync:false,resources:{en:{translation:en},de:{translation:de}},interpolation:{escapeValue:false}});
     function Fixture() {
       return <I18nextProvider i18n={i18next}>
       <main className="min-h-screen bg-surface-base p-4 text-content-primary">

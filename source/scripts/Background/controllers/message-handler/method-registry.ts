@@ -1,3 +1,5 @@
+import { hasNevmFrameNetwork } from '../../../../shared/nevmFrameNetwork';
+
 import {
   MethodRegistry,
   MethodHandlerType,
@@ -6,6 +8,24 @@ import {
   MethodRoute,
   IMethodConfig,
 } from './types';
+
+function frameMethod(name: string): IMethodConfig {
+  return {
+    name,
+    handlerType: MethodHandlerType.Wallet,
+    requiresTabId: true,
+    requiresAuth: true,
+    requiresConnection: true,
+    requiresActiveAccount: true,
+    allowHardwareWallet: false,
+    networkPreference: NetworkPreference.EVM,
+    networkEnforcement: NetworkEnforcement.Always,
+    isBlocking: true,
+    hasPopup: true,
+    popupRoute: MethodRoute.NevmFrame,
+    popupEventName: name,
+  };
+}
 
 /**
  * The single source of truth for all method configurations.
@@ -54,6 +74,12 @@ export const METHOD_REGISTRY: MethodRegistry = {
   },
 
   // ===== Wallet Methods =====
+  ...(hasNevmFrameNetwork
+    ? {
+        pali_getFrameAccount: frameMethod('pali_getFrameAccount'),
+        pali_sendFrameTransaction: frameMethod('pali_sendFrameTransaction'),
+      }
+    : {}),
   wallet_isLocked: {
     name: 'wallet_isLocked',
     handlerType: MethodHandlerType.Wallet,

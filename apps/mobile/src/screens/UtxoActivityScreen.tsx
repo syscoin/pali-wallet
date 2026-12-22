@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ActivityIndicator, AppState, FlatList, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
+import { formatUtxoParticipants } from '../../../../source/shared/utxoActivityParticipants';
 import { formatSyscoinTokenAmount } from '../../../../source/shared/utxoTokenAmounts';
 import { formatBaseUnits } from '../core/amounts';
 import type { SentryNodeObservation } from '../../../../source/shared/sentryNodeLookup';
@@ -190,6 +191,9 @@ export function UtxoActivityScreen({ authority, selectedNetwork, accountLabel, n
   const nativeAmount = (row: UtxoActivityRow) => row.nativeTransfer
     ? `${row.nativeTransfer.direction === 'sent' ? '−' : row.nativeTransfer.direction === 'received' ? '+' : ''}${units(row.nativeTransfer.amount)}`
     : net(row.netUnits);
+  const participants = (side: 'from' | 'to') => detail?.status === 'ready' && detail[side].length
+    ? formatUtxoParticipants(detail[side], '\n')
+    : { value: t('mobile.activityViews.nativeActivity.notAvailable') };
   const detailAmount = chosen?.hasAssetData
     ? assetQuantity(chosen) ?? t('mobile.activityViews.utxoActivityScreen.assetAmountUnavailable')
     : chosen ? nativeAmount(chosen) : '';
@@ -262,8 +266,8 @@ export function UtxoActivityScreen({ authority, selectedNetwork, accountLabel, n
           rows={[
             { label: t('transactions.replay.network'), value: network.name },
             { label: t('mobile.activityViews.nativeActivity.date'), value: `${dateOf(chosen).label}${dateOf(chosen).time ? `, ${dateOf(chosen).time}` : ''}` },
-            { label: t('send.from'), value: detail?.status === 'ready' && detail.from.length ? detail.from.join('\n') : t('mobile.activityViews.nativeActivity.notAvailable') },
-            { label: t('send.to'), value: detail?.status === 'ready' && detail.to.length ? detail.to.join('\n') : t('mobile.activityViews.nativeActivity.notAvailable') },
+            { label: t('send.from'), ...participants('from') },
+            { label: t('send.to'), ...participants('to') },
             { label: t('send.networkFee'), value: units(chosen.transactionFeeUnits) },
             { label: t('send.transactionId'), value: chosen.txid, actionLabel: t('mobile.activityViews.utxoActivityScreen.copyTransactionID'), disabled: busy, onPress: () => { if (!busy) void act('copy'); } },
           ]} onExplorer={() => void act('explorer')} explorerDisabled={busy} />

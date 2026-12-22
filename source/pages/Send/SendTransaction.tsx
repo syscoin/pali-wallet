@@ -2528,6 +2528,7 @@ export const SendTransaction = () => {
                   )}
                 </p>
                 <Button
+                  variant="secondary"
                   type="button"
                   onClick={() =>
                     setFeeQuoteRevision((revision) => revision + 1)

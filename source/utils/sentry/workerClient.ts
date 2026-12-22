@@ -20,7 +20,6 @@ export const runSentryCrypto = async <T extends SentryCryptoResult>(
     throw new Error('Wallet custody required');
   if (
     (FIREFOX_EVENT_PAGE ||
-      job.type === 'signPayment' ||
       job.type === 'deriveRegtestShrincsPayment' ||
       job.type === 'signRegtestShrincsPayment' ||
       job.type === 'verifyRegtestShrincsPayment') &&

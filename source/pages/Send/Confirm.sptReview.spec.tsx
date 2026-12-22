@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { bech32m } from 'bech32';
 import React from 'react';
 
 import { SyscoinTransactionDetailsFromPSBT } from 'components/TransactionDetails/SyscoinTransactionDetailsFromPSBT';
@@ -357,6 +358,132 @@ it('invalidates a previously completed review when the unsigned SPT changes', as
       }) as HTMLButtonElement
     ).disabled
   ).toBe(true);
+});
+
+it.each([138, 140])(
+  'shows the version %i SYSX payout and exact fee before opening technical details',
+  async (version) => {
+    mockState.vault.activeNetwork.slip44 = 1;
+    mockAsset = {
+      assetGuid: '123456',
+      assetType: 'SYSX',
+      decimals: 8,
+      symbol: 'SYSX',
+    };
+    const address = bech32m.encode('tsys', [
+      2,
+      ...bech32m.toWords(Buffer.alloc(32, 35)),
+    ]);
+    mockDecoded.version = version;
+    mockDecoded.syscoin = {
+      txtype:
+        version === 138
+          ? 'assetallocationburn_to_syscoin'
+          : 'assetallocation_mint',
+      allocations: {
+        assets: [
+          {
+            assetGuid: '123456',
+            values: [{ n: version === 138 ? 1 : 0, value: '125000000' }],
+          },
+        ],
+      },
+    };
+    mockDecoded.vout = [
+      {
+        n: 0,
+        valueSatoshis: version === 138 ? '125000000' : '546',
+        scriptPubKey: {
+          type: 'witness_unknown',
+          addresses: [address],
+          hex: '5220' + '23'.repeat(32),
+        },
+      },
+      {
+        n: 1,
+        valueSatoshis: '0',
+        scriptPubKey: { type: 'nulldata', hex: '6a' },
+      },
+    ];
+    const reviewed = jest.fn();
+    render(
+      <SyscoinTransactionDetailsFromPSBT
+        psbt="reviewed"
+        showTechnicalDetails={false}
+        showTransactionOptions={false}
+        onReviewStateChange={reviewed}
+      />
+    );
+    expect(await screen.findByText('1.25 SYSX')).toBeTruthy();
+    expect(screen.getByText('0.00000344 TSYS')).toBeTruthy();
+    expect(screen.getAllByText(/tsys1z/).length).toBeGreaterThan(0);
+    if (version === 138) {
+      expect(screen.getByText('1.25 TSYS')).toBeTruthy();
+      expect(screen.getByText(/transactions.burnAmount/)).toBeTruthy();
+    }
+    expect(reviewed).toHaveBeenLastCalledWith(null);
+  }
+);
+
+it('separates converted SYS from the resulting allocation and miner fee before approval', async () => {
+  mockState.vault.activeNetwork.slip44 = 1;
+  mockAsset = {
+    assetGuid: '123456',
+    assetType: 'SYSX',
+    decimals: 8,
+    symbol: 'SYSX',
+  };
+  mockDecoded.version = 139;
+  mockDecoded.sysxConversionSatoshis = '10042001';
+  mockDecoded.feeSatoshis = '21190';
+  mockDecoded.syscoin = {
+    txtype: 'syscoinburn_to_allocation',
+    inputAssets: [
+      {
+        assetGuid: '123456',
+        inputIndex: 0,
+        value: '10000003',
+        previousTxid: '12'.repeat(32),
+        previousOutputIndex: 0,
+      },
+    ],
+    allocations: {
+      assets: [{ assetGuid: '123456', values: [{ n: 1, value: '20042004' }] }],
+    },
+  };
+  mockDecoded.vout = [
+    {
+      n: 0,
+      valueSatoshis: '10042001',
+      scriptPubKey: { type: 'nulldata', hex: '6a' },
+    },
+    {
+      n: 1,
+      valueSatoshis: '9936809',
+      scriptPubKey: {
+        type: 'witness_unknown',
+        addresses: [
+          bech32m.encode('tsys', [2, ...bech32m.toWords(Buffer.alloc(32, 35))]),
+        ],
+        hex: '5220' + '23'.repeat(32),
+      },
+    },
+  ];
+  render(
+    <SyscoinTransactionDetailsFromPSBT
+      psbt="reviewed"
+      showTechnicalDetails={false}
+      showTransactionOptions={false}
+    />
+  );
+  expect(
+    await screen.findByText('0.10042001 TSYS → 0.10042001 SYSX')
+  ).toBeTruthy();
+  expect(await screen.findByText('0.20042004 SYSX')).toBeTruthy();
+  expect(screen.getByText(/transactions.sysxOutputTotal/)).toBeTruthy();
+  expect(screen.getByText('0.10000003 SYSX')).toBeTruthy();
+  expect(screen.getByText('0.0002119 TSYS')).toBeTruthy();
+  expect(screen.queryByText(/→ 0.20042004 SYSX/)).toBeNull();
 });
 
 it('keeps caller-supplied asset amounts out of technical PSBT details', async () => {

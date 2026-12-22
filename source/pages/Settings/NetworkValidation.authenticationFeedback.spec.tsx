@@ -212,7 +212,7 @@ async function show(kind: FormKind, locale: Locale, proposedChainId = 31337) {
   mockProposal.chainConfig.chainId = `0x${proposedChainId.toString(16)}`;
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     resources: { [locale]: { translation: resources[locale] } },
     react: { useSuspense: false },
@@ -342,7 +342,7 @@ describe('exact app-owned authentication message mapping', () => {
     async (locale) => {
       const i18n = createInstance();
       await i18n.init({
-        initImmediate: false,
+        initAsync: false,
         lng: locale,
         resources: { [locale]: { translation: resources[locale] } },
       });

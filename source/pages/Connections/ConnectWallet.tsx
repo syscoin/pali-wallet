@@ -1,5 +1,3 @@
-import { p2mrAddressChain } from '../../shared/p2mrPublication';
-import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { Dialog } from '@headlessui/react';
 import { ShieldExclamationIcon } from '@heroicons/react/outline';
 import React, {
@@ -12,6 +10,8 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { frameSiteNetwork } from '../../shared/frameSite';
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { LazyAccountBalance } from 'components/AccountBalance';
 import { AccountIdenticon as AccountIcon } from 'components/AccountIdenticon';
 import {
@@ -32,6 +32,7 @@ import trustedApps from 'constants/trustedApps.json';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { useIncrementalList } from 'hooks/useIncrementalList';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { resolveDappAccount } from 'state/dapp/accountScope';
 import { RootState } from 'state/store';
 import { selectAccountAssets } from 'state/vault/selectors';
@@ -342,6 +343,12 @@ export const ConnectWallet = () => {
                 </p>
               </div>
 
+              {accountType === 'HDAccount' &&
+                frameSiteNetwork(activeNetwork) && (
+                  <p className="text-xs text-brand-graylight mt-2">
+                    {t('connections.reviewFrameAddress')}
+                  </p>
+                )}
               {connectedAccount && (
                 <div className="mt-3 p-2 bg-bkg-4 rounded-lg">
                   <p className="text-xs text-brand-graylight">

@@ -20,6 +20,7 @@ const { dataSlice, hexlify } =
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 import { jsonStorageEqual } from '../../../shared/jsonStorageEqual';
+import { NEVM_HISTORY_PREFIX } from '../../../shared/nevmHistoryKey';
 import { isStrongWalletPassword } from '../../../shared/passwordPolicy';
 import { isPendingShrincsAccount } from '../../../wallet/accountRecords';
 import { LOCAL_PASSKEY_STORAGE_KEY } from '../../../wallet/browserLocalPasskeyStorage';
@@ -114,6 +115,7 @@ const resetOwnedKey = (key: string) =>
   key.startsWith('sysweb3-vault-') ||
   key.startsWith(EVM_SIGNED_RECORD_PREFIX) ||
   key.startsWith(UTXO_SIGNED_RECORD_PREFIX) ||
+  key.startsWith(NEVM_HISTORY_PREFIX) ||
   key.startsWith('state-') ||
   key === 'state' ||
   key.startsWith('pali-slh-dsa-state:') ||
@@ -798,7 +800,7 @@ export const runWalletSetup = async (
     if (ticket.identity.account.paymentAnchor) {
       const { account, network } = ticket.identity;
       const group = recoveryAccountGroups(before).find(
-        (group) => group.activeNetwork.slip44 === network.slip44
+        (candidate) => candidate.activeNetwork.slip44 === network.slip44
       );
       const saved = group?.accounts.HDAccount[account.id];
       if (

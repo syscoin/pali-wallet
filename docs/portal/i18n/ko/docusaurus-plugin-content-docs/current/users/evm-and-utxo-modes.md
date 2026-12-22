@@ -10,8 +10,10 @@ Pali는 account-based EVM network와 UTXO-based network를 지원합니다. acco
 
 예시:
 
-- Rollux 및 Syscoin NEVM dapp
+- Ethereum 메인넷과 Syscoin NEVM의 dapp
 - ERC-20, ERC-721, ERC-1155 interaction
+
+zkSYS와 테스트넷(zkTanenbaum)에서 잔액과 거래 영수증을 확인할 수 있습니다. 현재 Pali는 두 네트워크 모두에서 Earn을 비롯한 웹사이트의 메시지 서명 및 거래 전송 요청을 차단합니다.
 
 ## UTXO mode
 

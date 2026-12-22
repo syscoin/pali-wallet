@@ -6,6 +6,8 @@ Native onboarding offers create, restore and watch-only choices. The native host
 
 WalletConnect can request single transactions and message signatures from ordinary accounts on registered Ethereum (1) and NEVM (57 and 5700) networks. Each request requires a separate review. zkSYS requires a separate Frame signer and has no WalletConnect ECDSA fallback.
 
+A verified HTTPS session needs permission on the selected chain and account before requesting [SIWE sign-in or a receiving-address confirmation](../../docs/frame-message.md). Pali opens a review before releasing a stateless signature. No payment key is used. An interrupted session must request a fresh review. Transfer approval is separate.
+
 Canonical receipt inclusion confirms an ordinary transfer; no network-specific depth or L1-settlement gate applies. Later reorg observations can revise status. Nonce consumption alone never establishes success or a replacement identity. Account/network/endpoint/revision checks, reviewed exact amounts, fresh authorization, and durable pending-record acknowledgement before broadcast remain required. Speed Up and Cancel use a fresh replacement review and signature.
 
 A native watch-only account may persist public addresses in platform protected storage. That does not establish a secure vault implementation. Public addresses and their association with this device still deserve privacy protection. Network requests disclose queried addresses to the configured service; never add an analytics, crash-reporting or address-enrichment service without a separate product/privacy decision.

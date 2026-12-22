@@ -99,7 +99,7 @@ const compileFixture = async () => {
     const description = long
       ? 'This is synthetic visual fixture content. Review the details before continuing. '.repeat(30)
       : 'This is synthetic visual fixture content.';
-    i18next.init({ lng: locale, initImmediate: false, resources: Object.fromEntries(Object.entries({ en, de, es, fr, ja, ko, pt, ru, zh }).map(([key, translation]) => [key, { translation }])), interpolation: { escapeValue: false } });
+    i18next.init({ lng: locale, initAsync: false, resources: Object.fromEntries(Object.entries({ en, de, es, fr, ja, ko, pt, ru, zh }).map(([key, translation]) => [key, { translation }])), interpolation: { escapeValue: false } });
     function Fixture() {
       const [show, setShow] = useState(false);
       const close = () => setShow(false);

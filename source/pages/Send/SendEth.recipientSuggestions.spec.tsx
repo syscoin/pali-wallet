@@ -13,6 +13,8 @@ import React from 'react';
 
 import { smartAccountAddressFixture } from '../../../tests/fixtures/smartAccountAddress';
 import * as profile from '../../shared/guardianNetworkConfig';
+import * as transport from '../../shared/guardianPort';
+import * as nevm from '../../shared/nevmFrameNetwork';
 import de from 'assets/locales/de.json';
 import en from 'assets/locales/en.json';
 import es from 'assets/locales/es.json';
@@ -96,9 +98,15 @@ jest.mock('react-redux', () => ({
 jest.mock('react-router-dom', () => ({ useLocation: () => mockLocation }));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
-      key.split('.').reduce((value: any, part) => value?.[part], mockLocale) ??
-      key,
+    t: (key: string, options?: { symbol?: string }) => {
+      const message =
+        key
+          .split('.')
+          .reduce((value: any, part) => value?.[part], mockLocale) ?? key;
+      return options?.symbol
+        ? message.replace('{{symbol}}', options.symbol)
+        : message;
+    },
   }),
 }));
 jest.mock('hooks/controllerStatus', () => ({
@@ -119,6 +127,7 @@ jest.mock('hooks/useAdjustedExplorer', () => ({
 jest.mock('utils/navigationState', () => ({
   ...jest.requireActual('utils/navigationState'),
   saveNavigationState: (...args: any[]) => mockSave(...args),
+  clearTransactionNavigationState: jest.fn(async () => undefined),
 }));
 jest.mock('utils/index', () => ({
   getWalletNavigationScope: (...args: any[]) =>
@@ -751,5 +760,293 @@ it.each([
       mockLocation.state = undefined;
       profileMock.mockRestore();
     }
+  }
+);
+
+it.each([
+  'submitted',
+  'uncertain',
+  'unavailable',
+  'token',
+  'shortfall',
+  'reselect',
+  'history',
+])(
+  'native Frame Send isolates the reviewed SYS payment (%s)',
+  async (outcome) => {
+    const uncertain = outcome === 'uncertain';
+    const chainId = uncertain ? 5700 : 57;
+    const symbol = uncertain ? 'tSYS' : 'SYS';
+    const explorer = uncertain
+      ? 'https://explorer.tanenbaum.io'
+      : 'https://explorer.syscoin.org';
+    mockState.vault = vaultReducer(
+      mockState.vault,
+      setAccountBalances({ ethereum: 1, syscoin: 0 })
+    );
+    mockState.vault = {
+      ...mockState.vault,
+      activeNetwork: {
+        ...mockState.vault.activeNetwork,
+        chainId,
+        url: uncertain ? 'https://rpc.tanenbaum.io' : 'https://rpc.syscoin.org',
+        currency: 'sys',
+      },
+    };
+    const button = () =>
+      screen.queryByRole('button', { name: 'Send ' + symbol + ' from Frame' });
+    const route = () => (
+      <React.Suspense fallback={null}>
+        <SendEth />
+      </React.Suspense>
+    );
+    if (outcome === 'token')
+      mockLocation.state = {
+        walletScope: getWalletNavigationScope(),
+        selectedAsset: {
+          contractAddress: SECOND,
+          chainId,
+          decimals: 18,
+          tokenSymbol: 'SYS',
+          isNft: false,
+        },
+      };
+    const view = render(route());
+    expect(button()).toBeNull();
+    const hash = '0x' + '42'.repeat(32);
+    const pin = jest.spyOn(nevm, 'nevmWalletNetwork').mockReturnValue({
+      pins: { chainId, enabled: true, genesisHash: hash },
+      url: uncertain ? 'https://rpc.tanenbaum.io' : 'https://rpc.syscoin.org',
+    });
+    const send = jest
+      .fn()
+      .mockResolvedValueOnce({
+        title: 'Review SYS',
+        infoOnly: outcome === 'shortfall',
+        description: 'Check recipient',
+        rows: [{ label: 'Recipient', value: SECOND }],
+        button: 'Confirm payment',
+      })
+      .mockResolvedValueOnce({ hash, uncertain });
+    if (outcome === 'unavailable')
+      send.mockReset().mockRejectedValueOnce(Error('not available'));
+    const close = jest.fn();
+    const openPort = jest
+      .spyOn(transport, 'openGuardianPort')
+      .mockReturnValue({ send, close });
+    try {
+      view.rerender(route());
+      if (outcome === 'token') {
+        expect(button()).toBeNull();
+        expect(openPort).not.toHaveBeenCalled();
+        return;
+      }
+      expect(button()).toBeInTheDocument();
+      const openRecent = async () => {
+        fireEvent.click(button()!);
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Recent Frame payments' })
+        );
+        const field = screen.getByLabelText(en.localPasskey.password);
+        expect(field).toHaveValue('');
+        fireEvent.change(field, { target: { value: 'password' } });
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole('button', { name: 'View payments' })
+          );
+        });
+      };
+      if (outcome === 'history') {
+        const row = {
+          sender: FIRST,
+          recipient: SECOND,
+          amount: '1.23',
+          symbol: 'SYS',
+          createdAt: 1700000000000,
+        };
+        send
+          .mockReset()
+          .mockResolvedValueOnce([{ ...row, id: hash, status: 'unknown' }])
+          .mockResolvedValueOnce([
+            { ...row, id: hash, status: 'included', fee: '0.001' },
+          ]);
+        await openRecent();
+        expect(await screen.findByText(hash)).toHaveClass('select-text');
+        expect(
+          screen.getByText(/Unknown can mean you are offline/)
+        ).toBeVisible();
+        expect(screen.getByText('Unknown')).toBeVisible();
+        expect(screen.getByText(FIRST, { selector: 'dd' })).toBeVisible();
+        expect(screen.getByText(SECOND, { selector: 'dd' })).toBeVisible();
+        expect(screen.getByText('1.23 SYS')).toBeVisible();
+        expect(
+          screen.getByRole('link', { name: /View transaction/ })
+        ).toHaveAttribute('href', explorer + '/tx/' + hash);
+        expect(close).toHaveBeenCalledTimes(1);
+        view.unmount();
+        render(route());
+        expect(screen.queryByText(hash)).toBeNull();
+        await openRecent();
+        expect(
+          await screen.findByText('Included · finality not checked')
+        ).toBeVisible();
+        expect(screen.getByText('0.001 SYS')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: en.buttons.back }));
+        expect(screen.getByLabelText(en.localPasskey.password)).toHaveValue('');
+        expect(openPort).toHaveBeenCalledTimes(2);
+        expect(close).toHaveBeenCalledTimes(2);
+        const command = { kind: 'frame-history', password: 'password' };
+        expect(send.mock.calls).toEqual([[command], [command]]);
+        expect(mockNavigateWithContext).not.toHaveBeenCalled();
+        return;
+      }
+      fireEvent.click(screen.getByRole('button', { name: en.send.max }));
+      expect(button()).toBeNull();
+      if (outcome === 'reselect') {
+        fireEvent.click(screen.getByText(en.send.native));
+        fireEvent.click(button()!);
+        expect(await screen.findByLabelText('Amount in SYS')).toHaveValue('');
+        expect(openPort).not.toHaveBeenCalled();
+        return;
+      }
+      if (uncertain)
+        mockEmitter.mockImplementation(async (path) =>
+          path[1] === 'resolveEns' ? SECOND : undefined
+        );
+      await act(async () => {
+        fireEvent.change(receiver(), {
+          target: { value: uncertain ? 'pay.eth' : SECOND },
+        });
+      });
+      fireEvent.change(screen.getByPlaceholderText(en.send.amount), {
+        target: { value: '1.000000000000000001' },
+      });
+      fireEvent.click(button()!);
+      const password = await screen.findByLabelText(en.localPasskey.password);
+      expect(screen.getByLabelText('Amount in ' + symbol)).toHaveValue(
+        '1.000000000000000001'
+      );
+      fireEvent.change(password, { target: { value: 'synthetic' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Review payment' }));
+      if (outcome === 'unavailable') {
+        await screen.findByText(/Could not open the review/);
+        expect(password).toHaveValue('');
+        expect(screen.getByPlaceholderText(en.send.receiver)).not.toBeVisible();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(mockNavigateWithContext).not.toHaveBeenCalled();
+        return;
+      }
+      if (outcome === 'shortfall') {
+        const back = await screen.findByRole('button', {
+          name: en.buttons.back,
+        });
+        expect(
+          screen.queryByRole('button', { name: 'Confirm payment' })
+        ).toBeNull();
+        expect(close).toHaveBeenCalled();
+        fireEvent.click(back);
+        expect(screen.getByLabelText('Amount in ' + symbol)).toHaveValue(
+          '1.000000000000000001'
+        );
+        expect(screen.getByLabelText(en.localPasskey.password)).toHaveValue('');
+        fireEvent.click(
+          screen.getByRole('button', { name: en.buttons.cancel })
+        );
+        const typed = screen.getByPlaceholderText(
+          en.send.amount
+        ) as HTMLInputElement;
+        expect(typed.value).toBe('1.000000000000000001');
+        expect(send).toHaveBeenCalledTimes(1);
+        return;
+      }
+      const confirm = await screen.findByRole('button', {
+        name: 'Confirm payment',
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith({
+        kind: 'review-frame',
+        recipient: SECOND,
+        amount: '1.000000000000000001',
+        password: 'synthetic',
+      });
+      expect(screen.getByText(SECOND, { selector: 'dd' })).toBeInTheDocument();
+      fireEvent.click(confirm);
+      await screen.findByText(hash);
+      expect(
+        screen.getByRole('link', { name: /View transaction/ })
+      ).toHaveAttribute('href', explorer + '/tx/' + hash);
+      expect(
+        screen.getByText(
+          uncertain ? 'Submission status unknown' : 'Transaction submitted'
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Confirm payment' })
+      ).toBeNull();
+      expect(send).toHaveBeenLastCalledWith({ kind: 'confirm-frame' });
+      expect(close).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: en.buttons.close }));
+      expect(mockNavigate).toHaveBeenLastCalledWith('/home', { replace: true });
+      if (uncertain) {
+        view.unmount();
+        send.mockResolvedValueOnce([
+          {
+            id: hash,
+            status: 'pending',
+            amount: '1.000000000000000001',
+            symbol,
+            createdAt: 1700000000000,
+            sender: FIRST,
+            recipient: SECOND,
+          },
+        ]);
+        render(route());
+        await openRecent();
+        expect(screen.getByText('Pending')).toBeVisible();
+        expect(screen.getByText('1.000000000000000001 tSYS')).toBeVisible();
+        expect(screen.getByText(hash)).toBeVisible();
+        expect(
+          screen.getByRole('link', { name: /View transaction/ })
+        ).toHaveAttribute('href', explorer + '/tx/' + hash);
+        expect(send.mock.calls.map(([c]) => c.kind)).toEqual([
+          'review-frame',
+          'confirm-frame',
+          'frame-history',
+        ]);
+      }
+      expect(mockNavigateWithContext).not.toHaveBeenCalled();
+    } finally {
+      mockLocation.state = undefined;
+      pin.mockRestore();
+      openPort.mockRestore();
+    }
+  }
+);
+
+it.each(locales)(
+  '%s renders the NEVM Send and history prompts in the selected language',
+  async (_language, resource) => {
+    mockLocale = resource;
+    const { default: NevmWalletSend } = await import('./NevmWalletSend');
+    const labels = resource.nevmPayment;
+    render(
+      <NevmWalletSend
+        chainId={5700}
+        draft={{ recipient: '', amount: '' }}
+        issue={() => undefined}
+        prepare={jest.fn()}
+        onExit={jest.fn()}
+      />
+    );
+    const withSymbol = (label: string) => label.replace('{{symbol}}', 'tSYS');
+    expect(
+      screen.getByRole('heading', { name: withSymbol(labels.send) })
+    ).toBeVisible();
+    expect(screen.getByLabelText(withSymbol(labels.amount))).toBeVisible();
+    expect(screen.getByLabelText(labels.address)).toBeVisible();
+    expect(screen.getByRole('button', { name: labels.review })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: labels.history }));
+    expect(screen.getByRole('heading', { name: labels.history })).toBeVisible();
+    expect(screen.getByRole('button', { name: labels.view })).toBeDisabled();
   }
 );

@@ -21,6 +21,7 @@ import {
   assertUtxoBuilderFee,
   isPositiveSptAmount,
 } from '../../../../source/utils/syscoinPsbtValues.ts';
+import { verifyPsbtEnvelope } from '../../../../source/wallet/psbtApprovals.ts';
 import { createOwnedUtxoBlockbookRead } from '../../../../source/wallet/utxoBlockbookReads.ts';
 import {
   isPositiveSptGuid,
@@ -79,6 +80,7 @@ export type NativeUtxoReplacement = Readonly<{ txid: string; mode: UtxoReplaceme
 
 export type NativeUtxoReview = Readonly<{
   signsP2MRInputs?: true;
+  mayUseCompactSignature?: true;
   transactionOptions: UtxoTransactionOptions;
   assetDisplay?: NativeUtxoAsset;
   feeSatoshis: string;
@@ -224,11 +226,12 @@ export function createNativeUtxoSend(
     readController?.abort();
     const controller = new AbortController();
     readController = controller;
-    await verifyEndpoint(controller.signal, assertCurrent);
+    const rawTxBatch = await verifyEndpoint(controller.signal, assertCurrent);
     const read = createOwnedUtxoBlockbookRead(
       {
         kind: 'wallet',
         compactHistoryCheckpoint: authorization.compactHistoryCheckpoint,
+        rawTxBatch,
         address: scope.account.address,
         xpub: scope.account.xpub,
         url: scope.network.url,
@@ -260,6 +263,7 @@ export function createNativeUtxoSend(
   };
   return Object.freeze({
     cancel,
+    ...(compact && { supportsCompactPayment: true as const }),
     isReviewCurrent(view: NativeUtxoReview): boolean {
       if (!review || review.view !== view) return false;
       try { session.assertCurrent(); } catch { return false; }
@@ -333,7 +337,7 @@ export function createNativeUtxoSend(
         }
       });
     },
-    async feeRecommendations(external?: AbortSignal): Promise<string> {
+    async feeRecommendations(external?: AbortSignal): Promise<number> {
       return run(async () => {
         const current = revision, expires = now() + REVIEW_MS;
         const check = () => { capture(current, expires)(); if (external?.aborted) throw new CustodyRuntimeError('CANCELLED'); };
@@ -344,7 +348,9 @@ export function createNativeUtxoSend(
           const read = await ownedRead(check);
           const rate = await readPublicSyscoinFee(scope.network.url, read);
           check();
-          return String(utxoFeeRateUnits(rate));
+          // Validate the quote but keep coins/vB fractional until the user selects a preset.
+          utxoFeeRateUnits(rate);
+          return rate;
         } finally { external?.removeEventListener('abort', abort); }
       });
     },
@@ -498,6 +504,7 @@ export function createNativeUtxoSend(
               successor,
               assertP2MRPaymentActive: read.assertP2MRPaymentActive,
               ownsPaymentScript: read.ownsPaymentScript,
+              fetchPreviousTransactions: read.fetchPreviousTransactions,
               fetchPreviousTransaction: (txid) =>
                 syscoinUtils.fetchBackendRawTx(scope.network.url, txid, read),
             }
@@ -505,19 +512,29 @@ export function createNativeUtxoSend(
           check();
           await assertUnprotected(binding.review.outpoints,check);
           assertUtxoBuilderFee(result.fee, binding.review.feeSatoshis);
+          const transactionOptions = reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf);
+          const selected = new Set(binding.review.outpoints);
+          if (authorization.paymentWatch)
+            for (const output of read.paymentSuccessors()) await authorization.paymentWatch.remember(output,check);
+          const successorInputs = read.paymentSuccessors().filter(output => selected.has(output.txid + ':' + output.vout));
+          // Only the original change outpoint can use a shorter signature. Reservation happens after approval.
+          const candidates = successorInputs.filter(output => !output.origin);
+          const mayUseCompactSignature = compact && amount.kind === 'native' && binding.signsP2MRInputs &&
+            candidates.length > 0;
+          if (mayUseCompactSignature) {
+            await binding.assertCompactFee(candidates, async () => compact);
+            check();
+          }
           const view = Object.freeze({
             ...(binding.signsP2MRInputs && { signsP2MRInputs: true as const }),
-            transactionOptions: reviewUtxoTransactionOptions(binding.rbf, amount.kind === 'spt', rbf),
+            ...(mayUseCompactSignature && { mayUseCompactSignature: true as const }),
+            transactionOptions,
             feeSatoshis: binding.review.feeSatoshis,
             outputs: binding.review.outputs,
             ...(amount.kind === 'spt' ? { assetDisplay: amount.asset } : {}),
           });
-          const selected = new Set(binding.review.outpoints);
-          if (authorization.paymentWatch)
-            for (const output of read.paymentSuccessors()) await authorization.paymentWatch.remember(output,check);
           review = { expires, binding, view, successor, usesP2MRPayment: binding.usesP2MRPayment,
-            paymentWatchPages: read.paymentWatchPages(),
-            successorInputs: read.paymentSuccessors().filter(output => selected.has(output.txid + ':' + output.vout)) };
+            paymentWatchPages: read.paymentWatchPages(), successorInputs };
           return view;
         } catch (error) {
           check();
@@ -553,6 +570,8 @@ export function createNativeUtxoSend(
               if (!retained || retained.signedDigest !== predecessor.signedDigest)
                 throw new CustodyRuntimeError('NOT_READY');
             } else {
+              if (scope.account.type === 'Ledger')
+                await verifyPsbtEnvelope(scope.network, selected.binding.psbt, read, check);
               await read.assertReviewedInputsAvailable(
                 selected.binding.review.outpoints
               );

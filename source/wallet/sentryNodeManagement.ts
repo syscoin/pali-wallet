@@ -19,6 +19,10 @@ import {
 } from './sentryCollateral.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
 
+// A wallet action has no site permission to capture. Only the local controller
+// can supply this marker. A serialized origin can never select the wallet path.
+export const localNodeLink = Symbol('Pali node settings');
+
 export type SentryNodeLinkReview = Readonly<{
   id: string;
   network: SentryNetwork;
@@ -190,9 +194,12 @@ export function createSentryNodeManagement<Scope>(
     },
     async prepareLink(
       raw: unknown,
-      origin: string
+      origin: string | typeof localNodeLink
     ): Promise<SentryNodeLinkReview> {
-      const requestScope = host.captureLinkScope(origin);
+      const requestScope =
+        origin === localNodeLink
+          ? { scope: host.captureScope(), assertCurrent: () => undefined }
+          : host.captureLinkScope(origin);
       const { scope } = requestScope;
       const check = () => {
         assertCurrent(scope);
@@ -252,7 +259,7 @@ export function createSentryNodeManagement<Scope>(
         throw new Error('Unable to create a Sentry link approval');
       const review = Object.freeze({
         id,
-        origin,
+        origin: origin === localNodeLink ? 'Pali' : origin,
         network: initial.network,
         serviceUrl: initial.serviceUrl,
         node: copyNode(node),

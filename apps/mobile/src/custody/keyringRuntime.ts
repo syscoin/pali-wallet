@@ -1,7 +1,13 @@
+import {isFrameWeb3Message} from '../../../../source/shared/frameWeb3.ts';
+import { frameSiteOrigin, hasFrameSiteNetworks } from '../../../../source/shared/frameSite.ts';
+import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
+import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
+import { hasNevmFrameNetwork, nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
+import type { NativeFrameHost, NativeFrameApproval } from '../connections/nevmFrames.ts';
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
-import { guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
+import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
-import { isP2MRPaymentRegistration, REGTEST_SHRINCS_GENESIS, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
+import { isP2MRPaymentRegistration, usesP2MRPaymentSigner, REGTEST_SHRINCS_GENESIS, paymentWindowSnapshot, readPaymentWindowBalance, requiredPaymentWatchRange, scopedPublicShrincsGenesis } from '../../../../source/shared/p2mrPaymentAddress.ts';
 import { isMnemonicPaymentAccount, isPendingShrincsAccount } from '../../../../source/wallet/accountRecords.ts';
 import isEqual from 'lodash/isEqual.js';
 import { createBoundedRpcFetch } from './boundedRpcFetch.ts';
@@ -206,7 +212,7 @@ import { stageInitialWallet, type RecoveryAccountGroup } from '../../../../sourc
 import type { NativeUtxoSend } from './utxoSend.ts';
 import type { UtxoSignedScope } from '../../../../source/wallet/utxoSignedBinding.ts';
 import { canonicalSentryNetwork, SENTRY_NETWORKS, type SentryNetwork } from '../../../../source/shared/sentryNetworks.ts';
-import { deriveSentryVaultId } from '../../../../source/wallet/sentryKeyVault.ts';
+import { createSentryKeyVault, deriveSentryVaultId } from '../../../../source/wallet/sentryKeyVault.ts';
 import type { DeriveSentryPublicKey, NativeSentryKeyManagement } from './sentryKeyManagement.ts';
 import { createSentryCollateralCoordinator } from '../../../../source/wallet/sentryCollateral.ts';
 import { createNativeSentryCollateral, createNativeSentryNodeManagement, type NativeSentryNodeManagement } from './sentryNodeManagement.ts';
@@ -267,6 +273,7 @@ export type KeyringRuntimeDependencies = Readonly<{
   deriveSentryPublicKey?: DeriveSentryPublicKey;
   /** Signing execution is qualified separately from public-key import. */
   runSentryCrypto?: RunSentryCrypto;
+  nevmHistory?: Omit<NevmHistoryJournal, 'crypto'>;
   guardianSlotStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   compactPaymentStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
   paymentWatchStore?: import('../../../../source/wallet/utxoCompactSuccessor.ts').UtxoCompactStore;
@@ -323,6 +330,14 @@ export type NativeSlhDsaAccount = Readonly<{
   signActionHash(input: Parameters<NativeSlhDsaRuntime['signActionHash']>[0], approval: Parameters<NativeSlhDsaRuntime['signActionHash']>[1], assertDelivery: () => void): ReturnType<NativeSlhDsaRuntime['signActionHash']>;
 }>;
 
+export type NativeNevmWalletAccount = Readonly<{ accountId: string; address: string; networkId: string }>;
+export type NativeNevmWalletDraft = NativeNevmWalletAccount & Readonly<{ payment: NevmPayment }>;
+export type NativeNevmWalletApproval = Readonly<{
+  view: import('../../../../source/wallet/nevmFrameService.ts').NevmFrameReview;
+  confirm(): Promise<string>;
+  close(): void;
+}>;
+
 export interface KeyringRuntime extends CustodyRuntime {
   readonly ledger: NativeLedgerRuntime;
   readonly trezor: NativeTrezorView;
@@ -377,6 +392,10 @@ export interface KeyringRuntime extends CustodyRuntime {
   /** Native transfer host only; never exposed directly to a screen. */
   readonly transfers?: NativeTransferRuntime;
   openUtxoSend?(assertCurrent: () => void): Promise<NativeUtxoSend>;
+  readNevmWalletHistory?(account: NativeNevmWalletAccount, lifetime: AbortSignal, assertOwner: () => void,
+    authentication: NativePrivateAuthentication): Promise<readonly NevmHistoryItem[]>;
+  openNevmWallet?(draft: NativeNevmWalletDraft, lifetime: AbortSignal, assertOwner: () => void,
+    authentication: NativePrivateAuthentication, onBroadcast: (hash: string) => void): Promise<NativeNevmWalletApproval>;
   openGuardianHd?(lifetime: AbortSignal, assertOwner: () => void, authentication: NativePrivateAuthentication): Promise<GuardianAccess>;
   /** Internal Sentry review and encrypted storage only. */
   getSentryKeyNetwork?(): SentryNetwork | undefined;
@@ -514,6 +533,15 @@ export function createKeyringRuntimeFactory(
         const openKeyring = (scope: State, trezorHost?: TrezorHost) => {
           const options = { captureEvmSubmission: null, secretLifetime: 'operation' as const,
             signP2MRPayment: bindP2MRPaymentSigner(dependencies.runSentryCrypto),
+            async deriveFourShrincsPaymentKeys(secretKey: string, check: () => void) {
+              check();
+              if (!dependencies.runSentryCrypto) throw new KeyringRuntimeError('NOT_READY');
+              const { publicKey } = await dependencies.runSentryCrypto<{ publicKey: string }>(
+                { type: 'deriveFourShrincsPaymentKeys', secretKey }, check
+              );
+              check();
+              return publicKey;
+            },
             async readPublicShrincsPaymentStatus(network: State['activeNetwork'], check: () => void) {
               const guard = () => { check(); scopedPublicShrincsGenesis(network, scope.activeNetwork); };
               guard();
@@ -2092,7 +2120,40 @@ export function createKeyringRuntimeFactory(
             const bound=await bindSentryNodes(captured,session.assertCurrent);
             session.assertCurrent();retireSentryKeys();
             const settingsKey=sentrySettingsStorageKey(bound.scope.vaultId,bound.scope.network);
+            const snapshot = catalogueSnapshot!;
+            const selected = selectedAccount();
+            const network = findUtxoNetwork(snapshot.active.networkId, snapshot.utxoNetworks);
+            const account = state.accounts[selected.type]?.[selected.index];
+            const ring = keyring;
+            const runCrypto = dependencies.runSentryCrypto;
+            const checkCold = () => {
+              session.assertCurrent();
+              if (authentication) assertNativePrivateAuthentication(authentication);
+              if (!network || !account || !authentication || catalogueSnapshot !== snapshot || ring !== keyring ||
+                  state.accounts[selected.type]?.[selected.index] !== account ||
+                  state.activeAccount.id !== selected.index || state.activeAccount.type !== selected.type ||
+                  state.activeNetwork.chainId !== network.chainId || state.activeNetwork.url !== network.endpoint)
+                throw new KeyringRuntimeError('CANCELLED');
+            };
+            const coldVault = storage.sentryKeys && runCrypto && network && account && authentication &&
+              ['HDAccount','Imported'].includes(selected.type) &&
+              usesP2MRPaymentSigner(selected.type, account, { kind:'syscoin',chainId:network.chainId,slip44:network.slip44 }) &&
+              isP2MRPaymentAddress(account.address,network)
+              ? createSentryKeyVault({...storage.sentryKeys.bind(bound.scope, checkCold), crypto: () => globalThis.crypto})
+              : undefined;
             sentryNodes=createNativeSentryNodeManagement({...bound,lifetime,fetch:dependencies.utxoFetch,
+              ...(coldVault && network && account && runCrypto && authentication && { cold: {
+                check: checkCold, runCrypto, url:network.endpoint, recipient:account.address,
+                keys: () => coldVault.listSentryKeys(bound.scope.vaultId,bound.scope.network),
+                async unlock(check) {
+                  check();
+                  const seed = await withSoftwareSecret('transaction', lifetime, check,
+                    secret => ring.getSeed(secret), null, null, { authentication, assertCurrent: checkCold });
+                  check();
+                  if(typeof seed !== 'string' || !ring.isSeedValid(seed)) throw new KeyringRuntimeError('OPERATION_FAILED');
+                  return id => coldVault.loadSentryKey({seed,id,vaultId:bound.scope.vaultId,network:bound.scope.network,assertCurrent:check});
+                },
+              }}),
               async readSettings(){session.assertCurrent();const value=await storage.keyringStorage.get(settingsKey);session.assertCurrent();return value;},
               isAuthenticating() {
                 try { return !!authentication && nativePrivateAuthenticationScope(authentication).isAuthenticating(); }
@@ -2217,6 +2278,96 @@ export function createKeyringRuntimeFactory(
               }),
             });
             return sentryApprovals;
+          });
+        // The wallet-only entry points share owner checks and encrypted storage.
+        // Reading history never receives the signing worker or broadcast callback.
+        const nevmWalletSession = (captured: number, draft: NativeNevmWalletAccount, lifetime: AbortSignal,
+          assertOwner: () => void, authentication: NativePrivateAuthentication) => {
+          const store = dependencies.nevmHistory;
+          if (!walletCrypto || !store || !authentication || typeof assertOwner !== 'function' ||
+              typeof lifetime?.aborted !== 'boolean' || typeof lifetime.addEventListener !== 'function' ||
+              typeof lifetime.removeEventListener !== 'function') throw new KeyringRuntimeError('NOT_READY');
+          const session = privateDomainSession(captured, assertOwner, authentication);
+          const selected = selectedAccount(), snapshot = catalogueSnapshot!;
+          const network = snapshot.networks.find(n => n.id === snapshot.active.networkId);
+          const ring = keyring, account = state.accounts.HDAccount[selected.index];
+          if (selected.type !== 'HDAccount' || selected.slip44 !== 60 || selected.id !== draft.accountId ||
+              selected.address !== draft.address || !network || network.id !== draft.networkId ||
+              findKnownNativeNetwork(network.id)?.registrationHash !== snapshotNativeNetwork(network).registrationHash ||
+              !nevmWalletNetwork(network) ||
+              !account || account.paymentProfile ||
+              checkedAccount(account, selected.index, network.id, snapshot.utxoNetworks).address !== selected.address)
+            throw new KeyringRuntimeError('NOT_READY');
+          const check = () => {
+            session.assertCurrent();
+            if (lifetime.aborted || walletCrypto !== globalThis.crypto || selectedAccount() !== selected || state.accounts.HDAccount[selected.index] !== account ||
+                state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
+                state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl ||
+                !nevmWalletNetwork(network)) throw new KeyringRuntimeError('CANCELLED');
+          };
+          check();
+          const options = {
+            index: selected.index, address: selected.address, network,
+            current: check, checkDocument: async () => check(),
+            journal: { ...store, crypto: walletCrypto },
+            fetch: dependencies.connectionFetch ?? walletFetch,
+          };
+          const withOwner = <T>(purpose: 'transaction' | 'secret-read', work: (input: typeof options & { phrase: string }) => Promise<T>) =>
+            withSoftwareSecret(purpose, lifetime, check, async secret => {
+              const phrase = await ring.getSeed(secret);
+              check();
+              if (typeof phrase !== 'string' || !ring.isSeedValid(phrase)) throw new KeyringRuntimeError('OPERATION_FAILED');
+              return work({ ...options, phrase });
+            }, null, null, { authentication, assertCurrent: check });
+          return { check, withOwner };
+        };
+        const readNevmWalletHistory: NonNullable<KeyringRuntime['readNevmWalletHistory']> = (account, lifetime, assertOwner, authentication) =>
+          runPrivateDomain(async captured => {
+            const { check, withOwner } = nevmWalletSession(captured, account, lifetime, assertOwner, authentication);
+            const service = await import('../../../../source/wallet/nevmFrameService.ts');
+            check();
+            const rows = await withOwner('secret-read', service.readNevmWalletHistory);
+            check();
+            return Object.freeze(rows.map(row => Object.freeze({ ...row })));
+          });
+        const openNevmWallet: NonNullable<KeyringRuntime['openNevmWallet']> = (draft, lifetime, assertOwner, authentication, onBroadcast) =>
+          runPrivateDomain(async captured => {
+            const run = dependencies.runSentryCrypto;
+            if (!run || typeof onBroadcast !== 'function') throw new KeyringRuntimeError('NOT_READY');
+            const payment = Object.freeze({ ...draft.payment });
+            if (!isNevmPayment(payment)) throw new KeyringRuntimeError('INVALID_INPUT');
+            const { check, withOwner } = nevmWalletSession(captured, draft, lifetime, assertOwner, authentication);
+            const { openNevmWalletReview } = await import('../../../../source/wallet/nevmFrameService.ts');
+            check();
+            let review: NativeNevmWalletApproval | undefined;
+            const close = () => {
+              lifetime.removeEventListener('abort', close);
+              review?.close();
+              review = undefined;
+            };
+            try {
+              await withOwner('transaction', async options => {
+                review = await openNevmWalletReview({ ...options, payment, run, onBroadcast,
+                  slotsFor: frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, options.phrase, check),
+                });
+              });
+              check();
+              const prepared = review;
+              if (!prepared) throw new KeyringRuntimeError('CANCELLED');
+              lifetime.addEventListener('abort', close, { once: true });
+              return Object.freeze({
+                view: Object.freeze({ ...prepared.view,
+                  rows: Object.freeze(prepared.view.rows.map(row => Object.freeze({ ...row }))) }),
+                close,
+                confirm: () => runPrivateDomain(async () => {
+                  try {
+                    check();
+                    if (prepared !== review || prepared.view.infoOnly) throw new KeyringRuntimeError('CANCELLED');
+                    return await prepared.confirm();
+                  } finally { close(); }
+                }),
+              });
+            } catch (error) { close(); throw error; }
           });
         const openGuardianHd: NonNullable<KeyringRuntime['openGuardianHd']> = (lifetime, assertOwner, authentication) =>
           runPrivateDomain(async captured => {
@@ -5354,6 +5505,100 @@ export function createKeyringRuntimeFactory(
               check();
               return { snapshot, selected, account, network, approval, check, binding };
             };
+            const nevmFrame: NativeFrameHost | undefined = (hasFrameSiteNetworks || hasNevmFrameNetwork) && credentialVault && dependencies.runSentryCrypto ? {
+              supportsBridge: hasNevmFrameNetwork,
+              supportsMessages: hasFrameSiteNetworks,
+              available(origin, method) {
+                if (!catalogueSnapshot || !connectionNetwork || connectionNetwork.kind !== sdk.INetworkType.Ethereum ||
+                    connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
+                const network = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
+                return !!network && !!findKnownNativeNetwork(network.id, network) &&
+                  (method === 'eth_sendTransaction' || method === 'eth_requestAccounts'
+                    ? !!dependencies.nevmHistory && !!walletCrypto && frameSiteOrigin(connectionNetwork, origin) && frameSiteOrigin(network, origin)
+                    : method && isFrameWeb3Message(method)
+                    ? frameSiteOrigin(connectionNetwork,origin) && frameSiteOrigin(network,origin)
+                    : !!nevmFrameNetwork(connectionNetwork, origin) && !!nevmFrameNetwork(network, origin));
+              },
+              prepare(input) {
+                return runPrivateDomain(async ownerGeneration => {
+                  const { approval, authentication, request, origin, checkDocument, onBroadcast } = input;
+                  const session = privateDomainSession(ownerGeneration, () => {
+                    assertOwner();
+                    approval.assertCurrent();
+                  }, authentication);
+                  const run = dependencies.runSentryCrypto;
+                  const selected = selectedAccount();
+                  const snapshot = catalogueSnapshot!;
+                  const network = getNativeNetwork(input.networkId, snapshot.networks);
+                  const ring = keyring;
+                  const account = state.accounts.HDAccount[selected.index];
+                  if (!run || !nevmFrame?.available(origin, request.method) || selected.type !== 'HDAccount' ||
+                      selected.id !== input.accountId || selected.slip44 !== 60 || input.networkId !== snapshot.active.networkId ||
+                      !account || account.paymentProfile || checkedAccount(account, selected.index, network.id, snapshot.utxoNetworks).address !== selected.address)
+                    throw new KeyringRuntimeError('NOT_READY');
+                  const check = () => {
+                    session.assertCurrent();
+                    if (selectedAccount() !== selected || state.accounts.HDAccount[selected.index] !== account ||
+                        state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
+                        state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl ||
+                        !nevmFrame.available(origin, request.method)) throw new KeyringRuntimeError('CANCELLED');
+                  };
+                  check();
+                  const { openNevmFrameReview } = await import('../../../../source/wallet/nevmFrameService.ts');
+                  await checkDocument();
+                  check();
+                  let review: NativeFrameApproval | undefined;
+                  try {
+                    const purpose = request.method === 'pali_sendFrameTransaction' || request.method === 'eth_sendTransaction' ? 'transaction' : 'secret-read';
+                    await withSoftwareSecret(purpose, approval.signal, check, async secret => {
+                      const phrase = await ring.getSeed(secret);
+                      check();
+                      if (typeof phrase !== 'string' || !ring.isSeedValid(phrase)) throw new KeyringRuntimeError('OPERATION_FAILED');
+                      const owner = { phrase, index: selected.index, address: selected.address, network, origin, run,
+                        current: check, checkDocument, fetch: dependencies.connectionFetch ?? walletFetch };
+                      if (request.method === 'eth_requestAccounts' || request.method === 'eth_sendTransaction') {
+                        const { openFrameSite } = await import('../../../../source/wallet/frameSiteService.ts');
+                        const store = dependencies.nevmHistory;
+                        if (!store || !walletCrypto || walletCrypto !== globalThis.crypto) throw new KeyringRuntimeError('NOT_READY');
+                        review = await openFrameSite({ ...owner,
+                          transaction: request.method === 'eth_sendTransaction' ? {
+                            params: request.params, sender:request.sender, onBroadcast, journal:{ ...store, crypto:walletCrypto }
+                          } : undefined,
+                        });
+                      } else {
+                        const store = dependencies.nevmHistory;
+                        const submitting = request.method === 'pali_sendFrameTransaction';
+                        if (submitting && (!store || !walletCrypto || walletCrypto !== globalThis.crypto))
+                          throw new KeyringRuntimeError('NOT_READY');
+                        review = await openNevmFrameReview({ ...owner, onBroadcast, method: request.method, params: request.params,
+                          ...('sender' in request && {sender:request.sender}),
+                          ...(submitting && store && walletCrypto && {
+                            journal: { ...store, crypto: walletCrypto },
+                            slotsFor: frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check),
+                          }),
+                        });
+                      }
+                    }, null, null, { authentication, assertCurrent: check });
+                    check();
+                    const prepared = review;
+                    if (!prepared) throw new KeyringRuntimeError('CANCELLED');
+                    return Object.freeze({
+                      view: Object.freeze({ ...prepared.view,
+                        rows: Object.freeze(prepared.view.rows.map(row => Object.freeze({ ...row }))) }),
+                      close: () => prepared.close(),
+                      confirm: () => runPrivateDomain(async () => {
+                        check();
+                        try { return await prepared.confirm(); }
+                        finally { prepared.close(); }
+                      }),
+                    });
+                  } catch (cause) {
+                    review?.close();
+                    throw cause;
+                  }
+                });
+              },
+            } : undefined;
             const captureLocalSmartOwners = () => captureSmartSigningOwners();
             const findLocalEcdsaOwner = (address: string): SmartAccountLocalOwner | null => {
               const owner = captureSmartSigningOwners().localOwners.find(owner => owner.address.toLowerCase() === address.toLowerCase());
@@ -5362,6 +5607,7 @@ export function createKeyringRuntimeFactory(
             return Object.freeze({
               repository,
               walletBindingId,
+              ...(nevmFrame && { nevmFrame }),
               assertOwner,
               verifyPersonalMessage(message, signature) {
                 assertOwner();
@@ -5971,6 +6217,9 @@ export function createKeyringRuntimeFactory(
             return task;
           },
           ...(credentialVault && dependencies.runSentryCrypto ? { openGuardianHd } : {}),
+          ...(credentialVault && dependencies.nevmHistory ? {
+            readNevmWalletHistory, ...(dependencies.runSentryCrypto ? { openNevmWallet } : {}),
+          } : {}),
           ...(storage.sentryNodes && dependencies.utxoFetch ? { getSentryKeyNetwork, openSentryNodeManagement } : {}),
           ...(storage.sentryNodes && storage.sentryKeys && dependencies.utxoFetch && typeof dependencies.runSentryCrypto === 'function'
             ? { getSentryKeyNetwork, openSentryApprovals } : {}),
@@ -6309,11 +6558,6 @@ export function createKeyringRuntimeFactory(
               if (account.paymentProfile === 'p2mr-hd-v1' && dependencies.utxoFetch && utxoRecords) {
                 const paymentNetwork = p2mrPaymentNetwork(network);
                 if (!paymentNetwork) throw new KeyringRuntimeError('NOT_READY');
-                const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint, xpub, address, paymentNetwork},
-                  controller.signal, guard, dependencies.utxoFetch);
-                const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
-                  {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
-                const found = await keyring.discoverP2MRPaymentAccount({...owned, ...journal});
                 const watch = paymentNetwork !== 'regtest' && dependencies.paymentWatchStore
                   ? paymentSuccessorWatch(dependencies.paymentWatchStore, network.genesisHash, xpub, network.addressNetwork.bech32)
                   : undefined;
@@ -6321,13 +6565,23 @@ export function createKeyringRuntimeFactory(
                 const session = await openUtxoReadSession(network, { fetch, timeoutMs: 12000 },
                   controller.signal, true, 2 * 1024 * 1024, 128 * 1024, guard);
                 try {
+                  const paymentBalance = paymentWindowSnapshot({
+                    compact: Boolean(watch),
+                    load: path => session.read(path, 'optional-query'),
+                    anchor: { hash: session.anchorHash!, height: session.observedHeight },
+                  });
+                  const owned = createOwnedUtxoBlockbookRead({kind: 'wallet', compactHistoryCheckpoint: paymentHistoryCheckpoint(), url: network.endpoint, xpub, address, paymentNetwork, paymentBalance},
+                    controller.signal, guard, dependencies.utxoFetch);
+                  const journal = utxoRecords.addressDiscovery({keyring: transactionRecordKeyring(keyring, guard), assertCurrent: guard},
+                    {chainId: network.chainId, slip44: network.slip44, genesisHash: network.genesisHash, account: {id:index, type, xpub}});
+                  const found = await keyring.discoverP2MRPaymentAccount({...owned, ...journal});
                   const balance = await readPaymentWindowBalance(found.windows.map(page => page.descriptor),
                     page => session.read('/api/v2/xpub/' + encodeURIComponent(page) + '?details=txids&page=1&pageSize=100'), guard, paymentNetwork,
                     watch && (async visit => {
                       // Keep the sampled session's response budget and anchor for every balance page.
                       await owned.discoverCompactOutputs((hex, vout) => watch.lookup(hex, vout, guard), guard, page => visit(page));
                       return owned.successorBalance();
-                    }));
+                    }), paymentBalance);
                   await session.verifyAnchor(); guard();
                   reconcilePublicUtxo(network, { id: index, type, xpub }, assertScope);
                   return { networkId: network.id, kind: 'utxo' as const, chainId: network.chainId, genesisHash: network.genesisHash,

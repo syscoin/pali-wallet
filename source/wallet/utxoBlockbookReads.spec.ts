@@ -1,4 +1,9 @@
-import { scopedPublicShrincsGenesis } from '../shared/p2mrPaymentAddress';
+import {
+  scopedPublicShrincsGenesis,
+  readPaymentWindowBalance,
+  paymentWindowSnapshot,
+  PAYMENT_WINDOW_SUMMARY_QUERY,
+} from '../shared/p2mrPaymentAddress';
 import { SENTRY_NETWORKS } from '../shared/sentryNetworks';
 import {
   classifyUtxoQuoteFundingError,
@@ -619,3 +624,178 @@ it('preserves a pending history scan through an SDK transaction error', () => {
     transactionNotBroadcast: true,
   });
 });
+
+describe.each(['mainnet', 'testnet'] as const)(
+  'owned %s balance refresh',
+  (paymentNetwork) => {
+    const { genesisHash } = SENTRY_NETWORKS[paymentNetwork];
+    const page = (index: number) =>
+      [
+        'p2mrw1',
+        genesisHash,
+        index,
+        index,
+        String(index + 1).repeat(64),
+        String(index + 4).repeat(64),
+      ].join(':');
+    const pages = [page(0), page(1)];
+    const summary = (address: string) => ({
+      address,
+      balance: '100',
+      unconfirmedBalance: '-2',
+      txs: 1,
+      unconfirmedTxs: 1,
+      txids: ['9'.repeat(64)],
+      tokens: [{ name: 'used' }],
+    });
+    const read = (replyTo: (path: string) => Response, compact = false) => {
+      const paymentBalance = paymentWindowSnapshot({ compact });
+      const transport = jest.fn(async (source: string) => replyTo(source));
+      const controller = new AbortController();
+      const reader = createOwnedUtxoBlockbookRead(
+        { ...scope, xpub: pages[0], paymentNetwork, paymentBalance },
+        controller.signal,
+        () => undefined,
+        transport
+      );
+      reader.authorizeP2MRWatchPage(pages[1]);
+      const usage = (id: string) =>
+        reader
+          .fetch(
+            url +
+              '/api/v2/xpub/' +
+              encodeURIComponent(id) +
+              '?tokens=used&details=tokens',
+            { method: 'GET', signal: controller.signal }
+          )
+          .then((response) => response.json());
+      return { paymentBalance, transport, controller, usage };
+    };
+
+    it('shares each window once without carrying pending or confirmed amounts into another poll', async () => {
+      for (const units of ['100', '200']) {
+        const { usage, paymentBalance, transport } = read((path) => {
+          const id = decodeURIComponent(
+            new URL(path).pathname.split('/').pop()!
+          );
+          expect(path.endsWith('?' + PAYMENT_WINDOW_SUMMARY_QUERY)).toBe(true);
+          return reply(
+            path,
+            JSON.stringify({ ...summary(id), balance: units })
+          );
+        });
+        for (const id of pages)
+          expect(await usage(id)).toEqual({
+            address: id,
+            tokens: summary(id).tokens,
+          });
+        const unexpected = jest.fn();
+        const actual = await readPaymentWindowBalance(
+          pages,
+          unexpected,
+          () => undefined,
+          paymentNetwork,
+          undefined,
+          paymentBalance
+        );
+        expect(actual).toEqual({
+          confirmedUnits: String(Number(units) * 2),
+          pendingDeltaUnits: '-4',
+          unconfirmedTransactions: 1,
+        });
+        expect(transport).toHaveBeenCalledTimes(2);
+        expect(unexpected).not.toHaveBeenCalled();
+        expect(paymentBalance.take(pages[0])).toBeUndefined();
+      }
+    });
+
+    it('discards the entire previous branch even if compact discovery skips all pages', async () => {
+      const { usage, paymentBalance } = read(
+        (path) =>
+          reply(
+            path,
+            JSON.stringify(
+              path.endsWith('/api/v2/')
+                ? {
+                    backend: {
+                      p2mr: { genesisHash },
+                      blocks: 2,
+                      bestBlockHash: '1'.repeat(64),
+                    },
+                    blockbook: { inSync: true, bestHeight: 2 },
+                  }
+                : summary(
+                    decodeURIComponent(new URL(path).pathname.split('/').pop()!)
+                  )
+            )
+          ),
+        true
+      );
+      for (const id of pages) await usage(id);
+      const reload = jest.fn(async (id: string) => ({
+        ...summary(id),
+        balance: '50',
+      }));
+      const actual = await readPaymentWindowBalance(
+        pages,
+        reload,
+        () => undefined,
+        paymentNetwork,
+        async () => {
+          paymentBalance.checkTip({ height: 2, hash: '2'.repeat(64) });
+          return { confirmedUnits: '0', pendingDeltaUnits: '0' };
+        },
+        paymentBalance
+      );
+      expect(actual.confirmedUnits).toBe('100');
+      expect(reload).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([400, 404, 405, 501])(
+      'retains individual lookups on unsupported summary HTTP %i',
+      async (status) => {
+        const { usage, paymentBalance, transport } = read((path) =>
+          path.endsWith(PAYMENT_WINDOW_SUMMARY_QUERY)
+            ? reply(path, '', status)
+            : reply(path, JSON.stringify(summary(pages[0])))
+        );
+        expect(await usage(pages[0])).toEqual(summary(pages[0]));
+        expect(paymentBalance.take(pages[0])).toBeUndefined();
+        expect(transport).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it('queries usage separately if a nonempty history omits it', async () => {
+      const { usage, paymentBalance, transport } = read((path) =>
+        reply(
+          path,
+          JSON.stringify({
+            ...summary(pages[0]),
+            ...(path.endsWith(PAYMENT_WINDOW_SUMMARY_QUERY) && {
+              tokens: undefined,
+            }),
+          })
+        )
+      );
+      expect(await usage(pages[0])).toEqual(summary(pages[0]));
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(paymentBalance.take(pages[0])).toMatchObject({ balance: '100' });
+    });
+
+    it('rejects mismatched and oversized pages and cancelled reads', async () => {
+      for (const body of [
+        summary(pages[1]),
+        { ...summary(pages[0]), tokens: ['a'.repeat(131072)] },
+      ]) {
+        const { usage, paymentBalance, transport, controller } = read((path) =>
+          reply(path, JSON.stringify(body))
+        );
+        await expect(usage(pages[0])).rejects.toThrow();
+        controller.abort();
+        await expect(usage(pages[0])).rejects.toThrow();
+        expect(paymentBalance.take(pages[0])).toBeUndefined();
+        expect(transport).toHaveBeenCalledTimes(1);
+      }
+    });
+  }
+);

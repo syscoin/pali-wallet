@@ -1,4 +1,5 @@
 import { ZeroAddress, ZeroHash, formatEther, getAddress, parseEther } from 'ethers';
+import { inclusionNotice } from './frameReceiptStatus.mjs';
 import { guardianErc20, guardianToken } from './guardianToken.mjs';
 import { GuardianFundingShortfall } from './nativeFrameFunding.mjs';
 import { frozenQueue, guardianSession, guardianFee } from './guardianSession.mjs';
@@ -220,7 +221,7 @@ export async function createGuardianFlow(access, storage, transport) {
   }
   function view() {
     check();
-    const { back, createReader, scanned, retire, ...visible } = screen;
+    const { back, createReader, scanned, retire, paymentAsset, ...visible } = screen;
     return JSON.parse(JSON.stringify({ rev, ...visible, ...(back && { back: true }) }));
   }
   function display(title, frames, back, notice) {
@@ -257,6 +258,7 @@ export async function createGuardianFlow(access, storage, transport) {
         (c.op === 'rescan' && !previousScan))
       throw Error('Guardian review changed.');
     const before = screen;
+    const values = {};
     // The panel may reset a scanner while its last frame is in flight. Keep
     // that challenge until the next action accepts the transition out of it.
     if (!screen.scan && c.op !== 'rescan') previousScan?.retire?.();
@@ -279,7 +281,6 @@ export async function createGuardianFlow(access, storage, transport) {
         const entries = c.op === 'action' ? screen.actions : c.op === 'choice' ? screen.choices : null;
         if (!entries || !Number.isInteger(c.index) || !entries[c.index] || entries[c.index].disabled)
           throw Error('Select a visible action.');
-        const values = {};
         for (const f of screen.fields ?? []) {
           const v = f.accountPicker && c.values === undefined ? f.value : c.values?.[f.id];
           if (typeof v !== 'string' || v.length > 128) throw new InputError('Check the form values.');
@@ -308,11 +309,14 @@ export async function createGuardianFlow(access, storage, transport) {
           back: backHome, actions: [action('Choose approval key', keys, 'primary')],
         });
       } else if (err?.message === 'Guardian opening does not match the installed role: approver') {
+        // Only unsigned form fields follow this reconnect. Back or lock drops the draft.
+        const payment = approver === 'paired' && before.paymentAsset
+          ? { sender: info.address, asset: before.paymentAsset, ...values } : undefined;
         show(approver === 'paired' ? 'Scan a fresh approval card' : 'Choose the enrolled approval key', {
           notice: approver === 'paired'
             ? 'The approval key has changed. Show a new card on the approval device, then scan it here.'
             : 'This key does not match the account. Select the original approval account or pair its device.',
-          back: backHome, actions: [action('Choose approval key', keys, 'primary')],
+          back: backHome, actions: [action('Choose approval key', () => keys({}, payment), 'primary')],
         });
       } else if (c.op === 'scan') {
         reader?.close(); reader = undefined;
@@ -358,22 +362,46 @@ export async function createGuardianFlow(access, storage, transport) {
       actions: [action('Check receipt', () => receipt(sender, id), 'primary'), openAgain()],
     });
   }
-  async function receipt(sender, submittedId, fromHome = false) {
-    const saved = await sender.lookup(submittedId, fromHome);
-    if (!saved) return show('No saved transaction', { back: backHome });
-    const { result, id, summary } = saved;
-    const success = result?.action === '0x1';
-    show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : 'Action reverted', {
+  async function receipt(sender, submittedId, fromHome = false, handoff = false) {
+    const owner = sender.info.address;
+    let saved;
+    try {
+      saved = handoff
+        ? await sender.handoffReceipt(false, submittedId)
+        : await sender.lookup(submittedId, fromHome);
+    } catch {
+      check();
+      saved = { unavailable: true, handoff };
+    }
+    if (!saved && !submittedId) return show('No saved transaction', { back: backHome });
+    const id = saved?.id ?? submittedId;
+    const again = () => receipt(sender, id, false, Boolean(handoff || saved?.handoff));
+    const identity = [row('Owner account', owner), ...(id ? [row('Hash', id)] : [])];
+    if (!saved || saved.unavailable || saved.inclusion) {
+      const included = saved?.inclusion;
+      return show(included ? 'Included · Account state unverified' : 'Receipt unavailable', {
+        back: backHome,
+        rows: [...identity, ...(included ? [row('Application', included.action === '0x1' ? 'Succeeded' :
+          included.action === '0x2' ? 'Skipped' : 'Reverted')] : [])],
+        notice: included ? inclusionNotice(included) :
+          'Pali couldn’t verify the receipt. Check again before taking any action.',
+        actions: [action('Check again', again)],
+      });
+    }
+    const { result, summary } = saved;
+    const success = result?.action === '0x1', skipped = result?.action === '0x2';
+    show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : skipped ? 'Action skipped' : 'Action reverted', {
       back: backHome,
       rows: [row('Action', actionName(summary), true), ...(id ? [row('Hash', id)] : []), ...requestRows(summary, result)],
       notice: !result && saved.handoff ? 'Waiting for a verified receipt. Check the approval device for the submission status.' :
         !result ? 'Resending uses exactly the signed bytes. It does not sign again.' :
+        skipped ? 'The action was skipped. Fees and signing key rotations can still apply.' :
         !success ? 'The action failed. Fees and signing key rotations can still apply. Refresh before trying again.' :
         summary.recoveryAction === 'approve' ? 'Recovery complete. The new keys now control this account.' :
         summary.recoveryAction === 'retire' ? 'Guardian removed. Spending follows your account rules.' :
         summary.release ? (summary.release.recipient ? 'Request queued. No payment was sent.' : 'Request queued. No changes applied yet.') +
           ' Return to Guardian after the delay to approve it.' : undefined,
-      actions: [action('Check again', () => receipt(sender, saved.handoff ? undefined : id)), ...(!result && !saved.handoff ? [
+      actions: [action('Check again', again), ...(!result && !saved.handoff ? [
         action('Resend signed transaction', async () => {
           await sender.retry(id);
           sent(id, sender);
@@ -504,7 +532,7 @@ export async function createGuardianFlow(access, storage, transport) {
   }
   function send(asset = 'SYS', draft = {}) {
     show('Send ' + asset, {
-      back: backHome, subtitle: 'From zkSYS Frame ' + info.address,
+      back: backHome, paymentAsset: asset, subtitle: 'From zkSYS Frame ' + info.address,
       rows: balances(account.state),
       fields: [field('recipient', 'Recipient address', draft.recipient), field('amount', 'Amount in ' + asset, draft.amount, true)],
       actions: [
@@ -603,7 +631,7 @@ export async function createGuardianFlow(access, storage, transport) {
     return approver === 'paired' ? 'Another device' : approver === 'primary' ? 'Separate key in this account' : accountLabel;
   }
   let accountLabel, selectionKnown;
-  async function selectKey(id) {
+  async function selectKey(id, payment) {
     const local = id !== 'paired' && await accounts.describe(id);
     const chosen = await open(info, undefined, id);
     if (local && chosen.state.guardian.approvalCommitment !== ZeroHash) await chosen.showCard('approver');
@@ -612,9 +640,9 @@ export async function createGuardianFlow(access, storage, transport) {
     selectionKnown = true;
     accountLabel = local?.label;
     account = chosen;
-    return dual() ? home() : policy(true);
+    return dual() || payment ? home(payment) : policy(true);
   }
-  async function keys({ address = '' } = {}) {
+  async function keys({ address = '' } = {}, payment) {
     const people = await accounts.list();
     const installed = dual();
     function expected(value) {
@@ -625,13 +653,13 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     async function invite({ address }) {
       const holder = expected(address);
-      display('Show on owner device', (await account.showCard('owner')).frames, () => keys({ address }),
+      display('Show on owner device', (await account.showCard('owner')).frames, () => keys({ address }, payment),
         (holder ? 'The holder of ' + holder + ' must confirm setup. ' : '') +
         'On the other device, open Guardian, choose Approve for another account and scan this invitation.');
     }
     function receive({ address }) {
       const holder = expected(address);
-      const again = () => keys({ address });
+      const again = () => keys({ address }, payment);
       scan('Pair approval key', 'Scan the approval card from the other device.',
         account.scanPair, pair => show('Check approval key', {
           back: again, rows: [row('Account', pair.summary.sender),
@@ -641,7 +669,7 @@ export async function createGuardianFlow(access, storage, transport) {
             ' If someone else holds this key, you will need their help for every protected payment.',
           actions: [action('Use this key', async () => {
             await account.rememberPair(pair, holder);
-            await selectKey('paired');
+            await selectKey('paired', payment);
           }, 'primary')],
         }), again, holder ? info.address + '/' + holder : info.address);
     }
@@ -651,7 +679,7 @@ export async function createGuardianFlow(access, storage, transport) {
         'Every payment needs a second approval. Select a local account or enter a zkSYS address whose holder must confirm setup.',
       fields: installed ? [] : [{ ...field('address', 'Approval account', address), accountPicker: true, placeholder: 'Account name or zkSYS address' }],
       choices: people.map(p => person(p.id === 'primary' ? 'This account · separate key' : p.label,
-        p.address, () => selectKey(p.id), (!installed || selectionKnown) && approver === p.id)),
+        p.address, () => selectKey(p.id, payment), (!installed || selectionKnown) && approver === p.id)),
       actions: [
         ...(!installed ? [action('Use approval account', ({ address }) => {
           const holder = addressInput(address);
@@ -1029,7 +1057,7 @@ export async function createGuardianFlow(access, storage, transport) {
       actions,
     });
   }
-  async function home() {
+  async function home(payment) {
     check();
     account = await open(info, undefined, approver);
     const { state } = account;
@@ -1042,10 +1070,13 @@ export async function createGuardianFlow(access, storage, transport) {
     try {
       prior = await account.resumeGrant();
       const paired = !prior && await account.handoffReceipt();
-      if (paired) rows.push(row('Paired request', !paired.result ? 'Receipt pending' :
-        paired.result.action === '0x1' ? 'Confirmed' : 'Action reverted'));
+      if (paired) rows.push(row('Paired request', paired.inclusion ? 'Included · Account state unverified' :
+        paired.unavailable ? 'Receipt unavailable' : !paired.result ? 'Receipt pending' :
+        paired.result.action === '0x1' ? 'Confirmed' : paired.result.action === '0x2' ? 'Action skipped' : 'Action reverted'));
       // Never skip the overview when a previous approval is outstanding or unreadable.
-      canCompose = !rev && !prior && (!paired || paired.result) && !g.frozen && !queued && !named;
+      const ready = !prior && (!paired || paired.result) && !g.frozen && !queued && !named;
+      canCompose = !rev && ready;
+      if (ready && payment?.sender === info.address && dual()) return send(payment.asset, payment);
     } catch { check(); }
     if (prior) actions.push(action('Continue approval', () => handoff(prior), 'primary'));
     if (!g.frozen) {

@@ -20,7 +20,7 @@ export const sentryDappCapabilities = (
   rolloverCollateralInputScripts: ['p2wpkh'],
   governanceVote: {
     scheme: 'secp256k1',
-    schemes: ['secp256k1', 'slh-dsa-shake-128s'],
+    schemes: ['secp256k1', ...(shrincsOwner ? ['shrincs-sha256'] : [])],
     signal: 'funding',
     maxNodes: 20,
   },
@@ -28,7 +28,6 @@ export const sentryDappCapabilities = (
   schemes: [
     'secp256k1',
     'bls-basic',
-    'slh-dsa-shake-128s',
     ...(shrincsOwner ? ['shrincs-sha256'] : []),
   ],
   ...(shrincsOwner && hdRegistration && { nativeFunding: 'p2mr-address-v1' }),

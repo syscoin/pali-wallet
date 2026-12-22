@@ -596,7 +596,7 @@ test('selected imported software WIF votes through the shared authority matcher,
   }
 });
 
-test('executor snapshots secrets before loading; missing SHAKE signing never enters the shared dispatcher', async () => {
+test('executor snapshots secrets before loading; missing SHRINCS signing never enters the shared dispatcher', async () => {
   const loading = Promise.withResolvers<RunSentryCrypto>();
   const execute = createSentryCryptoExecutor(() => loading.promise, null);
   const job: SentryCryptoJob = {
@@ -622,12 +622,12 @@ test('executor snapshots secrets before loading; missing SHAKE signing never ent
       {
         type: 'import',
         role: 'operator',
-        scheme: 'slh-dsa-shake-128s',
-        secretKey: '11'.repeat(64),
+        scheme: 'shrincs-sha256',
+        secretKey: '11'.repeat(48),
       },
       current
     ),
-    /SENTRY_SHAKE_EXECUTION_UNAVAILABLE/
+    /SENTRY_SHRINCS_EXECUTION_UNAVAILABLE/
   );
   await assert.rejects(
     refuse(
@@ -664,10 +664,10 @@ function initialOperatorRequest(f: Awaited<ReturnType<typeof fixture>>) {
     node: f.node,
     mode: 'initial',
     candidate: {
-      version: 1,
+      version: 2,
       profile: 1,
       keyVersion: 1,
-      publicKey: '23'.repeat(32),
+      publicKey: '23'.repeat(48),
       activatedHeight: 0,
       childKeyCommitmentHex:
         '01000200eb0010000100000000000000' + '11'.repeat(32) + '22'.repeat(32),
@@ -727,7 +727,7 @@ test('legacy operator preparation cannot route a PQ authorization through the cl
       },
       current
     ),
-    /SENTRY_SHAKE_EXECUTION_UNAVAILABLE/
+    /SENTRY_SHRINCS_EXECUTION_UNAVAILABLE/
   );
   assert.equal(signatures, 0);
 });

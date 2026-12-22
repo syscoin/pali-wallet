@@ -74,7 +74,7 @@ The [shared-core audit](docs/shared-core-audit.md), [security requirements](SECU
 
 ## Run
 
-Use Node **26.12.1**, as pinned in the repository's `.nvmrc`. The mobile package owns its npm lockfile. The extension uses the root Yarn dependency graph.
+Use Node **26.15.1**, as pinned in the repository's `.nvmrc`. The mobile package owns its npm lockfile. The extension uses the root Yarn dependency graph.
 
 ```sh
 cd apps/mobile
@@ -153,7 +153,7 @@ Native onboarding offers wallet creation, phrase restoration and watch-only acco
 
 The native build uses Pali Mobile's public [WalletConnect project ID](https://dashboard.walletconnect.com/). Set `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` at build time to select another project. This public client identifier is separate from the Chrome Web Store extension ID.
 
-Connect by link or QR code, select the account and network, and review permissions. On Ethereum (1) and NEVM (57 and 5700), review each transaction or message request for an ordinary account separately. On zkSYS (5757 and 57057), dapps cannot use Pali to sign messages, sign transactions or relay signed transactions. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
+Connect by link or QR code, select the account and network, and review permissions. A verified WalletConnect site on a registered 5757, 57 or 5700 deployment can request [SIWE sign-in or address confirmation](../../docs/frame-message.md) for your Frame account. Review each transaction separately. Pali constructs the Frame transaction and asks for approval before signing. Websites cannot request raw submissions or ECDSA signatures on zkSYS. Public reads, saved sessions and revocation remain available. A hardware wallet return requires a fresh unlock and confirmation.
 
 ## Shared code and dependencies
 

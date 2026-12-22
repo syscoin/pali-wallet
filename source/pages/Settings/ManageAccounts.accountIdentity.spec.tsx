@@ -200,7 +200,7 @@ const EditScreen = () => {
 async function mount() {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'en',
     resources: { en: { translation: en } },
     react: { useSuspense: false },

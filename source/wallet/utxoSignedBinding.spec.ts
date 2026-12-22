@@ -5,6 +5,7 @@ import { syscoin as Syscoin, utils as syscoinUtils } from 'syscoinjs-lib';
 
 import { getSyscoinPsbtValueSummary } from '../utils/syscoinPsbtValues';
 
+import { utxoCompactSuccessorJournal } from './utxoCompactSuccessor';
 import {
   createUtxoTransactionBinding,
   extractUtxoSignedTransaction,
@@ -516,4 +517,66 @@ it('retains detached account, registration, and quote values before prevout work
       }
     )
   ).resolves.toEqual({ result: tx.getId() });
+});
+
+it('checks the compact fee boundary using only pending grants, without reserving them', async () => {
+  const quote = new bitcoin.Psbt({ network });
+  const inputs = ['11', '22'].map((byte) => ({
+    txid: byte.repeat(32),
+    vout: 1,
+    publicKey: byte.repeat(48),
+    script: '5220' + byte.repeat(32),
+    genesisHash: 'ab'.repeat(32),
+  }));
+  for (const input of inputs)
+    quote.addInput({ hash: input.txid, index: input.vout });
+  quote.addOutput({ script: receiver.output!, value: BigInt(30000) });
+  const tx = bitcoin.Transaction.fromBuffer(
+    quote.data.globalMap.unsignedTx.toBuffer()
+  );
+  for (const [index, size] of [548, 5777].entries())
+    tx.setWitness(index, [
+      Buffer.alloc(size),
+      Buffer.alloc(48),
+      Buffer.alloc(68),
+      Buffer.alloc(33),
+    ]);
+  const limit = tx.virtualSize() * 5000;
+  const grants = new Map<string, string>();
+  const journal = utxoCompactSuccessorJournal(
+    {
+      update: async (key, decide) => {
+        const next = decide(grants.get(key));
+        if (next === undefined) return false;
+        grants.set(key, next);
+        return true;
+      },
+    },
+    'fixture'
+  );
+  const current = () => undefined;
+  const read = jest.fn(async () => journal);
+  const check = (fee: number) =>
+    createUtxoTransactionBinding(quote, String(fee), current).assertCompactFee(
+      inputs,
+      read
+    );
+  await journal.recordLocallyCreated(inputs[0]!, current);
+  const original = new Map(grants);
+  await check(1000);
+  expect(read).not.toHaveBeenCalled();
+  await expect(
+    createUtxoTransactionBinding(
+      quote,
+      String(limit),
+      current
+    ).assertCompactFee(inputs, async () => undefined)
+  ).rejects.toMatchObject({ code: 'UTXO_FEE_RATE_EXCEEDED' });
+  await check(limit - 1);
+  await expect(check(limit)).rejects.toMatchObject({
+    code: 'UTXO_FEE_RATE_EXCEEDED',
+  });
+  expect(grants).toEqual(original);
+  expect(await journal.reserve(inputs[0]!, 'confirmed', current)).toBe(0);
+  await check(limit);
 });

@@ -24,7 +24,7 @@ python3 qualification/run-payment-history-android.py --serial emulator-5554 --av
   android/app/build/outputs/apk/release/app-release.apk /tmp/pali-payment-history-evidence
 ```
 
-Use a fresh, booted Google APIs API 35 AVD and an unused evidence directory. The driver takes the synthetic device offline and launches six separate app processes. It checks restoration past the 32-transaction scan limit, exact MAX accounting, a 5,777-byte ordinary payment signature followed by a 548-byte signature for confirmed change, and refusal of a second reservation. It then speeds up and cancels that spend, checking both stateless signatures and the change output of each replacement. The fixture supplies the chain observations locally. The iOS Simulator runs the same entry using an isolated SQLCipher database. Production iOS storage verifies a file-protection class that CoreSimulator cannot report. After selecting the same qualification entry in a fresh checkout and packaging the pinned worker, build with the fixture Keychain entitlement and run the iOS driver.
+Use a fresh, booted Google APIs API 35 AVD and an unused evidence directory. The payment driver uses the same bounded Android readiness check as native custody. Check `android-root-readiness.json` for the setup stage. A closed transport during the single root request requires reconnection and confirmed UID 0. The driver checks the named emulator again before installation. The driver takes the synthetic device offline and launches six separate app processes. It checks restoration past the 32-transaction scan limit, exact MAX accounting, a 5,777-byte ordinary payment signature followed by a 548-byte signature for confirmed change, and refusal of a second reservation. It then speeds up and cancels that spend, checking both stateless signatures and the change output of each replacement. The fixture supplies the chain observations locally. The iOS Simulator runs the same entry using an isolated SQLCipher database. Production iOS storage verifies a file-protection class that CoreSimulator cannot report. After selecting the same qualification entry in a fresh checkout and packaging the pinned worker, build with the fixture Keychain entitlement and run the iOS driver.
 
 ```sh
 npx --no-install expo prebuild --platform ios --no-install
@@ -43,7 +43,7 @@ python3 qualification/run-payment-history-ios.py \
 
 The explicit `full_slh` dispatch retains the Android real-OS-RNG setup,
 healthy six-FORS signature, forced cached fallback and cold-restart usage
-checks. The normal native factory now wires the SHA2 SLH capability in the development branch. This historical component harness retains `productionCapability: null`; its isolation is unchanged and its reports do not qualify the current normal app or Sentry SHAKE signing. Reports record
+checks. The normal native factory now wires the SHA2 SLH capability in the development branch. This historical component harness retains `productionCapability: null`; its isolation is unchanged and its reports do not qualify the current normal app or current Sentry signing. Reports record
 monotonic SDK setup-secret derivation, inclusive `prepareFresh`, initial
 hydration and individual signing durations. Signing durations include state,
 cache and usage persistence, and stop before report verification and readback.
@@ -317,8 +317,10 @@ probe to 10 seconds. One exact `adb root` closed-transport error may proceed to
 reconnection, but app installation requires an explicit UID 0 readback. The
 original root error is retained in `android-root-readiness.json`; nonroot,
 nontransient errors and failed reconnection stop the run. No app action is retried.
-Before each iOS app launch, a separate 30-second readiness deadline requires the
-exact newly created simulator UUID to be available under the selected runtime,
+Before each iOS app launch, readiness probes share one 30-second deadline
+with up to 10 seconds per probe. Only the prebooted GitHub-hosted import
+simulator allows up to 45 seconds per probe within 90 seconds total.
+Both profiles require the exact newly created simulator UUID to be available under the selected runtime,
 Booted, and running SpringBoard. Missing, ambiguous or malformed inventory,
 truncated service inventory, or an already-running qualification app stops the
 run. Only readiness probes repeat; the app launch does not.
@@ -570,7 +572,7 @@ The local iOS runner selects the newest available standard iOS runtime and an in
 
 ### Reviewed WalletConnect lifecycle candidate
 
-The temporary WalletConnect patch uses the public disposal APIs from Core PR 7391 at `9a6890ed312e22696246d1c971674816158bc289` and Utils PR 283 at `7e48b0453db3f3c7f2d417ef3823fc5c218f21bf`. The installed package versions remain 2.26.0 and the corresponding JSON-RPC versions. The [session request isolation patch](../../../scripts/walletconnect-request-isolation.patch) applies on top of the Core revision. It preserves the first topic's pending request when another topic uses the same ID and removes deliberately rejected messages from local replay. The candidate identity includes both source revisions and the artifact-manifest hash, which binds the isolation patch. Remove the overlay when adopting official releases containing both changes.
+The temporary WalletConnect patch uses the public disposal APIs from Core PR 7391 at `9a6890ed312e22696246d1c971674816158bc289` and Utils PR 283 at `7e48b0453db3f3c7f2d417ef3823fc5c218f21bf`. The installed package versions remain 2.26.0 and the corresponding JSON-RPC versions. The [session request isolation patch](../../../scripts/walletconnect-request-isolation.patch) applies on top of the Core revision. It preserves the first topic's pending request when another topic uses the same ID and removes deliberately rejected messages from local replay. Public error responses and proposal rejections keep their Pali work slots until the relay operation and its writes settle. The SDK records the decision and advances its queue while the relay is pending. A completed operation does not guarantee the peer received the reply. The candidate identity includes both source revisions and the artifact-manifest hash, which binds the isolation patch. Remove the overlay when adopting official releases containing both changes.
 
 The artifacts were rebuilt with TypeScript 5.9.3, Rollup 4.60.1, rollup-plugin-esbuild 6.2.1 and esbuild 0.25.0 from the Core build toolchain. The Utils build used a Node 26 configuration wrapper for its JSON import and plugin default export, and disabled its removed `suppressImplicitAnyIndexErrors` compiler option. The reviewed runtime sources were unchanged by those build adjustments. Each original package archive was checked against its npm lock integrity before calculating the replacement hashes.
 

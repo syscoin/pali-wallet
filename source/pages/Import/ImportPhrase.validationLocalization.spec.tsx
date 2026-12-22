@@ -121,7 +121,7 @@ const Probe = () => {
 const mount = async (locale: Locale) => {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     react: { useSuspense: false },

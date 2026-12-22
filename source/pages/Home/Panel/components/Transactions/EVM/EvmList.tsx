@@ -143,6 +143,7 @@ const EvmTransactionItem = React.memo(
     t: any;
     tokenMeta?: any;
     tx: ITransactionInfoEvm & {
+      frameCandidateFor?: string;
       isCancel?: boolean;
       isReplaced?: boolean;
       isSpeedUp?: boolean;
@@ -538,27 +539,46 @@ const EvmTransactionItem = React.memo(
       );
     }
 
-    if (isFailed) {
+    const candidate =
+      currentAddress &&
+      tx.frameCandidateFor === currentAddress &&
+      isZkSysHistoryFrame(tx);
+    if (isFailed || candidate) {
       return (
         <div
           data-transaction-hash={tx.hash}
           className="flex justify-between py-2 w-full border-b border-dashed border-bkg-deepBlue"
         >
           <div className="flex items-center">
-            {statusIcon}
+            {!candidate && statusIcon}
             <div className="flex min-w-0 flex-col items-start">
-              <div className="text-brand-gray200 text-xs font-normal line-through">
-                {transactionLabel}
-              </div>
-              <div className="text-warning-error text-xs">
-                {t('send.failed')}
-              </div>
+              {candidate ? (
+                <>
+                  <div className="text-white text-xs">
+                    {t('transactions.eventLogs')}
+                  </div>
+                  <div className="text-brand-gray200 text-xs">
+                    {t('transactions.seeDetails')}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-brand-gray200 text-xs font-normal line-through">
+                    {transactionLabel}
+                  </div>
+                  <div className="text-warning-error text-xs">
+                    {t('send.failed')}
+                  </div>
+                </>
+              )}
             </div>
           </div>
           <div className="flex max-w-[50%] min-w-0 shrink-0 items-center gap-4">
-            <div className="line-through min-w-0 max-w-full">
-              {renderValueDisplay()}
-            </div>
+            {!candidate && (
+              <div className="line-through min-w-0 max-w-full">
+                {renderValueDisplay()}
+              </div>
+            )}
             <div className="m-auto">
               {cancellationRetry ||
               (canCancelSmart && !isCancel && !tx.cancellationUnavailable) ? (
@@ -800,7 +820,9 @@ export const EvmTransactionsList = ({
   pendingSmartCancellationTargets,
   smartSignedOperations,
   explorerHasMore,
+  displacedWindow,
 }: {
+  displacedWindow?: string;
   explorerHasMore?: boolean;
   olderRows?: EvmActivityOlderRows;
   pendingSmartCancellationTargets?: ReadonlyMap<string, string>;
@@ -835,10 +857,13 @@ export const EvmTransactionsList = ({
     activeNetwork
   );
   const clearedAt = currentAccount?.evmActivityClearedAtByChainId?.[chainId];
-  const paginationContext =
+  const activityContext =
     clearedAt === undefined
       ? browsingContext
       : `${browsingContext}:${clearedAt}`;
+  const paginationContext = displacedWindow
+    ? `${activityContext}:${displacedWindow}`
+    : activityContext;
   const beginPageRequest = useRequestScope(paginationContext);
 
   const fetchPageResponse = useCallback(
@@ -930,7 +955,7 @@ export const EvmTransactionsList = ({
   const [isOpenModal, setIsOpenModal] = useState<boolean>(false);
 
   useTransactionConfirmationToast(
-    paginationContext,
+    activityContext,
     currentAccountTransactions?.ethereum?.[chainId],
     'hash',
     (tx) => hasEvmExecutionSucceeded(tx, chainId)
@@ -1112,7 +1137,10 @@ export const EvmTransactionsList = ({
   const canLoadIndexedRows =
     apiUrl && (hasMoreServer ?? explorerHasMore !== false);
   const canLoadMore = canRevealRows || olderRows?.hasMore || canLoadIndexedRows;
-  const loadingMore = isLoadingMore || isRestoringPages || olderRows?.loading;
+  const loadingMore =
+    (isLoadingMore && pagePending.current?.()) ||
+    isRestoringPages ||
+    olderRows?.loading;
   const loadMore = async () => {
     if (loadingMore || pagePending.current?.()) return;
     const isCurrentRequest = beginPageRequest();

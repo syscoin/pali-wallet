@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readShrincsOwnerReleaseProfile } from '@sidhujag/sysweb3-sentry/p2mr';
 import { DERIVED_OWNER_RECORD } from './coreOwnerBackup.ts';
 import { utils } from 'syscoinjs-lib';
 import { PsbtUtils } from '@sidhujag/sysweb3-keyring/cjs/utils/psbt.js';
@@ -46,12 +47,12 @@ tx.addOutput(
 const prev = tx.toHex(),
   inputs = [{ txid: tx.getId(), vout: 0 }];
 const cold =
-  '5220' + sentryP2MRRoot(chain.genesisHash, 'collateral', '45'.repeat(32));
+  '5220' + sentryP2MRRoot(chain.genesisHash, 'collateral', '45'.repeat(48));
 const request = buildSentryRegistration({
   chain,
   inputs,
   outputs: [{ valueSatoshis: network.collateralSatoshis, scriptHex: cold }],
-  fundingCollateralKeyCommitment: sentryColdKeyCommitment(chain.genesisHash, '45'.repeat(32)),
+  fundingCollateralKeyCommitment: sentryColdKeyCommitment(chain.genesisHash, '45'.repeat(48)),
   collateralOutpoint: { txid: '00'.repeat(32), vout: 0 },
   service: '127.0.0.1:8369',
   pqOwnerCommitment: '50'.repeat(32),
@@ -81,6 +82,10 @@ const transactionsById = new Map([
 ]);
 const nodeId = '43'.repeat(32),
   metadata = {};
+const active = {chain: 'test', blocks: 102, bestBlockHash: 'ba'.repeat(32),
+  p2mr: {genesisHash: chain.genesisHash, nextBlockHeight: 103, preparationActive: true,
+    shrincsPaymentActive: true, paymentSignatureSuite: 'shrincs-sha256-v1', shrincsOwnerActive: true}};
+const shrincsOwnerReleaseProfile = readShrincsOwnerReleaseProfile(5700, active);
 const host = {
   captureScope: () => scope,
   async ownerDisclosure(_scope,key,claim,commit) {
@@ -102,6 +107,8 @@ const host = {
   captureCollateralAdmission: async () => ({ key: 'a', generation: 0 }),
   readJson: async (url) => {
     const pathname = new URL(url).pathname;
+    if (pathname === '/api/v2/') return {backend: active, blockbook: {inSync: true, bestHeight: active.blocks}};
+    if (pathname === '/api/v2/block-index/' + active.blocks) return {blockHash: active.bestBlockHash};
     if (pathname.startsWith('/api/v2/tx/')) {
       const txid = pathname.slice('/api/v2/tx/'.length);
       const hex = transactionsById.get(txid);
@@ -276,17 +283,10 @@ const master =
   Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
   Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex');
 const restoredMaster=await executeSentryCryptoJob(
-  {type:'importOwnerMaster',secretKey:DERIVED_OWNER_RECORD,genesisHash:chain.genesisHash},()=>{}
+  {type:'importOwnerMaster',scheme:'shrincs-sha256',secretKey:DERIVED_OWNER_RECORD,genesisHash:chain.genesisHash},()=>{}
 );
 assert.equal(restoredMaster.initialOwnerOpened,true);
-metadata.key = await executeSentryCryptoJob(
-  {
-    type: 'importOwnerMaster',
-    secretKey: master,
-    genesisHash: chain.genesisHash,
-  },
-  () => {}
-);
+metadata.key = { ...await deriveSentryOwnerKey(master), secretKey: master, ownerMaster: true };
 const summary = {
   role: metadata.key.role,
   scheme: metadata.key.scheme,
@@ -299,7 +299,7 @@ metadata.keys = [
 
 // A remote operator sends only the public collateral descriptor in its draft.
 const bootstrapRoot = sentryP2MRRoot(chain.genesisHash, 'owner', metadata.key.publicKey);
-const coldKeyCommitment = sentryColdKeyCommitment(chain.genesisHash, '75'.repeat(32));
+const coldKeyCommitment = sentryColdKeyCommitment(chain.genesisHash, '75'.repeat(48));
 const external = prior.clone();
 external.outs[0].script = Buffer.from('5220' + boundCollateralP2MRRoot(chain.genesisHash, coldKeyCommitment, bootstrapRoot), 'hex');
 const externalOut = {txid: external.getId(), vout: 0};
@@ -318,7 +318,7 @@ const externalResponse = await wallet.sign({id:externalId,password:'fixture',key
 assert.equal(externalResponse.complete,true);
 const externalSigned={...externalRequest,transactionHex:externalResponse.transactionHex};
 assert.ok(matchesSentryManagementIntent(externalRequest,externalSigned));
-const externalCtx={chain,network:network.encoding,registration:metadata.registration, previousTransactions:[prev],allowOwnerPreparation:true,maxFeeSatoshis:'2000'};
+const externalCtx={shrincsOwnerReleaseProfile,chain,network:network.encoding,registration:metadata.registration, previousTransactions:[prev],allowOwnerPreparation:true,maxFeeSatoshis:'2000'};
 assert.ok(await verifySentryManagementOperation(externalSigned,externalCtx));
 const externalReview=reviewSentryManagementOperation(externalSigned,externalCtx);
 const nonce=externalReview.fields.pqOwnerDerivationNonce;
@@ -342,10 +342,10 @@ await assert.rejects(wallet.sign({id:switchId,password:'fixture',keyId:'master',
 delete metadata.registration;
 
 // The active account must own a specifically selected PAYMENT coin before approval.
-const paymentRoot = sentryP2MRRoot(chain.genesisHash,'payment','67'.repeat(32));
+const paymentRoot = sentryP2MRRoot(chain.genesisHash,'payment','67'.repeat(48));
 const selectedParent=tx.clone();selectedParent.outs[0].script=Buffer.from('5220'+paymentRoot,'hex');
 const selectedInput={txid:selectedParent.getId(),vout:0};transactionsById.set(selectedInput.txid,selectedParent.toHex());
-const selectedColdKey = '69'.repeat(32);
+const selectedColdKey = '69'.repeat(48);
 const fundedSelected=buildSentryRegistration({
   chain,inputs:[selectedInput],outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:'5220'+sentryP2MRRoot(chain.genesisHash,'collateral',selectedColdKey)}],
   fundingOutpoint:selectedInput,fundingCollateralKeyCommitment:sentryColdKeyCommitment(chain.genesisHash,selectedColdKey),
@@ -361,7 +361,7 @@ delete scope.selectedPaymentAddress;
 metadata.node = {
   proTxHash: nodeId,
   service: '127.0.0.1:8369',
-  operatorPublicKey: '31'.repeat(32),
+  operatorPublicKey: '31'.repeat(48),
   operatorPayoutScript: '',
   ownerKeyId: '00'.repeat(20),
   votingKeyId: '00'.repeat(20),
@@ -375,6 +375,7 @@ metadata.node = {
       metadata.key.publicKey
     ),
     keyVersion: 1,
+    leafVersion: 0xc6,
     activatedHeight: 102,
   },
 };
@@ -382,7 +383,7 @@ metadata.node = {
 // A restored master reconstructs the first live owner from collateral and the confirmed nonce.
 const previouslyRegistered=metadata.node;
 metadata.node={...previouslyRegistered,collateralOutpoint:externalOut,boundCollateral:{coldKeyCommitment,bootstrapOwnerRoot:bootstrapRoot},
-  pqOwnerRecord:{commitment:liveRoot,keyVersion:1,activatedHeight:102,derivationNonce:nonce}};
+  pqOwnerRecord:{commitment:liveRoot,keyVersion:1,leafVersion:0xc6,activatedHeight:102,derivationNonce:nonce}};
 const firstUpdate=buildSentryRegistrarUpdate({chain,node:metadata.node,inputs,outputs:[{valueSatoshis:network.collateralSatoshis,scriptHex:payout}]});
 const firstUpdateId=await wallet.prepare(firstUpdate,origin,scope,lifetime);
 const firstSigned=await wallet.sign({id:firstUpdateId,password:'fixture',keyId:'master',authorizationId:'owner'});
@@ -395,6 +396,7 @@ await assert.rejects(wallet.sign({id:retiredId,password:'fixture',keyId:'master'
 delete metadata.registration;
 metadata.node=previouslyRegistered;
 const boundContext = {
+  shrincsOwnerReleaseProfile,
   chain,
   network: network.encoding,
   node: metadata.node,
@@ -480,15 +482,11 @@ console.log(
 );
 
 const voter = await executeSentryCryptoJob(
-  {
-    type: 'deriveOwner',
-    secretKey:
-      '75'.repeat(32) +
-      Buffer.from(chain.genesisHash, 'hex').reverse().toString('hex'),
-  },
+  { type: 'import', role: 'voting', scheme: 'shrincs-sha256', genesisHash: chain.genesisHash,
+    secretKey: '75'.repeat(48) },
   () => {}
 );
-metadata.key = { ...voter, role: 'voting' };
+metadata.key = voter;
 metadata.keys = [
   {
     id: 'delegate',
@@ -551,8 +549,8 @@ assert.ok(
   )
 );
 const authorization = Buffer.from(batch.votes[0].voteSig, 'base64');
-assert.equal(authorization.length, 7963);
-assert.equal(authorization[74], 0xc2);
+assert.equal(authorization.length, 5900);
+assert.equal(authorization[74], 0xc4);
 const wrongLeaf = Buffer.from(authorization);
 wrongLeaf[74] = 0xc0;
 assert.equal(
@@ -573,7 +571,6 @@ await assert.rejects(votes.prepare(voteRequest,origin,scope,lifetime), /bound co
 {
   const { createLocalSentryOwner, retireImportedSentryOwner } = await import('../../../source/wallet/sentryOwnerCustody.ts');
   const { sentryOwnerSlots, ownerSlotCreator } = await import('../../../source/wallet/sentryOwnerSlots.ts');
-  const { readShrincsOwnerReleaseProfile } = await import('@sidhujag/sysweb3-sentry/p2mr');
   let rows = new Map();
   const store = { async update(key, decide) {
     const value = decide(rows.get(key));

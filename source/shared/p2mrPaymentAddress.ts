@@ -149,6 +149,50 @@ export function ownsCachedPaymentScript(
   );
 }
 
+export const PAYMENT_WINDOW_SUMMARY_QUERY =
+  'details=txids&tokens=used&page=1&pageSize=100';
+
+type PaymentTip = { hash: string; height: number };
+
+// Owned by one balance refresh. Never share discovery or pending totals with
+// another account, a fee quote, a signing request, or a later poll.
+export function paymentWindowSnapshot({
+  compact = false,
+  load,
+  anchor,
+}: {
+  compact?: boolean;
+  load?: (path: string) => Promise<unknown>;
+  anchor?: PaymentTip;
+} = {}) {
+  const pages = new Map<string, unknown>();
+  let verified = !compact;
+  return {
+    compact,
+    load,
+    pin(tip: PaymentTip) {
+      anchor = tip;
+    },
+    remember(descriptor: string, summary: unknown) {
+      pages.set(descriptor, summary);
+    },
+    checkTip(current: PaymentTip) {
+      // The compact sweep can resume past the first window or skip all of
+      // them. Invalidate every page before either path can consume a total.
+      verified =
+        anchor?.hash === current.hash && anchor.height === current.height;
+      if (!verified) pages.clear();
+    },
+    take(descriptor: string) {
+      if (!verified) return undefined;
+      const saved = pages.get(descriptor);
+      pages.delete(descriptor);
+      return saved;
+    },
+  };
+}
+
+export type PaymentWindowSnapshot = ReturnType<typeof paymentWindowSnapshot>;
 export type ReadPaymentBalanceWindow = (
   descriptor: string,
   load?: () => Promise<unknown>
@@ -165,7 +209,8 @@ export async function readPaymentWindowBalance(
   read: (descriptor: string) => Promise<unknown>,
   check: () => void,
   network: PaymentNetwork,
-  readCompact?: ReadCompactBalance
+  readCompact?: ReadCompactBalance,
+  snapshot?: PaymentWindowSnapshot
 ) {
   const remaining = new Set(descriptors);
   const pending = new Set<string>(),
@@ -192,7 +237,8 @@ export async function readPaymentWindowBalance(
     check();
     if (!remaining.delete(descriptor))
       throw new Error('Unexpected HD payment window');
-    const value = await (load ? load() : read(descriptor));
+    const value =
+      snapshot?.take(descriptor) ?? (await (load ? load() : read(descriptor)));
     check();
     const summary = value as {
       address?: string;
@@ -218,7 +264,7 @@ export async function readPaymentWindowBalance(
       throw new Error('Invalid HD payment balance response');
     // Blockbook puts mempool transactions first. A transfer between windows can appear in both.
     for (const id of summary.txids?.slice(0, summary.unconfirmedTxs!) ?? []) {
-      if (!/^[0-9a-f]{64}$/.test(id))
+      if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id))
         throw new Error('Invalid HD payment transaction ID');
       pending.add(id);
     }

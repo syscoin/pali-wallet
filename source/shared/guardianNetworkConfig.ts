@@ -1,4 +1,4 @@
-import { CHAIN_IDS, EVM_NETWORK_DEFINITIONS } from './evmNetworks';
+import { CHAIN_IDS, EVM_NETWORK_DEFINITIONS } from './evmNetworks.ts';
 
 // Add the independent L2 block-zero hash only after the release deployment
 // has been matched to the signed guest, tank and account manifest.

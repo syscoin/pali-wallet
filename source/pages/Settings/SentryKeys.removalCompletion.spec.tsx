@@ -364,9 +364,7 @@ it('preserves the exact key-summary DOM in the list and final removal review', a
     'mt-1 text-xs text-brand-gray200',
     'mt-3 break-all font-mono text-xs',
   ]);
-  expect(list.className).toBe(
-    'min-w-0 rounded-xl border border-brand-blue600 p-4'
-  );
+  expect(list.className).toBe('min-w-0 border-t border-brand-blue600 pt-4');
   const originalMarkup = details.map((element) => element.outerHTML);
   fireEvent.click(
     screen.getAllByRole('button', { name: 'Remove local key' })[0]

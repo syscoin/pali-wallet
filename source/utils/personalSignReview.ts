@@ -92,7 +92,7 @@ const getSiweOrigin = (header: string): string | null => {
   }
 };
 
-const parseSiwe = (text: string) => {
+export const parseSiwe = (text: string) => {
   const lines = text.split('\n');
   const header = lines[0]?.match(
     /^([^\s]+) wants you to sign in with your Ethereum account:$/
@@ -110,10 +110,14 @@ const parseSiwe = (text: string) => {
   }
   if (lines[index++] !== '') return null;
 
+  const parsed: Record<string, string> = Object.create(null);
   const field = (name: string, validate: (value: string) => boolean) => {
     const prefix = `${name}: `;
     const line = lines[index++];
-    return line?.startsWith(prefix) && validate(line.slice(prefix.length));
+    if (!line?.startsWith(prefix) || !validate(line.slice(prefix.length)))
+      return false;
+    parsed[name] = line.slice(prefix.length);
+    return true;
   };
   if (
     !field('URI', isUri) ||
@@ -142,7 +146,15 @@ const parseSiwe = (text: string) => {
     }
   }
   if (index !== lines.length) return null;
-  return { address: lines[1]!, origin: getSiweOrigin(header[1]!) };
+  return {
+    address: lines[1]!,
+    origin: getSiweOrigin(header[1]!),
+    chainId: parsed['Chain ID']!,
+    uri: parsed.URI!,
+    issuedAt: parsed['Issued At']!,
+    expires: parsed['Expiration Time'],
+    notBefore: parsed['Not Before'],
+  };
 };
 
 /** Review exactly the bytes personal_sign will sign, without changing its params. */

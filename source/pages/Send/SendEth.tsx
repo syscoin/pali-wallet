@@ -21,6 +21,7 @@ import { findLocalEvmRecipientChoices } from '../../shared/evmRecipientChoices';
 import { EVM_NATIVE_INTRINSIC_GAS } from '../../shared/evmTransferCost';
 import { guardianNetworkConfig } from '../../shared/guardianNetworkConfig';
 import { canOpenGuardian } from '../../shared/guardianPort';
+import { canOpenNevmWallet } from '../../shared/nevmWalletPort';
 import { TransactionType } from '../../types/transactions';
 import { guardianToken } from '../../wallet/guardianToken.mjs';
 import { AccountExplorerAvatar } from 'components/AccountExplorerAvatar';
@@ -55,7 +56,10 @@ import {
   getWalletNavigationScope,
 } from 'utils/index';
 import { isNativeBalanceAvailable } from 'utils/nativeBalance';
-import { takeHardwareSendDraft } from 'utils/navigationState';
+import {
+  clearTransactionNavigationState,
+  takeHardwareSendDraft,
+} from 'utils/navigationState';
 import { isErc721BalanceAvailable } from 'utils/nftQuantity';
 import { canPublishAccountAddress } from 'utils/smartAccount/addressIdentity';
 import { buildExplorerUrl, selectExplorerUrl } from 'utils/strings';
@@ -74,6 +78,9 @@ import {
   useSendPreparationGuard,
 } from './useSendDraftWriter';
 import type { GuardianPayment } from '../Settings/GuardianSettings';
+
+const NevmWalletSend = React.lazy(() => import('./NevmWalletSend'));
+type FrameDraft = Omit<React.ComponentProps<typeof NevmWalletSend>, 'onExit'>;
 
 const GuardianSettings = React.lazy(
   () =>
@@ -253,20 +260,33 @@ const HardwareSendDraft = ({
 function WalletSend({ scopeKey }: { scopeKey: string }) {
   const [payment, setPayment] = useState<GuardianPayment>();
   const guardian = useSelector(canOpenGuardian) && guardianNetworkConfig();
+  const nevm = useSelector(canOpenNevmWallet);
+  const [frame, setFrame] = useState<FrameDraft>();
   return payment && guardian ? (
     <GuardianSettings payment={payment} onExit={() => setPayment(undefined)} />
   ) : (
-    <SendEthForm
-      scopeKey={scopeKey}
-      onGuardian={guardian ? setPayment : undefined}
-    />
+    <>
+      <SendEthForm
+        scopeKey={scopeKey}
+        hidden={!!frame}
+        onGuardian={guardian ? setPayment : undefined}
+        onFrame={nevm ? setFrame : undefined}
+      />
+      {frame && (
+        <NevmWalletSend {...frame} onExit={() => setFrame(undefined)} />
+      )}
+    </>
   );
 }
 
 const SendEthForm = ({
   scopeKey,
   onGuardian,
+  onFrame,
+  hidden,
 }: {
+  hidden: boolean;
+  onFrame?: (frame: FrameDraft) => void;
   onGuardian?: (payment: GuardianPayment) => void;
   scopeKey: string;
 }) => {
@@ -324,6 +344,8 @@ const SendEthForm = ({
     initialSelectedAsset
   );
   const assetSelectionRevision = useRef(0);
+  // A token switch or restored draft can leave an unrelated quantity in the field.
+  const nativeEdit = useRef<string>();
   const submittedAssetSelectionRevision = useRef(0);
   const [isCalculatingGas, setIsCalculatingGas] = useState(false);
   const [cachedFeeData, setCachedFeeData] = useState<any>(null);
@@ -560,7 +582,8 @@ const SendEthForm = ({
     navigate,
     scopeKey,
     state: draftState,
-    enabled: isUnlocked && !controllerLoading && !connectionUnavailable,
+    enabled:
+      !hidden && isUnlocked && !controllerLoading && !connectionUnavailable,
   });
 
   // Save typed values immediately, including before blur or a quick popup close.
@@ -758,6 +781,7 @@ const SendEthForm = ({
     // Asset selection lives outside Form values. Retire an in-flight submit
     // synchronously, even if the user changes away and then back during ENS.
     assetSelectionRevision.current += 1;
+    nativeEdit.current = undefined;
     const current = beginNftLookup();
     setNftTokenIds([]);
     setSelectedNftTokenId(null);
@@ -1163,6 +1187,7 @@ const SendEthForm = ({
       fullBalance = String(activeAccount?.balances?.ethereum || 0);
     }
 
+    nativeEdit.current = undefined;
     form.setFieldValue('amount', fullBalance);
     setMaxSource('button');
 
@@ -1490,8 +1515,8 @@ const SendEthForm = ({
       String(selectedAsset.decimals) === String(guardianToken.decimals)
     ? 'zkSYS'
     : undefined;
-  const openGuardian = async () => {
-    if (!guardianSend || !guardianAsset || !isCurrentForm()) return;
+  const readPayment = async () => {
+    if (!isCurrentForm()) return;
     const revision = assetSelectionRevision.current;
     const { receiver, amount } = form.getFieldsValue();
     // The recipient checks still apply. MAX and affordability belong to the selected EVM account.
@@ -1511,10 +1536,52 @@ const SendEthForm = ({
       return;
     const recipient = receiver ? validatedRecipient(receiver) : '';
     if (recipient === null) return;
-    guardianSend({
-      asset: guardianAsset,
-      recipient,
-      amount: amount ?? '',
+    return { recipient, amount: amount ?? '' };
+  };
+  const openGuardian = async () => {
+    if (!guardianSend || !guardianAsset) return;
+    const payment = await readPayment();
+    if (payment) guardianSend({ asset: guardianAsset, ...payment });
+  };
+  const openFrame = async () => {
+    if (!onFrame || selectedAsset || maxSource === 'button') return;
+    const payment = await readPayment();
+    if (!payment) return;
+    onFrame({
+      draft: {
+        recipient: payment.recipient,
+        amount: payment.amount === nativeEdit.current ? payment.amount : '',
+      },
+      chainId: Number(activeNetwork.chainId) === 5700 ? 5700 : 57,
+      issue(address) {
+        const issue = getRecipientIssue(address);
+        if (issue) return t(issue);
+        const collision = findEvmAddressPoisoningCollision(
+          address,
+          trustedRecentRecipients,
+          localEvmAddresses
+        );
+        if (collision)
+          return t('send.addressPoisoningBlocked', {
+            address: collision.trustedAddress,
+          });
+      },
+      async prepare() {
+        if (!isCurrentForm()) throw Error();
+        navigate(location.pathname, {
+          replace: true,
+          state: {
+            submissionStarted: true,
+            walletScope: getWalletNavigationScope(),
+          },
+        });
+        await clearTransactionNavigationState({
+          draftId,
+          requireDiscard: true,
+          assertCurrent: isCurrentForm,
+        });
+        if (!isCurrentForm()) throw Error();
+      },
     });
   };
 
@@ -1541,7 +1608,7 @@ const SendEthForm = ({
   }, [form, isErc1155Selection, isVerifyingTokenId, verifiedTokenBalance]);
 
   return (
-    <div className="w-full md:max-w-sm">
+    <div hidden={hidden} className="w-full md:max-w-sm">
       <div className="flex flex-col items-center justify-center">
         <AccountExplorerAvatar
           available={Boolean(explorer && publicAddress)}
@@ -2161,6 +2228,7 @@ const SendEthForm = ({
                     }
                     onChange={(e) => {
                       const value = e.target.value;
+                      nativeEdit.current = selectedAsset ? undefined : value;
                       const balance = String(
                         activeAccount?.balances?.ethereum || 0
                       );
@@ -2380,6 +2448,25 @@ const SendEthForm = ({
                   : t('send.enterNftTokenId')}
               </p>
             </div>
+          )}
+
+        {onFrame &&
+          !selectedAsset &&
+          maxSource !== 'button' &&
+          !isHardwareAccount && (
+            <Button
+              type="button"
+              variant="secondary"
+              fullWidth
+              disabled={
+                !isUnlocked || controllerLoading || connectionUnavailable
+              }
+              onClick={openFrame}
+            >
+              {t('nevmPayment.send', {
+                symbol: Number(activeNetwork.chainId) === 5700 ? 'tSYS' : 'SYS',
+              })}
+            </Button>
           )}
 
         {guardianSend && guardianAsset && !isHardwareAccount && (

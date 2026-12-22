@@ -21,13 +21,13 @@ export type UtxoCompactOutput = Readonly<{
 type Observation = 'confirmed' | 'orphaned' | 'unknown';
 type Phase = 'pending' | 'reserved' | 'retired';
 const hash = /^[0-9a-f]{64}$/;
-const key = /^[0-9a-f]{96}$/;
+const publicKeyPattern = /^[0-9a-f]{96}$/;
 const script = /^5220[0-9a-f]{64}$/;
 
 function identity(output: UtxoCompactOutput, instance?: string) {
   if (
     !hash.test(output.genesisHash) ||
-    !key.test(output.publicKey) ||
+    !publicKeyPattern.test(output.publicKey) ||
     !hash.test(output.txid) ||
     !script.test(output.script) ||
     !Number.isInteger(output.vout) ||
@@ -65,6 +65,20 @@ export function utxoCompactSuccessorJournal(
       });
       assertCurrent();
       return created;
+    },
+
+    // Fee preflight can rule out compact signing but never authorizes it.
+    async isPending(output: UtxoCompactOutput, assertCurrent: () => void) {
+      const { key, value } = identity(output, instance);
+      assertCurrent();
+      let pending = false;
+      await store.update(key, (old) => {
+        assertCurrent();
+        pending = old === value('pending');
+        return undefined;
+      });
+      assertCurrent();
+      return pending;
     },
 
     /** No independently persisted confirmation is trusted. This call must use

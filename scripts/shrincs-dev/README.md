@@ -77,7 +77,7 @@ Both payment templates invoke the same WASM implementation through
 `development-signer.mjs`. Fresh process-local test signers use separate HKDF
 labels for zkSYS and P2MR. The scope is fixed at initialization. zkSYS signs the
 canonical frame digest with an empty context. P2MR signs the tapscript
-`SIGHASH_DEFAULT` digest with the ASCII context `SYS_P2MR_SHRINCS_DEV`.
+`SIGHASH_DEFAULT` digest with the ASCII context `SYS_P2MR_SHRINCS_PAYMENT_SPEND_V1`.
 The explicit fixture constructor accepts published test seeds to reproduce
 vectors. The harness has no wallet seed import, persistence, or broadcast path.
 

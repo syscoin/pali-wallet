@@ -12,6 +12,10 @@ import {
   PALI_CREATE2_DEPLOYER_ADDRESS,
   PALI_MULTICALL3_CANONICAL_ADDRESS,
 } from '../../source/utils/smartAccount/deployment';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
@@ -341,7 +345,7 @@ for (const viewport of [
   { width: 320, height: 360 },
 ]) {
   test(`pending Activity options remain readable with ordinary pointer and keyboard use at ${viewport.width}x${viewport.height}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
@@ -694,6 +698,7 @@ for (const viewport of [
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           unknownHttpFailures.push({
@@ -722,6 +727,7 @@ for (const viewport of [
         async () => {
           // This existing helper's seed-field text-security mask is secret
           // sanitation only; no candidate layout or viewport style is altered.
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();

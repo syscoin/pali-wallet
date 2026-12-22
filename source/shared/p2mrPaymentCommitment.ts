@@ -2,6 +2,7 @@ import {
   paymentP2MRRootFromCommitment,
   sentryP2MRAddress,
 } from '@sidhujag/sysweb3-sentry/p2mr';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 
 import { SENTRY_NETWORKS } from './sentryNetworks.ts';
 
@@ -21,16 +22,16 @@ export function projectPaymentCommitment(
     genesisHash?: string;
     kind?: string;
     slip44?: number;
-  }
+  },
+  hasMnemonicSigner = false
 ) {
   const value = account.paymentCommitment;
   if (
     network?.kind !== 'syscoin' ||
-    account.isImported !== true ||
     account.isLedgerWallet ||
     account.isTrezorWallet ||
     account.isSmartAccount ||
-    account.address !== account.xpub ||
+    typeof account.xpub !== 'string' ||
     typeof value !== 'string' ||
     !/^[0-9a-f]{64}$/.test(value) ||
     /^0+$/.test(value)
@@ -52,5 +53,20 @@ export function projectPaymentCommitment(
     paymentP2MRRootFromCommitment(selected.genesisHash, value),
     selected.encoding.bech32Hrp
   );
-  return address === account.address ? value : undefined;
+  if (address !== account.address) return undefined;
+  if (account.isImported === true)
+    return account.xpub === address ? value : undefined;
+  if (!hasMnemonicSigner) return undefined;
+  try {
+    const { receive } = parsePaymentWindow(
+      account.xpub,
+      selected.genesisHash,
+      selected.encoding.bech32Hrp
+    );
+    return receive[0]?.index === 0 && receive[0].address === address
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }

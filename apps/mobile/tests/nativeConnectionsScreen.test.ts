@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { NativeConnectionsSnapshot } from '../src/connections/types.ts';
-import { extractPairingUri } from '../src/connections/pairingLinks.ts';
+import { extractPairingUri, type NativePairingEntry } from '../src/connections/pairingLinks.ts';
 import { englishI18n, languageMessages, nativeTranslationFixture } from './localizationFixture.ts';
 import { screenElements, screenFixture, type ScreenElement } from './screenFixture.ts';
 
@@ -11,6 +11,9 @@ function fixture(dateLocale?: Intl.LocalesArgument) {
   let now = 100_000, reads = 0, back = 0;
   let clipboard: () => Promise<string> = async () => 'wc:clipboard-link';
   let sessionAction: () => Promise<void> = async () => {};
+  let pairAction: () => Promise<void> = async () => {};
+  let incoming: NativePairingEntry | null = null;
+  const handled: { id: string; paired: boolean | undefined }[] = [];
   let snapshot: NativeConnectionsSnapshot = {
     revision: 7, status: 'ready', connectionsEnabled: true, connectionSettingsBusy: false, pairingExpiresAt: null, accounts: [account], selectedAccountId: account.id,
     network: { id: 'ethereum', label: 'Ethereum', chainId: '1' }, proposals: [], sessions: [],
@@ -23,7 +26,7 @@ function fixture(dateLocale?: Intl.LocalesArgument) {
   const backHandlers = new Set<() => boolean>();
   const controller = {
     getSnapshot: () => snapshot, subscribe: () => () => {},
-    async pair(uri: string) { calls.push({ method: 'pair', args: [uri] }); },
+    async pair(uri: string) { calls.push({ method: 'pair', args: [uri] }); await pairAction(); },
     async approve(...args: unknown[]) { calls.push({ method: 'approve', args }); },
     async reject(...args: unknown[]) { calls.push({ method: 'reject', args }); },
     async setConnectionsEnabled(...args: unknown[]) { calls.push({ method: 'enable', args }); await sessionAction(); },
@@ -55,16 +58,23 @@ function fixture(dateLocale?: Intl.LocalesArgument) {
     setTimeout: (callback: () => void) => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: (id: number) => timers.delete(id), queueMicrotask,
   });
-  const render = () => screenElements(host.render({ controller: renderingController, onBack() { back++; } }));
+  const render = () => screenElements(host.render({ controller: renderingController, onBack() { back++; }, incomingPairing: incoming,
+    onPairingHandled(id: string, paired?: boolean) {
+      handled.push({ id, paired });
+      if (incoming?.id === id) incoming = null;
+    },
+  }));
   const button = (title: string, elements = render()) => {
     const found = elements.find(value => value.type === 'Button' && value.props.title === title);
     assert(found, title); return found;
   };
   const text = (elements = render()) => elements.filter(value => value.type === 'Text').flatMap(value => value.children).join(' ');
-  return { render, button, text, calls, controller, close: host.close,
+  return { render, button, text, calls, handled, controller, close: host.close,
     get reads() { return reads; }, get back() { return back; },
     setClipboard(value: () => Promise<string>) { clipboard = value; },
     setSessionAction(value: () => Promise<void>) { sessionAction = value; },
+    setPairAction(value: () => Promise<void>) { pairAction = value; },
+    setIncoming(value: NativePairingEntry | null) { incoming = value; },
     replaceController() { renderingController = { ...controller }; },
     update(value: Partial<NativeConnectionsSnapshot>) { snapshot = { ...snapshot, ...value }; },
     advance(milliseconds: number) { now += milliseconds; const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()); },
@@ -90,6 +100,29 @@ function openSession(f: ReturnType<typeof fixture>) {
   click(f.render().find(element => element.type === 'Pressable' && element.props.accessibilityLabel?.startsWith('Example app,'))!);
   return f.render();
 }
+
+test('an OS pairing link is consumed only after the controller settles', async () => {
+  const f = fixture();
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  try {
+    f.setPairAction(() => waiting);
+    f.setIncoming({ id: 'pairing-1', uri: 'wc:waiting', expiresAt: 200_000 });
+    f.render();
+    await settled();
+    assert.deepEqual(f.calls, [{ method: 'pair', args: ['wc:waiting'] }]);
+    assert.deepEqual(f.handled, []);
+    finish();
+    await settled();
+    assert.deepEqual(f.handled, [{ id: 'pairing-1', paired: true }]);
+
+    f.setPairAction(async () => { throw Error('invalid URI'); });
+    f.setIncoming({ id: 'pairing-2', uri: 'wc:invalid', expiresAt: 200_000 });
+    f.render();
+    await settled();
+    assert.deepEqual(f.handled.at(-1), { id: 'pairing-2', paired: undefined });
+  } finally { f.close(); }
+});
 
 test('always shows active connections and an empty state, with scan primary and tap-only clipboard', async () => {
   const f = fixture();

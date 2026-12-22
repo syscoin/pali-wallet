@@ -8,6 +8,8 @@ import type {
 let active: Worker | undefined;
 
 const sentryJobs = new Set<SentryCryptoJob['type']>([
+  'signColdCollateral',
+  'verifyColdCollateral',
   'deriveOwner',
   'importOwnerMaster',
   'import',
@@ -40,7 +42,6 @@ export function runBackgroundSentryWorker<T extends SentryCryptoResult>(
   const label = sentry ? 'Sentry' : 'P2MR payment';
   if (
     !sentry &&
-    job.type !== 'signPayment' &&
     job.type !== 'deriveRegtestShrincsPayment' &&
     job.type !== 'signRegtestShrincsPayment' &&
     job.type !== 'verifyRegtestShrincsPayment'

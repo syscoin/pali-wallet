@@ -249,6 +249,19 @@ test('dapp preparation does not use fee-history fallback for other priority RPC 
   assert.equal(f.broadcasts, 0);
 });
 
+test('an extended approval is reviewed as an ordinary call with all bytes preserved', async () => {
+  const f = fixture();
+  const iface = new Interface(['function approve(address,uint256)']);
+  const data = iface.encodeFunctionData('approve', [wallet.address, 0]) + 'deadbeef';
+  const review = await f.prepare({ from: wallet.address, to: recipient, data });
+  assert.equal(review.transaction.data, data);
+  assert.equal(review.approval, null);
+  assert.equal(review.assetTransfer, null);
+  assert.equal(f.metadataReads, 0);
+  assert.equal(f.signs, 0);
+  assert.equal(f.broadcasts, 0);
+});
+
 test('recognized asset call obtains bound display metadata without signing', async () => {
   const f = fixture();
   const iface = new Interface(['function transfer(address,uint256)']);

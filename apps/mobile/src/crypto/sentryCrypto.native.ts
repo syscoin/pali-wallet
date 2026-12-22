@@ -2,7 +2,7 @@ import { ensureNativeCryptoReady } from '../platform/cryptoBootstrap';
 import { createSentryCryptoExecutor } from './sentryCryptoExecutor';
 import type { RunSentryCrypto } from '../../../../source/wallet/sentryCryptoJobs.ts';
 
-/** SHAKE jobs run only in the fixed native isolated host after bootstrap. */
+/** SHRINCS jobs run only in the fixed native isolated host after bootstrap. */
 export function createNativeSentryCryptoExecutor(): RunSentryCrypto {
   return createSentryCryptoExecutor(async () => {
     await ensureNativeCryptoReady();

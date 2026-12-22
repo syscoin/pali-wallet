@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+
 const MAX_PAIRING_URI_LENGTH = 4096;
 const MAX_LINK_LENGTH = MAX_PAIRING_URI_LENGTH * 3 + 64;
 const ENTRY_LIFETIME_MS = 5 * 60_000;
@@ -47,7 +50,7 @@ export function extractPairingUri(value: unknown): string | null {
 /** One pending OS link survives lock/onboarding without replacing an earlier link. */
 export class NativePairingInbox {
   private pending: NativePairingEntry | null = null;
-  private readonly recentTopics = new Map<string, number>();
+  private readonly recentTopics = new Map<string, { expiresAt: number; digest: string }>();
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private serial = 0;
@@ -72,28 +75,35 @@ export class NativePairingInbox {
     const uri = extractPairingUri(value);
     if (!uri) return;
     const now = this.now();
-    for (const [previous, expiry] of this.recentTopics)
-      if (expiry <= now) this.recentTopics.delete(previous);
+    for (const [previous, recent] of this.recentTopics)
+      if (recent.expiresAt <= now) this.recentTopics.delete(previous);
     if (this.pending && this.pending.expiresAt <= now)
       this.consume(this.pending.id);
     const topic = /^wc:([a-f0-9]{64})@2(?:\?|$)/i.exec(uri)?.[1]?.toLowerCase();
-    if (this.pending || (topic && this.recentTopics.has(topic))) return;
+    if (this.pending || (topic && this.recentTopics.get(topic)?.digest === this.digest(uri))) return;
     const entry = Object.freeze({
       id: `pairing-${++this.serial}`,
       uri,
       expiresAt: now + ENTRY_LIFETIME_MS,
     });
-    if (topic) this.recentTopics.set(topic, entry.expiresAt);
-    if (this.recentTopics.size > MAX_RECENT_TOPICS)
-      this.recentTopics.delete(this.recentTopics.keys().next().value!);
     this.pending = entry;
     this.timer = setTimeout(() => this.consume(entry.id), ENTRY_LIFETIME_MS);
     this.publish();
     return entry;
   }
 
-  consume(id: string): void {
+  consume(id: string, paired = false): void {
     if (this.pending?.id !== id) return;
+    if (paired) {
+      // A rejected or mistyped link must not reserve its topic after review.
+      const topic = /^wc:([a-f0-9]{64})@2(?:\?|$)/i.exec(this.pending.uri)?.[1]?.toLowerCase();
+      if (topic) this.recentTopics.set(topic, {
+        expiresAt: this.pending.expiresAt,
+        digest: this.digest(this.pending.uri),
+      });
+      if (this.recentTopics.size > MAX_RECENT_TOPICS)
+        this.recentTopics.delete(this.recentTopics.keys().next().value!);
+    }
     clearTimeout(this.timer);
     this.timer = undefined;
     this.pending = null;
@@ -111,6 +121,10 @@ export class NativePairingInbox {
 
   private publish() {
     for (const listener of this.listeners) listener();
+  }
+
+  private digest(uri: string): string {
+    return bytesToHex(sha256(utf8ToBytes(uri)));
   }
 }
 

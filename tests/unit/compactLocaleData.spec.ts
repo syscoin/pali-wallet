@@ -161,7 +161,7 @@ it.each(languages)(
     const options = {
       lng,
       fallbackLng: false as const,
-      initImmediate: false,
+      initAsync: false,
       interpolation: { escapeValue: true },
     };
     await before.init({

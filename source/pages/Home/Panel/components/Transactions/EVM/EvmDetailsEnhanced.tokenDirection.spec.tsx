@@ -222,9 +222,14 @@ const show = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
-  globalThis.fetch = jest.fn(async () => {
-    throw new Error('Network forbidden');
-  });
+  globalThis.fetch = jest.fn(
+    async (endpoint: RequestInfo | URL, options?: RequestInit) => {
+      const url = new URL(String(endpoint));
+      if (url.origin + url.pathname !== mockState.vault.activeNetwork.apiUrl)
+        throw new Error('Network forbidden');
+      return jest.mocked(retryableFetch)(String(endpoint), options);
+    }
+  ) as typeof fetch;
   mockState = {
     vault: {
       activeAccount: { id: 0, type: 'HDAccount' },
@@ -532,6 +537,7 @@ it.each(cases)(
       }
     );
     const snapshot = JSON.stringify(mockState);
+    const initialFetchCalls = jest.mocked(globalThis.fetch).mock.calls.length;
     show();
     const expectedAmount = scenario.token
       ? basePresent
@@ -562,7 +568,7 @@ it.each(cases)(
     fireEvent.click(screen.getByText('Back'));
     await screen.findByText(expectedAmount);
     if (!basePresent) expect(screen.getByText(scenario.expected)).toBeTruthy();
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(initialFetchCalls);
   }
 );
 
@@ -640,9 +646,16 @@ it('shows unknown retained token precision safely in real Details and invalidate
   expect(globalThis.fetch).not.toHaveBeenCalled();
 });
 
-it.each([5757, 57057])(
-  'shows a paged Frame token credit even when the recipient paid the fee on %i',
-  async (chainId) => {
+it.each(
+  [5757, 57057].flatMap((chainId) =>
+    ['same', 'txlist', 'tokentx', 'refreshed'].map((first) => ({
+      chainId,
+      first,
+    }))
+  )
+)(
+  'keeps a Frame credit to the fee payer on $chainId ($first first page)',
+  async ({ chainId, first }) => {
     const apiUrl =
       chainId === 5757
         ? 'https://explorer-zk.syscoin.org/api'
@@ -682,34 +695,60 @@ it.each([5757, 57057])(
       decimals: 6,
       isNft: false,
     });
+    let refreshed = false;
     jest.mocked(retryableFetch).mockImplementation(async (endpoint) => {
-      const isBody =
-        new URL(String(endpoint)).searchParams.get('action') === 'txlist';
+      const params = new URL(String(endpoint)).searchParams;
+      const action = params.get('action');
+      const pageOne = params.get('page') === '1';
+      const onPage =
+        first === 'refreshed'
+          ? pageOne && (action === 'txlist' || refreshed)
+          : first === 'same' || (action === first) === pageOne;
       return {
         ok: true,
         status: 200,
         json: async () => ({
           status: '1',
           message: 'OK',
-          result: [isBody ? body : credit],
+          result: onPage ? [action === 'txlist' ? body : credit] : [],
         }),
       } as Response;
     });
-    const page = await EvmTransactionsController().fetchTransactionsPageFromAPI(
+    const controller = EvmTransactionsController();
+    const page = await controller.fetchTransactionsPageFromAPI(
       OWNER,
       chainId,
       apiUrl,
-      2
+      1
     );
     expect(page.error).toBeUndefined();
     mockRows = page.transactions!;
     expect(mockRows).toHaveLength(1);
     show();
+    if (first !== 'same') {
+      refreshed = true;
+      mockReads.mockImplementation(
+        (
+          [, method],
+          args: Parameters<typeof controller.fetchTransactionsPageFromAPI>
+        ) => {
+          expect(method).toBe('getEvmTransactionsPage');
+          return controller.fetchTransactionsPageFromAPI(...args);
+        }
+      );
+      fireEvent.click(screen.getByText('buttons.loadMore'));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: /buttons\.(loading|loadMore)/ })
+        ).toBeNull()
+      );
+      expect(mockReads).toHaveBeenCalledTimes(2);
+    }
     const amount = await screen.findByText('12.34 ABC');
     expect(amount.parentElement?.textContent).toContain('+12.34 ABC');
     expect(screen.getByText('Received')).toBeTruthy();
-    expect(retryableFetch).toHaveBeenCalledTimes(2);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(retryableFetch).toHaveBeenCalledTimes(first === 'same' ? 2 : 6);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(first === 'same' ? 2 : 6);
   }
 );
 
@@ -718,6 +757,10 @@ it.each([
   'outgoing',
   'mixed',
   'combined',
+  'partial',
+  'candidate',
+  'large',
+  'oversized',
   'token-only',
   'unknown',
   'empty',
@@ -747,7 +790,11 @@ it.each([
       apiUrl,
     });
     const tokenOnly = source === 'token-only';
-    const token = tokenOnly || source === 'combined' || source === 'unknown';
+    const token =
+      tokenOnly ||
+      source === 'combined' ||
+      source === 'partial' ||
+      source === 'unknown';
     const hash = id(source);
     const incoming = {
       from: OTHER,
@@ -781,10 +828,28 @@ it.each([
       value: '0',
       input: '0xdeadbeef',
     };
-    const wire = {
-      ...outer,
-      nativeTransfers: source === 'mixed' ? [incoming, outgoing] : [incoming],
-    };
+    const candidate = source === 'candidate';
+    const oversized = source === 'oversized' || source === 'large';
+    const wire = candidate
+      ? {
+          ...outer,
+          isError: '1',
+          // eslint-disable-next-line camelcase -- Explorer wire field.
+          txreceipt_status: '0',
+          nativeTransfers: [],
+          nativeTransferCandidates: [{ ...incoming, value: '27' }],
+        }
+      : {
+          ...outer,
+          nativeTransfers: oversized
+            ? Array.from({ length: 513 }, (_, i) => ({
+                ...incoming,
+                logIndex: String(i),
+              }))
+            : source === 'mixed'
+            ? [incoming, outgoing]
+            : [incoming],
+        };
     const event = {
       ...mined,
       ...debit,
@@ -819,7 +884,15 @@ it.each([
     expect(page.error).toBeUndefined();
     mockRows = validateAndManageUserTransactions(page.transactions!) as any[];
     expect(mockRows).toHaveLength(1);
-    if (!tokenOnly)
+    if (oversized) {
+      expect(mockRows[0].frameCandidateFor).toBe(OWNER.toLowerCase());
+      expect(mockRows[0].nativeTransfers).toBeUndefined();
+    } else if (candidate)
+      expect(mockRows[0]).toMatchObject({
+        nativeTransfers: [],
+        frameCandidateFor: OWNER.toLowerCase(),
+      });
+    else if (!tokenOnly)
       expect(mockRows[0]).toMatchObject({
         from: SPENDER,
         to: '',
@@ -847,18 +920,22 @@ it.each([
       index: Number(logIndex),
       transactionIndex: 0,
     });
-    const logs =
-      source === 'empty'
-        ? []
-        : source === 'missing'
-        ? undefined
-        : source === 'outgoing'
-        ? [log(outgoing)]
-        : source === 'mixed'
-        ? [log(incoming), log(outgoing)]
-        : token
-        ? [log(incoming), log(debit, TOKEN), log(debit, TOKEN)]
-        : [log(incoming)];
+    const logs = oversized
+      ? Array.from({ length: source === 'large' ? 513 : 1025 }, (_, index) => ({
+          ...log(incoming),
+          index,
+        }))
+      : source === 'empty'
+      ? []
+      : source === 'missing'
+      ? undefined
+      : source === 'outgoing'
+      ? [log(outgoing)]
+      : source === 'mixed'
+      ? [log(incoming), log(outgoing)]
+      : token
+      ? [log(incoming), log(debit, TOKEN), log(debit, TOKEN)]
+      : [log(incoming)];
     const detail = {
       ...outer,
       chainId,
@@ -883,9 +960,12 @@ it.each([
             // eslint-disable-next-line camelcase -- Provider wire field.
             txreceipt_status: null,
           };
+        case 'candidate':
+        case 'partial':
         case 'failed':
           return {
             ...detail,
+            partialFrame: source === 'partial' || candidate,
             status: 'failed',
             success: false,
             isError: '1',
@@ -903,16 +983,24 @@ it.each([
       if (method === 'decodeEvmTransactionData') return null;
       throw Error('Unexpected read ' + method);
     });
+    const initialFetchCalls = jest.mocked(globalThis.fetch).mock.calls.length;
     show();
     const amount = '1.000000000000000001 ' + symbol;
-    const list = await screen.findByText(
-      tokenOnly ? '12.34 ABC' : source === 'mixed' ? '? ' + symbol : amount
-    );
-    if (source !== 'mixed') {
-      expect(screen.getByText(tokenOnly ? 'Sent' : 'Received')).toBeTruthy();
-      expect(list.parentElement?.textContent).toContain(
-        tokenOnly ? '-12.34 ABC' : '+' + amount
+    if (candidate || oversized) {
+      await screen.findByText('transactions.seeDetails');
+      expect(screen.queryByText('Received')).toBeNull();
+      expect(screen.queryByText('Sent')).toBeNull();
+      expect(screen.queryByText(/ SYS$/)).toBeNull();
+    } else {
+      const list = await screen.findByText(
+        tokenOnly ? '12.34 ABC' : source === 'mixed' ? '? ' + symbol : amount
       );
+      if (source !== 'mixed') {
+        expect(screen.getByText(tokenOnly ? 'Sent' : 'Received')).toBeTruthy();
+        expect(list.parentElement?.textContent).toContain(
+          tokenOnly ? '-12.34 ABC' : '+' + amount
+        );
+      }
     }
     expect(read).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('View details'));
@@ -934,7 +1022,23 @@ it.each([
       await waitFor(() =>
         expect(screen.getByTestId('Gas Used').textContent).toBe('41,000')
       );
-      if (['empty', 'missing', 'reorg', 'mixed'].includes(source)) {
+      if (source === 'large') {
+        const events = within(screen.getByTestId('receipt-events'));
+        expect(events.getAllByText(amount)).toHaveLength(513);
+        expect(header.queryByText(amount)).toBeNull();
+      } else if (oversized) {
+        await header.findByText(
+          'transactions.eventLogs · settings.unavailable'
+        );
+        expect(header.queryByText('Confirmed')).toBeNull();
+        expect(header.queryByText(amount)).toBeNull();
+      } else if (source === 'partial' || candidate) {
+        await header.findByText('send.partiallyReverted');
+        expect(header.queryByText('Confirmed')).toBeNull();
+        expect(header.queryByText(amount)).toBeNull();
+        const events = within(screen.getByTestId('receipt-events'));
+        expect(events.getAllByText(amount)).toHaveLength(1);
+      } else if (['empty', 'missing', 'reorg', 'mixed'].includes(source)) {
         if (source === 'mixed') await header.findByText('? ' + symbol);
         expect(header.queryByText(amount)).toBeNull();
         expect(header.queryByText('Received')).toBeNull();
@@ -987,7 +1091,7 @@ it.each([
       show();
       await screen.findByText('3 SYS');
     }
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(initialFetchCalls);
   }
 );
 

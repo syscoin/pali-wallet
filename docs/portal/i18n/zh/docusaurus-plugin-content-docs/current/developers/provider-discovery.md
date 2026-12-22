@@ -14,36 +14,36 @@ title: Provider 发现
 </figure>
 
 ```js
-export async function getPaliEthereumProvider(timeoutMs = 300) {
-  const providers = [];
+export async function getPaliEthereumProvider(timeoutMs = 300, channel = 'stable') {
+  if (channel !== 'stable' && channel !== 'canary') return null;
+  const rdns = channel === 'canary' ? 'com.paliwallet.canary' : 'com.paliwallet';
+  const matches = new Set();
 
   function onProvider(event) {
-    providers.push(event.detail);
+    const { info, provider } = event.detail ?? {};
+    if (info?.rdns === rdns && typeof provider?.request === 'function') {
+      matches.add(provider);
+    }
   }
 
   window.addEventListener('eip6963:announceProvider', onProvider);
-  window.dispatchEvent(new Event('eip6963:requestProvider'));
-
-  await new Promise((resolve) => setTimeout(resolve, timeoutMs));
-  window.removeEventListener('eip6963:announceProvider', onProvider);
-
-  const match = providers.find(({ info }) => {
-    const name = String(info.name || '').toLowerCase();
-    const rdns = String(info.rdns || '').toLowerCase();
-    return name.includes('pali') || rdns.includes('pali');
-  });
-
-  return match?.provider || window.ethereum;
+  try {
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+    return matches.size === 1 ? matches.values().next().value : null;
+  } finally {
+    window.removeEventListener('eip6963:announceProvider', onProvider);
+  }
 }
 ```
 
-Pali 会作为 EIP-6963 provider 宣告自身，同时也保持 `window.ethereum` 兼容现有的 MetaMask 风格 dapp。
+示例中的所有请求和事件都应使用已选择的 `paliEvm`。如果未找到 Pali，或多个提供者声明了同一标识符，请停止并让用户选择。Canary 需要单独选择。仅凭标识符无法验证钱包身份。
 
 ## UTXO provider 发现
 
 ```js
 export function getPaliUtxoProvider() {
-  if (!window.pali) {
+  if (typeof window.pali?.request !== 'function') {
     throw new Error('Pali UTXO provider not found.');
   }
   return window.pali;
@@ -52,6 +52,6 @@ export function getPaliUtxoProvider() {
 
 ## 实用建议
 
-- EVM dapp：优先使用 EIP-6963，回退到 `window.ethereum`。
+- EVM · `paliEvm` (EIP-6963)
 - UTXO dapp：要求存在 `window.pali`。
 - 双模式 dapp：保留两个 provider，并按账户/网络类型路由方法。

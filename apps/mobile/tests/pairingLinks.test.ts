@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -55,7 +56,7 @@ test('a pending link is not replaced, consumed by another ID, or duplicated afte
     assert.equal(inbox.offer(link(URI.replace('ab', 'ef'))), undefined);
     inbox.consume('old-id');
     assert.equal(inbox.getSnapshot(), first);
-    inbox.consume(first.id);
+    inbox.consume(first.id, true);
     assert.equal(inbox.getSnapshot(), null);
     assert.equal(inbox.offer(link()), undefined);
     assert.ok(inbox.offer(link(URI.replace('ab', 'ef'))));
@@ -212,6 +213,7 @@ test('routing extraction works without String.isWellFormed and rejects non-ASCII
     module,
     exports: module.exports,
     URL,
+    require: createRequire(import.meta.url),
     setTimeout,
     clearTimeout,
   });
@@ -219,16 +221,51 @@ test('routing extraction works without String.isWellFormed and rejects non-ASCII
   assert.equal(module.exports.extractPairingUri(URI + 'é'), null);
 });
 
-test('recent-topic deduplication does not need to retain the pairing secret', () => {
+test('only an accepted pairing reserves its exact link, without retaining the pairing secret', () => {
   const inbox = new NativePairingInbox();
   try {
     const first = inbox.offer(URI)!;
+    assert.equal(inbox.offer(URI), undefined);
+    inbox.consume(first.id, true);
+    assert.equal(inbox.offer(URI), undefined);
+    const corrected = URI.replace('cd'.repeat(32), 'ef'.repeat(32));
+    assert.ok(inbox.offer(corrected));
+  } finally {
+    inbox.dispose();
+  }
+});
+
+test('a rejected same-topic OS link does not delay a corrected link', () => {
+  const inbox = new NativePairingInbox();
+  try {
+    const malformed = URI.replace('relay-protocol=irn', 'relay-protocol=bad');
+    const first = inbox.offer(link(malformed))!;
+    assert.equal(inbox.offer(link()), undefined);
     inbox.consume(first.id);
-    assert.equal(
-      inbox.offer(URI.replace('cd'.repeat(32), 'ef'.repeat(32))),
-      undefined
+    const corrected = inbox.offer(link())!;
+    assert.equal(corrected.uri, URI);
+    inbox.consume(first.id, true);
+    assert.equal(inbox.getSnapshot(), corrected);
+  } finally {
+    inbox.dispose();
+  }
+});
+
+test('a late pairing timeout releases the pending link for a same-topic retry', async () => {
+  const inbox = new NativePairingInbox();
+  let reject!: (error: Error) => void;
+  const pairing = new Promise<void>((_, fail) => { reject = fail; });
+  try {
+    const first = inbox.offer(link(URI.replace('relay-protocol=irn', 'relay-protocol=bad')))!;
+    void pairing.then(
+      () => inbox.consume(first.id, true),
+      () => inbox.consume(first.id)
     );
+    assert.equal(inbox.offer(link()), undefined);
+    reject(Error('pairing timed out'));
+    await settle();
     assert.equal(inbox.getSnapshot(), null);
+    assert.equal(inbox.offer(link())?.uri, URI);
   } finally {
     inbox.dispose();
   }

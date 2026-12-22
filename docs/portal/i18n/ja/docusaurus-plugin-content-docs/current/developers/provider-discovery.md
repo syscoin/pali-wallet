@@ -14,36 +14,36 @@ EVMプロバイダーディスカバリーにはEIP-6963を使用し、UTXO/Sysc
 </figure>
 
 ```js
-export async function getPaliEthereumProvider(timeoutMs = 300) {
-  const providers = [];
+export async function getPaliEthereumProvider(timeoutMs = 300, channel = 'stable') {
+  if (channel !== 'stable' && channel !== 'canary') return null;
+  const rdns = channel === 'canary' ? 'com.paliwallet.canary' : 'com.paliwallet';
+  const matches = new Set();
 
   function onProvider(event) {
-    providers.push(event.detail);
+    const { info, provider } = event.detail ?? {};
+    if (info?.rdns === rdns && typeof provider?.request === 'function') {
+      matches.add(provider);
+    }
   }
 
   window.addEventListener('eip6963:announceProvider', onProvider);
-  window.dispatchEvent(new Event('eip6963:requestProvider'));
-
-  await new Promise((resolve) => setTimeout(resolve, timeoutMs));
-  window.removeEventListener('eip6963:announceProvider', onProvider);
-
-  const match = providers.find(({ info }) => {
-    const name = String(info.name || '').toLowerCase();
-    const rdns = String(info.rdns || '').toLowerCase();
-    return name.includes('pali') || rdns.includes('pali');
-  });
-
-  return match?.provider || window.ethereum;
+  try {
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+    return matches.size === 1 ? matches.values().next().value : null;
+  } finally {
+    window.removeEventListener('eip6963:announceProvider', onProvider);
+  }
 }
 ```
 
-PaliはEIP-6963プロバイダーとしてアナウンスし、既存のMetaMaskスタイルdapps向けに`window.ethereum`の互換性も維持します。
+各例のリクエストとイベントには、選択した `paliEvm` を使用します。Pali が見つからない場合や複数のプロバイダーが同じ識別子を通知した場合は、処理を止めてユーザーに選択を求めてください。Canary は明示的に選択します。識別子だけではウォレットを認証できません。
 
 ## UTXOプロバイダーディスカバリー
 
 ```js
 export function getPaliUtxoProvider() {
-  if (!window.pali) {
+  if (typeof window.pali?.request !== 'function') {
     throw new Error('Pali UTXO provider not found.');
   }
   return window.pali;
@@ -52,6 +52,6 @@ export function getPaliUtxoProvider() {
 
 ## 実践的な推奨
 
-- EVM dapp: EIP-6963を優先し、`window.ethereum`へフォールバックします。
+- EVM · `paliEvm` (EIP-6963)
 - UTXO dapp: `window.pali`を必須にします。
 - デュアルモードdapp: 両方のプロバイダーを保持し、アカウント/ネットワークタイプに応じてメソッドをルーティングします。

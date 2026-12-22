@@ -7,7 +7,7 @@ Pali 支持 EVM 网络切换、EVM 链添加、UTXO 链切换，以及 UTXO/EVM 
 ## 添加 EVM 链
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_addEthereumChain',
   params: [
     {
@@ -24,7 +24,7 @@ await window.ethereum.request({
 ## 切换 EVM 链
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_switchEthereumChain',
   params: [{ chainId: '0x39' }],
 });
@@ -33,7 +33,7 @@ await window.ethereum.request({
 ## 在 UTXO 和 EVM 家族之间切换
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'eth_changeUTXOEVM',
   params: [{ chainId: 57 }],
 });

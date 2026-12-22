@@ -10,8 +10,10 @@ Verbinde eine Website, wechsle das Netzwerk und rufe Guthaben oder Belege über 
 
 Beispiele:
 
-- Rollux- und Syscoin NEVM-dapps
+- dapps im Ethereum-Mainnet und auf Syscoin NEVM
 - ERC-20-, ERC-721- und ERC-1155-Interaktionen
+
+Auf zkSYS und im zugehörigen Testnetz (zkTanenbaum) kannst du Guthaben und Transaktionsbelege einsehen. In beiden Netzwerken blockiert Pali derzeit Anfragen von Websites zum Signieren von Nachrichten oder zum Senden von Transaktionen. Das gilt auch für Anfragen von Earn.
 
 ## UTXO-Modus
 

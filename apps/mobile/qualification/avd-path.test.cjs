@@ -1,3 +1,4 @@
+/* global __dirname */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -49,5 +50,48 @@ for (const mode of ['created', 'missing']) {
       assert(calls.every((call) => call.home === path.join(root, 'pali-android-avd')));
       assert(fs.readFileSync(path.join(root, 'pali-native-android/avd-inventory.log'), 'utf8').includes(path.join(root, 'pali-android-avd')));
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+const toolchain = workflow.match(/- name: Install pinned native toolchain\n\s*run: (.+)/)[1];
+const emulatorInstall = script.split('sudo chmod a+rw /dev/kvm\n')[1].split('echo no | avdmanager')[0];
+
+for (const [prefix, install, packages] of [
+  ['toolchain', toolchain, 'ndk;27.1.12297006|platforms;android-37.0|build-tools;37.0.0'],
+  ['sdk', emulatorInstall, 'platform-tools|emulator|system-images;android-35;google_apis;x86_64'],
+]) {
+  test(`${prefix} install retries only the SDK zip read error and preserves package pins`, () => {
+    for (const [mode, attempts, success] of [
+      ['normal', 1, true], ['recovered', 2, true], ['persistent', 3, false],
+      ['unrelated', 1, false], ['changed', 2, false],
+    ]) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pali-sdk-retry-'));
+      try {
+        const logs = path.join(tmp, 'pali-native-android');
+        if (prefix === 'sdk') fs.mkdirSync(logs);
+        fs.writeFileSync(path.join(tmp, 'sdkmanager'), [
+          '#!/bin/bash',
+          'IFS="|"', 'echo "$*" >> "$RUNNER_TEMP/calls"',
+          'attempt=$(wc -l < "$RUNNER_TEMP/calls")',
+          '[[ $MODE == normal || ($MODE == recovered && $attempt -eq 2) ]] && exit 0',
+          'if [[ $MODE == unrelated || ($MODE == changed && $attempt -eq 2) ]]; then',
+          '  echo "License not accepted" >&2',
+          'else',
+          '  echo "Error reading Zip content from a SeekableByteChannel." >&2',
+          'fi',
+          'exit 1',
+        ].join('\n'), { mode: 0o755 });
+        fs.writeFileSync(path.join(tmp, 'sleep'), '#!/bin/bash\necho "$1" >> "$RUNNER_TEMP/waits"\n', { mode: 0o755 });
+        const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', install], {
+          cwd: path.resolve(__dirname, '..'), timeout: 5000,
+          env: { PATH: tmp + ':/usr/bin:/bin', RUNNER_TEMP: tmp, MODE: mode },
+        });
+        assert.equal(result.status, success ? 0 : 1, mode);
+        assert.equal(fs.readFileSync(path.join(tmp, 'calls'), 'utf8'), (packages + '\n').repeat(attempts), mode);
+        const waits = path.join(tmp, 'waits');
+        assert.equal(fs.existsSync(waits) ? fs.readFileSync(waits, 'utf8') : '', ['', '5\n', '5\n10\n'][attempts - 1], mode);
+        if (attempts > 1) assert.match(fs.readFileSync(path.join(logs, prefix + '-1.log'), 'utf8'), /SeekableByteChannel/);
+      } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    }
   });
 }

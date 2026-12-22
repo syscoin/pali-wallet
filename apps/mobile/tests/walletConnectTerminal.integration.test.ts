@@ -5,7 +5,9 @@ import {
   type WalletConnectSdk,
   type WalletConnectTransportEvent,
 } from '../src/connections/walletConnect.ts';
-import type { NativeConnectionRepository } from '../src/connections/storage.ts';
+import { openNativeConnectionRepository, type NativeConnectionRepository } from '../src/connections/storage.ts';
+import { SqliteWalletStorage } from '../src/storage/sqlite.ts';
+import { digest, INSTALLATION, nodeConnection, validPair } from './storageHelpers.ts';
 
 function deferred() {
   let resolve!: () => void;
@@ -91,7 +93,7 @@ async function fixture(holdKeychain = false, initializeSession = false) {
         await client.session.set(topic, {
           topic, pairingTopic: pairing, relay: { protocol: 'irn' }, expiry: Math.floor(Date.now() / 1000) + 3600,
           acknowledged: true, controller: peer, requiredNamespaces: {}, optionalNamespaces: {},
-          namespaces: { eip155: { accounts: ['eip155:1:0x' + '11'.repeat(20)], methods: ['personal_sign'], events: [] } },
+          namespaces: { eip155: { accounts: ['eip155:1:0x' + '11'.repeat(20)], methods: ['personal_sign', 'eth_feeHistory'], events: [] } },
           self: { publicKey: 'd4'.repeat(32), metadata: { name: 'Pali', description: '', url: 'https://paliwallet.com', icons: [] } },
           peer: { publicKey: peer, metadata: { name: 'Dapp', description: '', url: 'https://example.com', icons: [] } },
         });
@@ -112,7 +114,7 @@ async function fixture(holdKeychain = false, initializeSession = false) {
       icons: [],
     },
     repository,
-    supportedMethods: ['personal_sign'],
+    supportedMethods: ['personal_sign', 'eth_feeHistory'],
     supportedEvents: ['accountsChanged'],
     signal: owner.signal,
     assertOwner() {
@@ -273,27 +275,33 @@ test('actual SDK account update requires its encrypted peer ACK and retains the 
   } finally { await transport.close(); }
 });
 
-async function encryptedRequests(cacheInbound = false) {
-  const f = await fixture(false, true), transport = await openWalletConnectTransport(f.options);
+async function encryptedRequests(cacheInbound = false, repository?: NativeConnectionRepository, publishGate?: Promise<void>) {
+  const f = await fixture(false, true), transport = await openWalletConnectTransport({
+    ...f.options, repository: repository ?? f.options.repository,
+  });
   const published: unknown[] = [];
   // Only network boundaries are replaced. Receive, decrypt, history, validation,
   // pending storage, sendError and response serialization use the installed SDK.
   f.core.verify.resolve = async () => ({ origin: 'https://example.com' });
   f.core.relayer.confirmOnlineStateOrThrow = async () => {};
-  f.core.relayer.publish = async (topic, message) => {
+  const publish = async (topic: string, message: string) => {
     published.push(await f.core.crypto.decode(topic, message));
+    if (publishGate) await publishGate;
   };
+  if (publishGate) f.core.relayer.publisher.publish = publish;
+  else f.core.relayer.publish = publish;
   await f.core.crypto.setSymKey('e5'.repeat(32), f.topic);
-  const receive = async (id: number, chainId = 'eip155:1') => {
-    const params = { chainId, request: { method: 'personal_sign', params: ['fresh'], expiryTimestamp: Math.floor(Date.now() / 1000) + 300 } };
-    const message = await f.core.crypto.encode(f.topic, { id, jsonrpc: '2.0', method: 'wc_sessionRequest', params });
+  const receive = async (id: number, chainId = 'eip155:1',
+    request: { method: string; params: unknown[] } = { method: 'personal_sign', params: ['fresh'] }, topic = f.topic) => {
+    const params = { chainId, request: { ...request, expiryTimestamp: Math.floor(Date.now() / 1000) + 300 } };
+    const message = await f.core.crypto.encode(topic, { id, jsonrpc: '2.0', method: 'wc_sessionRequest', params });
     if (cacheInbound) {
       const { MESSAGE_DIRECTION } = await import('@walletconnect/core');
-      await f.core.relayer.messages.set(f.topic, message, MESSAGE_DIRECTION.inbound);
+      await f.core.relayer.messages.set(topic, message, MESSAGE_DIRECTION.inbound);
     }
     // Exercise the actual encrypted receive entry without connecting a relay.
     const engine = f.client!.engine as unknown as { onRelayMessage(event: { topic: string; message: string; transportType: 'relay' }): Promise<void> };
-    await engine.onRelayMessage({ topic: f.topic, message, transportType: 'relay' });
+    await engine.onRelayMessage({ topic, message, transportType: 'relay' });
     await new Promise<void>(resolve => setImmediate(resolve));
     return message;
   };
@@ -336,6 +344,170 @@ test('actual SDK fresh encrypted request still permits one response and no repea
     await assert.rejects(f.transport.respond(wire.session.binding, 82, { result: 'repeat' }, () => {}, () => { dispatched++; }));
     assert.equal(dispatched, 1); assert.equal(f.published.length, 1);
   } finally { await f.transport.close(); }
+});
+
+for (const kind of ['request', 'proposal'] as const)
+test(`actual SDK keeps the ${kind} error reply pending through relay publication and outbound storage`, { timeout: 5000 }, async () => {
+  const relay = deferred(), write = deferred(), storing = deferred();
+  const f = await encryptedRequests(false, undefined, relay.promise);
+  const id = 93, error = { code: 4001, message: 'User rejected' };
+  let sent: Promise<void> | undefined;
+  try {
+    if (kind === 'request') {
+      await f.receive(id);
+      const event = f.events.find(value => value.type === 'request');
+      assert(event?.type === 'request');
+      sent = f.transport.respond(event.request.session.binding, id, { error }, () => {}, () => {});
+    } else {
+      const params = {
+        id, pairingTopic: f.topic, expiryTimestamp: Math.floor(Date.now() / 1000) + 300,
+        proposer: f.client!.session.get(f.topic).peer, requiredNamespaces: {}, optionalNamespaces: {},
+        relays: [{ protocol: 'irn' }],
+      };
+      await f.core.history.set(f.topic, { id, jsonrpc: '2.0', method: 'wc_sessionPropose', params });
+      await f.client!.proposal.set(id, params);
+      f.client!.events.emit('session_proposal', { id, params, verifyContext: { verified: {
+        validation: 'UNKNOWN', origin: 'https://example.com', verifyUrl: 'https://verify.walletconnect.com',
+      } } });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const event = f.events.find(value => value.type === 'proposal');
+      assert(event?.type === 'proposal');
+      sent = f.transport.reject(event.proposal, error);
+    }
+    let done = false;
+    void sent.then(() => { done = true; }, () => { done = true; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.published, [{ id, jsonrpc: '2.0', error }]);
+    assert.deepEqual((await f.core.history.get(f.topic, id)).response, { error });
+    assert.equal((kind === 'request' ? f.client!.pendingRequest : f.client!.proposal).keys.includes(id), false);
+    assert.equal(done, false, 'relay publication is still pending');
+
+    const storage = f.options.repository.transport, save = storage.setItem;
+    storage.setItem = async (key, value) => {
+      storing.resolve();
+      await write.promise;
+      return save(key, value);
+    };
+    relay.resolve();
+    await storing.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(done, false, 'relay message persistence is still pending');
+    write.resolve();
+    await sent;
+    assert.equal(f.published.length, 1);
+  } finally {
+    relay.resolve();
+    write.resolve();
+    await sent?.catch(() => {});
+    await f.transport.close();
+  }
+});
+
+test('a best-effort rejection still retires after an earlier successful result and a failed publish', { timeout: 5000 }, async () => {
+  const f = await encryptedRequests();
+  // Shorten the SDK's one-second inter-request delay without bypassing its queue.
+  (f.client!.engine as unknown as { requestQueueDelay: number }).requestQueueDelay = 0;
+  const flags: boolean[] = [];
+  f.core.relayer.publish = async (_topic, _message, opts) => {
+    flags.push(opts?.internal?.throwOnFailedPublish === true);
+    if (flags.length > 1) throw new Error('Relay unavailable');
+  };
+  try {
+    await f.receive(110);
+    const first = f.events.find(value => value.type === 'request');
+    assert(first?.type === 'request');
+    const binding = first.request.session.binding;
+    await f.transport.respond(binding, 110, { result: 'approved' }, () => {}, () => {});
+    const error = { code: 4001, message: 'User rejected' };
+    for (let id = 111; id <= 115; id++) {
+      await f.receive(id);
+      for (let i = 0; i < 200 && !f.events.some(e => e.type === 'request' && e.request.id === id); i++)
+        await new Promise<void>(resolve => setTimeout(resolve, 5));
+      await f.transport.respond(binding, id, { error }, () => {}, () => {});
+      assert.deepEqual((await f.core.history.get(f.topic, id)).response, { error });
+      assert.equal(f.client!.pendingRequest.keys.includes(id), false);
+    }
+    assert.deepEqual(flags, [true, false, false, false, false, false]);
+  } finally { await f.transport.close(); }
+});
+
+test('held errors preserve both reply limits and resume the SDK queue for another peer', { timeout: 10_000 }, async () => {
+  const gate = deferred(), f = await encryptedRequests(false, undefined, gate.promise);
+  const replies: Promise<void>[] = [];
+  (f.client!.engine as unknown as { requestQueueDelay: number }).requestQueueDelay = 0;
+  const topics = [f.topic, 'f6'.repeat(32)] as const;
+  const eventIds: number[] = [];
+  const waitFor = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++)
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    assert(check());
+  };
+  try {
+    const session = f.client!.session.get(f.topic);
+    await f.client!.session.set(topics[1], { ...session, topic: topics[1],
+      peer: { ...session.peer, publicKey: 'a7'.repeat(32) } });
+    await f.core.crypto.setSymKey('a8'.repeat(32), topics[1]);
+    f.client!.events.on('session_request', event => eventIds.push(event.id));
+    const error = { code: 4001, message: 'User rejected' };
+    for (let id = 101; id <= 109; id++) {
+      await f.receive(id);
+      await waitFor(() => eventIds.includes(id));
+      if (id <= 104) {
+        const event = f.events.find(value => value.type === 'request' && value.request.id === id);
+        assert(event?.type === 'request');
+        replies.push(f.transport.respond(event.request.session.binding, id, { error }, () => {}, () => {}));
+      }
+      if (id <= 108) await waitFor(() => f.published.length === id - 100);
+    }
+    assert.equal(f.events.filter(value => value.type === 'request').length, 4);
+    assert.equal(f.published.length, 8);
+    assert(f.client!.pendingRequest.keys.includes(109));
+    gate.resolve();
+    await Promise.all(replies);
+    await f.receive(110, undefined, undefined, topics[1]);
+    await waitFor(() => f.events.some(e => e.type === 'request' && e.request.id === 110));
+    assert.equal(f.client!.pendingRequest.keys.includes(109), false);
+    assert.deepEqual(f.published.map(value => (value as { error: { code: number } }).error.code),
+      [4001, 4001, 4001, 4001, -32602, -32602, -32602, -32602, -32602]);
+  } finally {
+    gate.resolve();
+    await Promise.allSettled(replies);
+    await f.transport.close();
+  }
+});
+
+test('full structured fee history survives SDK response, native storage and reopen', { timeout: 15_000 }, async () => {
+  const db = await SqliteWalletStorage.open(nodeConnection(':memory:').connection, digest, INSTALLATION, true);
+  const options = { storage: db.keyringStorage, walletBindingId: 'b3'.repeat(32), assertOwner() {} };
+  try {
+    await db.keyringStorage.createManyIfAbsent(validPair());
+    const repository = await openNativeConnectionRepository(options);
+    const f = await encryptedRequests(true, repository);
+    const result = {
+      oldestBlock: '0x1', baseFeePerGas: Array(1025).fill('0x1'), gasUsedRatio: Array(1024).fill(0.5),
+      reward: Array.from({ length: 1024 }, () => Array(100).fill('0x1')),
+    };
+    try {
+      await f.receive(92, 'eip155:1', {
+        method: 'eth_feeHistory', params: ['0x400', 'latest', Array.from({ length: 100 }, (_, i) => i)],
+      });
+      const event = f.events.find(value => value.type === 'request');
+      assert(event?.type === 'request');
+      await f.transport.respond(event.request.session.binding, 92, { result }, () => {}, () => {});
+      assert.deepEqual(f.published, [{ id: 92, jsonrpc: '2.0', result }]);
+      repository.assertHealthy();
+    } finally {
+      await f.transport.close();
+      await repository.dispose();
+    }
+    const reopened = await openNativeConnectionRepository(options);
+    try {
+      const key = (await reopened.transport.getKeys()).find(value => value.endsWith('//history'));
+      assert(key);
+      const history = await reopened.transport.getItem<{ id: number; response?: unknown }[]>(key);
+      assert.deepEqual(history?.find(row => row.id === 92)?.response, { result });
+    } finally { await reopened.dispose(); }
+  } finally { await db.close(); }
 });
 
 test('actual SDK binds session request history to its topic', async () => {

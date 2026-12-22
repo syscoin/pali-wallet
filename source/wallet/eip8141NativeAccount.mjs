@@ -1,3 +1,4 @@
+import { FrameStateMismatch } from './frameReceiptStatus.mjs';
 import {
   AbiCoder,
   Interface,
@@ -30,6 +31,8 @@ import {
 } from './guardianFrame.mjs';
 import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
 import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import { NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
+import { isNevmGuardianProfile, isNevmProfile } from './nevmFrameProfile.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
 
 export const NATIVE_ACCOUNT_FACTORY =
@@ -80,7 +83,11 @@ export function prepareNativeAccountDeployment(
   chainId = PRIVATE_FRAME_CHAIN_ID
 ) {
   // Network selection is local. RPC-supplied account profiles cannot choose a signing domain.
-  if (chainId !== PRIVATE_FRAME_CHAIN_ID && chainId !== 5757n)
+  if (
+    chainId !== PRIVATE_FRAME_CHAIN_ID &&
+    chainId !== 5757n &&
+    !isNevmProfile(profile, chainId)
+  )
     throw new Error('Unsupported native account chain');
   const creationCode = hexlify(profile.creationCode);
   if (
@@ -123,15 +130,15 @@ function frame(mode, flags, target, limits, value, data, minState) {
 
 // Only the proposal ID is on the wire. Store its typed preimage with the
 // review so a later receipt can confirm the final keys after a restart.
-function decisionDetails(action, sender) {
+function decisionDetails(action, sender, chainId) {
   if (!action.approve && action.proposal === ZeroHash && action.details == null) return null;
   const d = guardianRecoveryDetails(action.details);
-  if (d.epoch !== action.epoch || guardianProposal(5757n, action.module, sender, d) !== action.proposal)
+  if (d.epoch !== action.epoch || guardianProposal(chainId, action.module, sender, d) !== action.proposal)
     throw new Error('Guardian decision differs from the reviewed replacement keys');
   return d;
 }
 
-function actionReview(action, sender, recovery) {
+function actionReview(action, sender, recovery, chainId) {
   switch (action.kind) {
     case 'execute': {
       const target = getAddress(action.target);
@@ -177,7 +184,7 @@ function actionReview(action, sender, recovery) {
         target: sender,
         value: 0n,
         ...(action.kind === 'decideRecovery' && {
-          details: decisionDetails(action, sender),
+          details: decisionDetails(action, sender, chainId),
           ...(action.approve && { signer: action.signer }),
         }),
         ...(action.kind === 'queueProtected' && { release: action.release }),
@@ -235,6 +242,21 @@ export function prepareNativeAccountAction(
   return prepare(options, chainId, false);
 }
 
+// Treat the caller's action as one immutable review input. In particular, a
+// getter must not change the method or a policy key between the checks and
+// the encoded Frame, including inside a queued release or recovery details.
+function snapshotAction(value, seen = new WeakSet()) {
+  if (value instanceof Uint8Array) return hexlify(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new Error('Cyclic native account action');
+  seen.add(value);
+  const copy = Array.isArray(value)
+    ? value.map((item) => snapshotAction(item, seen))
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshotAction(item, seen)]));
+  seen.delete(value);
+  return Object.freeze(copy);
+}
+
 function prepare(options, chainId, preview) {
   const {
     profile,
@@ -243,16 +265,18 @@ function prepare(options, chainId, preview) {
     nextOwner,
     approver,
     state,
-    fees,
     limits,
     approvalSignatureBytes,
   } = options;
-  let { action } = options;
+  const { maxFee, tip } = options.fees;
+  const fees = Object.freeze({ maxFee, tip });
+  let action = snapshotAction(options.action);
   const { nonce, rotation, commitment, deployed } = state;
   const guardian = guardianSnapshot(state.guardian);
   const { kind } = action;
   const queue = kind === 'queueProtected';
   const decision = kind === 'decideRecovery';
+  const nevmGuardian = isNevmGuardianProfile(profile, chainId);
   const approval = decision && action.approve === true;
   const protectedAccount =
     !!guardian && guardian.approvalCommitment !== ZeroHash;
@@ -265,16 +289,18 @@ function prepare(options, chainId, preview) {
   )
     throw new Error('Missing reviewed guardian state');
   const replace = kind === 'replaceFrozenGuardian';
+  const restrictedManagement = queue || decision || replace;
+  const restrictedTip = nevmGuardian ? NEVM_GUARDIAN_TIP : 0n;
   if (guardian?.frozen && !decision && !replace)
     throw new Error('Invalid frozen recovery authorization');
   if (replace && (
-    chainId !== 5757n || !dual || fees.tip !== 0n ||
+    (chainId !== 5757n && !nevmGuardian) || !dual || fees.tip !== restrictedTip ||
     guardian.recovery === ZeroAddress || getAddress(action.recovery) === guardian.recovery ||
     guardian.recoveryEpoch !== action.epoch || guardian.freezeUntil !== action.deadline ||
     guardian.queuedHash !== ZeroHash
   )) throw new Error('Invalid frozen Guardian replacement');
   if (decision) {
-    if (chainId !== 5757n || !deployed || fees.tip !== 0n)
+    if ((chainId !== 5757n && !nevmGuardian) || !deployed || fees.tip !== restrictedTip)
       throw new Error('Invalid Guardian decision');
     checkRecoveryDecision(action, state);
   }
@@ -291,7 +317,7 @@ function prepare(options, chainId, preview) {
   if (
     protectedAccount &&
     !dual &&
-    (fees.tip !== 0n || fees.maxFee > guardian.maxSingleFee)
+    (fees.tip !== restrictedTip || fees.maxFee > guardian.maxSingleFee)
   )
     throw new Error('Protected single approval exceeds fee or tip policy');
   const deployment = prepareNativeAccountDeployment(
@@ -428,7 +454,7 @@ function prepare(options, chainId, preview) {
     limits.rotate.state < count * 100000n
   )
     throw new Error('Insufficient native account rotation gas');
-  const reviewedAction = actionReview(action, sender, guardian?.recovery);
+  const reviewedAction = actionReview(action, sender, guardian?.recovery, chainId);
   if (kind === 'cancelProtected' && reviewedAction.queuedHash !== guardian.queuedHash)
     throw new Error('The Guardian request changed. Review it again.');
   const rotate = dual
@@ -483,9 +509,11 @@ function prepare(options, chainId, preview) {
         verifier: PRIVATE_SHRINCS_VERIFIER,
         factory: NATIVE_ACCOUNT_FACTORY,
         creationCode: profile.creationCode,
+        ...(nevmGuardian && { accountProfile: NEVM_GUARDIAN_PROFILE }),
       },
     }),
-    ...(tankProfile && { maxGas: maxFrameGas(tx) }),
+    ...(nevmGuardian && { accountProfile: NEVM_GUARDIAN_PROFILE }),
+    ...((tankProfile || isNevmProfile(profile, chainId)) && { maxGas: maxFrameGas(tx) }),
     maxFee: tx.maxFee,
     tip: tx.tip,
     gasBudgets: Object.freeze(
@@ -496,6 +524,18 @@ function prepare(options, chainId, preview) {
     signatureBytes: entries[0].size,
     signingHash: digest,
   });
+  function checkManagementFee(snapshot) {
+    if (!nevmGuardian || !restrictedManagement) return;
+    // The paired header sets a floor for the quote. It cannot tell us what
+    // the network charges when either signer returns from review.
+    const { baseFee } = snapshot;
+    if (typeof baseFee !== 'bigint' || baseFee < 0n || baseFee >= 1n << 256n)
+      throw new Error('Missing or invalid current NEVM base fee');
+    const price = baseFee > profile.baseFee ? baseFee : profile.baseFee;
+    if (review.maxFee < (price + restrictedTip) * review.maxGas)
+      throw new Error('NEVM Guardian fee cap cannot pay the required tip');
+  }
+  checkManagementFee(state);
 
   function withWitnesses(witnesses) {
     return {
@@ -519,6 +559,7 @@ function prepare(options, chainId, preview) {
     )
       throw new Error('Native account state changed after review');
     recheckGuardian(review, observed);
+    checkManagementFee(observed);
   }
   // Capture only reviewed immutable bytes. A retry requires fresh review and
   // signer reservation; a signer failure may have consumed a stateful leaf.
@@ -599,11 +640,12 @@ export async function confirmNativeAccountRotation(
   const expectedNonce = review.nonce + (review.factory === null ? 1n : 2n);
   if (
     fixedBytes(state.blockHash, 32, 'observed block hash') !== blockHash ||
-    state.deployed !== true ||
-    state.nonce !== expectedNonce
+    state.deployed !== true
   ) {
     throw new Error('Cannot reconcile native transaction at the receipt block');
   }
+  if (state.nonce !== expectedNonce)
+    throw new FrameStateMismatch('Cannot reconcile native transaction at the receipt block');
   const commitment = fixedBytes(
     state.commitment,
     32,
@@ -620,7 +662,7 @@ export async function confirmNativeAccountRotation(
   const success = receipt.status === '0x1';
   const decision = action.kind === 'decideRecovery';
   const recovered = decision && success && action.approve
-    ? decisionDetails(action, review.sender)
+    ? decisionDetails(action, review.sender, review.chainId)
     : null;
   const approvalOnly = action.signer === 'approver';
   const ownerRotation = recovered?.newRotation ?? (approvalOnly ? review.rotation : review.rotation + 1n);
@@ -628,7 +670,7 @@ export async function confirmNativeAccountRotation(
     state.rotation !== ownerRotation ||
     (commitment !== (recovered?.nextCommitment ?? review.nextOwner) && !installedValidator)
   ) {
-    throw new Error('Native owner rotation was not confirmed');
+    throw new FrameStateMismatch('Native owner rotation was not confirmed');
   }
   if (guardian) {
     const g = state.guardian;
@@ -644,7 +686,7 @@ export async function confirmNativeAccountRotation(
           g.delay !== guardian.delay || g.maxSingleFee !== guardian.maxSingleFee ||
           (retained && (g.singleGuardian !== guardian.singleGuardian ||
             g.recoveryDelay !== guardian.recoveryDelay || g.recoveryWindow !== guardian.recoveryWindow)))
-        throw new Error('Guardian ' + (decision ? 'decision' : 'replacement') + ' was not confirmed');
+        throw new FrameStateMismatch('Guardian ' + (decision ? 'decision' : 'replacement') + ' was not confirmed');
     }
     const changed = action.kind === 'setGuardianPolicy' && success;
     const approval = recovered?.nextApproval ?? (changed ? action.approvalCommitment : review.nextApproval);
@@ -655,7 +697,7 @@ export async function confirmNativeAccountRotation(
       state.guardian?.approvalCommitment !== approval ||
       state.guardian?.approvalRotation !== counter
     )
-      throw new Error('Native approval rotation was not confirmed');
+      throw new FrameStateMismatch('Native approval rotation was not confirmed');
   }
   return state.rotation;
 }

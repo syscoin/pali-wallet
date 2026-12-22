@@ -258,7 +258,7 @@ async function prepare(
   };
   const instance = createInstance();
   await instance.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     react: { useSuspense: false },

@@ -7,9 +7,10 @@ Solicitações de conexão da Pali são aprovações explícitas do usuário. Da
 ## Conexão EVM
 
 ```js
-const provider = await getPaliEthereumProvider();
+const paliEvm = await getPaliEthereumProvider();
+if (!paliEvm) throw new Error('Select Pali Wallet.');
 
-const [address] = await provider.request({
+const [address] = await paliEvm.request({
   method: 'eth_requestAccounts',
   params: [],
 });
@@ -18,7 +19,7 @@ const [address] = await provider.request({
 ## Conexão UTXO
 
 ```js
-const provider = window.pali;
+const provider = getPaliUtxoProvider();
 
 const [address] = await provider.request({
   method: 'sys_requestAccounts',
@@ -29,11 +30,11 @@ const [address] = await provider.request({
 ## Ler estado de conexão
 
 ```js
-const isEvmConnected = await window.ethereum.request({
+const isEvmConnected = await paliEvm.request({
   method: 'wallet_isConnected',
 });
 
-const account = await window.ethereum.request({
+const account = await paliEvm.request({
   method: 'wallet_getAccount',
 });
 ```
@@ -47,7 +48,7 @@ A Pali pode manter muitas origens de dapp conectadas. Para uma única origem, a 
 Para permissões EVM, `wallet_revokePermissions` desconecta a dapp da Pali.
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_revokePermissions',
   params: [{ eth_accounts: {} }],
 });

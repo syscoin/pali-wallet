@@ -124,6 +124,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       '/external/add-EthChain',
       '/external/switch-EthChain',
       '/external/switch-UtxoEvm',
+      '/external/nevm-frame',
       '/external/sentry-operation',
       '/external/sentry-link',
       '/external/sentry-vote',
@@ -197,6 +198,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
     // External dApp routes
     if (path === '/external/connect-wallet')
       return t('connections.connectAccount');
+    if (path === '/external/nevm-frame') return t('settings.pqFrameAccount');
     if (path === '/external/sentry-operation') return t('sentry.sentryUpdate');
     if (path === '/external/sentry-link') return t('sentry.linkSentryNode');
     if (path === '/external/sentry-vote')

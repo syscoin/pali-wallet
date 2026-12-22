@@ -88,7 +88,7 @@ export interface UtxoReadSession {
   readonly network: UtxoNetwork;
   readonly observedHeight: number;
   readonly anchorHash: string | null;
-  read(path: string, retryUnavailable?: boolean, maxResponseBytes?: number): Promise<unknown>;
+  read(path: string, retryUnavailable?: boolean | 'optional-query', maxResponseBytes?: number): Promise<unknown>;
   verifyAnchor(): Promise<number>;
   consumedBytes(): number;
   close(): void;
@@ -119,7 +119,7 @@ function openUtxoTransport(endpoint: string, options: UtxoTransportOptions, exte
     }
   };
   const charge = (bytes: number) => { if (bytes > totalBytes - consumed) throw new ResponseSizeLimitError(); consumed += bytes; };
-  async function read(path: string, retryUnavailable = false, maxResponseBytes = responseBytes): Promise<unknown> {
+  async function read(path: string, retryUnavailable: boolean | 'optional-query' = false, maxResponseBytes = responseBytes): Promise<unknown> {
     try {
       if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > 1024 * 1024) return utxoFailure('INVALID_INPUT');
       check();
@@ -130,8 +130,12 @@ function openUtxoTransport(endpoint: string, options: UtxoTransportOptions, exte
       }, check, deadline, true, options.retryNetworkFailure));
       check();
       const discard = () => { try { void response.body?.cancel().catch(() => undefined); } catch { /* Best effort. */ } };
-      if (!response.ok) { discard(); return utxoFailure('UNAVAILABLE'); }
       if (response.redirected || response.url && response.url !== url) { discard(); return utxoFailure('NETWORK_MISMATCH'); }
+      if (!response.ok) {
+        discard();
+        if (retryUnavailable === 'optional-query' && [400, 404, 405, 501].includes(response.status)) return undefined;
+        return utxoFailure('UNAVAILABLE');
+      }
       const contentType = response.headers.get('content-type');
       if (contentType && !/^(application\/json|application\/[a-z0-9!#$&^_.+-]+\+json)(?:\s*;|$)/i.test(contentType)) { discard(); return utxoFailure('INVALID_RESPONSE'); }
       const text = await boundedResponseText(response, controller.signal, maxResponseBytes, charge); check();
@@ -141,7 +145,7 @@ function openUtxoTransport(endpoint: string, options: UtxoTransportOptions, exte
         : new UtxoBalanceError(cause instanceof ResponseSizeLimitError ? 'RESPONSE_TOO_LARGE' : 'UNAVAILABLE');
       // A history reader may use the extension's explicit txs fallback.
       // Chain, body, timeout and cancellation failures still poison the session.
-      if (retryUnavailable && currentFailure.code === 'UNAVAILABLE') throw currentFailure;
+      if (retryUnavailable === true && currentFailure.code === 'UNAVAILABLE') throw currentFailure;
       failure ??= currentFailure;
       controller.abort(); throw failure;
     }
@@ -162,10 +166,13 @@ export async function verifySavedUtxoEndpoint(
   options: UtxoTransportOptions,
   signal: AbortSignal,
   assertCurrent: () => void
-): Promise<void> {
+): Promise<boolean> {
+  let rawTxBatch = false;
   await verifyUtxoRegistration({
     endpoint: network.endpoint, name: network.name, explorer: network.explorer,
-  }, network, { ...options, fetch: exactUtxoResponseFetch(options.fetch) }, signal, assertCurrent);
+  }, network, { ...options, fetch: exactUtxoResponseFetch(options.fetch) }, signal, assertCurrent,
+    (supported) => { rawTxBatch = supported; });
+  return rawTxBatch;
 }
 
 /** Discover or reverify a registration without any address or account-key requests. */
@@ -174,7 +181,8 @@ export async function verifyUtxoRegistration(
   expected: UtxoNetwork | undefined,
   options: UtxoTransportOptions,
   external: AbortSignal,
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  onRawTxBatch?: (supported: boolean) => void
 ): Promise<UtxoNetwork> {
   const endpoint = canonicalUtxoEndpoint(draft.endpoint);
   const explorer = draft.explorer ? canonicalUtxoEndpoint(draft.explorer) : endpoint;
@@ -183,7 +191,13 @@ export async function verifyUtxoRegistration(
   const transport = openUtxoTransport(endpoint, options, external, 64 * 1024, 32 * 1024, assertCurrent);
   const owner = {
     assertCurrent: transport.check, signal: transport.signal,
-    readJson: (url: string, signal: AbortSignal) => transport.read(transport.identityPath(url, signal)),
+    async readJson(url: string, signal: AbortSignal) {
+      const path = transport.identityPath(url, signal);
+      const body = await transport.read(path);
+      if (path === '/api/v2/' && onRawTxBatch)
+        onRawTxBatch(utxoObject(utxoObject(body).blockbook).rawTxBatch === true);
+      return body;
+    },
   };
   try {
     if (selected) {

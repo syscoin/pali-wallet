@@ -84,7 +84,7 @@ export function signPayment(payment, signer) {
   return signed;
 }
 
-const accountTag = sha256(toUtf8Bytes('zkSYS/SHRINCS/AccountKey/dev1'));
+const accountTag = sha256(toUtf8Bytes('Syscoin/Frame/SHRINCS/AccountKey/v1'));
 
 export function ownerCommitment(chainId, rotation, salt, publicKey) {
   checkUint(chainId, (1n << 256n) - 1n, 'chain ID');
@@ -93,7 +93,7 @@ export function ownerCommitment(chainId, rotation, salt, publicKey) {
     throw new Error('Invalid owner opening');
   }
   return sha256(concat([accountTag, accountTag, zeroPadValue(toBeHex(chainId), 32),
-    zeroPadValue(toBeHex(rotation), 8), salt, publicKey]));
+    zeroPadValue(toBeHex(rotation), 8), salt, sha256(publicKey)]));
 }
 
 // For an installed account the caller supplies the ledger's current commitment.

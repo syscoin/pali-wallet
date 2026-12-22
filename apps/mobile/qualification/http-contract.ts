@@ -10,10 +10,14 @@ export const QUOTE_EARLY_REJECTIONS = Object.freeze([
 ] as const);
 export const STALLED_QUOTE_ROUTE = 'quote-stalled';
 // Only the fixed step may leave the app. URLs, response data and native error text stay local.
-const FIRST_GET_STEPS = Object.freeze(['fetch', 'status', 'url', 'redirect', 'read', 'empty', 'content', 'timeout'] as const);
-export type FirstGetStep = typeof FIRST_GET_STEPS[number];
+const GET_STEPS = Object.freeze(['fetch', 'status', 'url', 'redirect', 'read', 'empty', 'content', 'timeout'] as const);
+export type GetStep = typeof GET_STEPS[number];
 export type HttpCase = typeof HTTP_CASES[number];
-export type HttpFailureCase = HttpCase | 'host-verification' | 'unavailable';
+// The close acknowledgement is a diagnostic substep. Successful reports still require every HTTP case.
+export const STALLED_CLOSE = `${STALLED_QUOTE_ROUTE}-closed` as const;
+export type HttpDiagnosticCase = HttpCase | typeof STALLED_CLOSE;
+export const reportsGetStep = (route: unknown) => route === 'exact-get-url' || route === STALLED_CLOSE;
+export type HttpFailureCase = HttpDiagnosticCase | 'host-verification' | 'unavailable';
 export type HttpLaunch = Readonly<{ port: number; token: string }>;
 export type HttpBuild = Readonly<{ version: 1; sourceRevision: string; lockfileSha256: string }>;
 export type HttpReport = Readonly<{
@@ -47,13 +51,13 @@ export function assertHttpReport(value: unknown, expected: Omit<HttpReport, 'ver
 }
 
 /** Diagnostics are a distinct schema and can never satisfy assertHttpReport. */
-export function httpDiagnosticCase(value: unknown, expected: Record<string, unknown>): HttpCase | undefined {
+export function httpDiagnosticCase(value: unknown, expected: Record<string, unknown>): HttpDiagnosticCase | undefined {
   if (!exact(value, ['version', 'kind', 'status', 'diagnosticOnly', 'failedCase', 'failureDetail', 'sourceRevision', 'lockfileSha256', 'token', 'phase', 'scenario', 'platform', 'sessionId']) ||
       value.version !== 1 || value.kind !== 'native-http-diagnostic' || value.status !== 'failed' || value.diagnosticOnly !== true ||
       Object.entries(expected).some(([key, entry]) => value[key] !== entry) ||
       typeof value.sessionId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.sessionId) ||
-      !HTTP_CASES.includes(value.failedCase as HttpCase) ||
-      (value.failureDetail !== null && (value.failedCase !== 'exact-get-url' ||
-        !FIRST_GET_STEPS.includes(value.failureDetail as FirstGetStep)))) return undefined;
-  return value.failedCase as HttpCase;
+      (value.failedCase !== STALLED_CLOSE && !HTTP_CASES.includes(value.failedCase as HttpCase)) ||
+      (value.failureDetail !== null && (!reportsGetStep(value.failedCase) ||
+        !GET_STEPS.includes(value.failureDetail as GetStep)))) return undefined;
+  return value.failedCase as HttpDiagnosticCase;
 }

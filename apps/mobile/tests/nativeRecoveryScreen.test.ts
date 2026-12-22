@@ -988,9 +988,9 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey, parseSentryKeyBatch },
     'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } },
   }).NativeSentryKeys as (props: object) => Element;
-  const secret = '13'.repeat(32), publicKey = '29'.repeat(48);
+  const secret = '13'.repeat(48), publicKey = '29'.repeat(48);
   const storedKey = Object.freeze({
-    id: 'public-id', network: 'mainnet', label: 'Node one', role: 'operator', scheme: 'bls-basic', publicKey,
+    id: 'public-id', network: 'mainnet', label: 'Node one', role: 'operator', scheme: 'shrincs-sha256', publicKey,
   } as const) satisfies SentryKeySummary;
   let keys: readonly SentryKeySummary[] = [];
   let scope!: AbortSignal;
@@ -1017,7 +1017,7 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     async prepareImport(input, role, scheme) {
       previewCount++;
       assert.equal(input, 'Node one | ' + secret);
-      assert.equal(role, 'operator'); assert.equal(scheme, 'bls-basic');
+      assert.equal(role, 'operator'); assert.equal(scheme, 'shrincs-sha256');
       await hold;
       return importReview = Object.freeze({
         network: 'mainnet', expiresAt: performance.now() + 90_000,
@@ -1188,7 +1188,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
     },
   });
   const held = Promise.withResolvers<void>();
-  const key = { id: 'key', network: 'mainnet', role: 'operator', scheme: 'bls-basic', label: 'Node', publicKey: '39'.repeat(48) } as const;
+  const key = { id: 'key', network: 'mainnet', role: 'operator', scheme: 'shrincs-sha256', label: 'Node', publicKey: '39'.repeat(48) } as const;
   let scope!: AbortSignal;
   let check: () => void = () => undefined;
   let proofOwned = false, writes = 0, retired = 0;
@@ -1217,7 +1217,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
     render(); await new Promise<void>(resolve => setImmediate(resolve));
     activate('Import key');
     (field(render(), 'Key label').props.onChangeText as (value: string) => void)('Node');
-    (field(render(), 'Private key').props.onChangeText as (value: string) => void)('13'.repeat(32));
+    (field(render(), 'Private key').props.onChangeText as (value: string) => void)('13'.repeat(48));
     await activate('Review key');
     const saving = activate('Save key');
     assert.equal(nativePrompt.isAnyPromptActive(), true);
@@ -1266,7 +1266,7 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
       const parsed = parseSentryKeyBatch(input, scheme);
       if (parsed.issues.length) throw Object.assign(new Error('Invalid batch'), { code: 'INVALID_INPUT', issues: parsed.issues });
       return { network: 'mainnet', expiresAt: performance.now() + 90000,
-        keys: parsed.entries.map(({ label }, index) => ({ label, role: 'operator', scheme: 'bls-basic', publicKey: (index ? '48' : '39').repeat(48) })) };
+        keys: parsed.entries.map(({ label }, index) => ({ label, role: 'operator', scheme: 'shrincs-sha256', publicKey: (index ? '48' : '39').repeat(48) })) };
     },
     async confirmImport(review) { confirmed++; return review.keys.map((key, index) => ({ ...key, id: String(index), network: 'mainnet' })); },
     prepareRemoval: async () => { throw new Error('Unused'); },
@@ -1280,19 +1280,19 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     render(); await new Promise<void>((resolve) => setImmediate(resolve));
     await press('Import multiple keys');
     assert.equal(all(render()).filter((node) => node.type === 'TextInput').length, 0);
-    clipboard = `One | ${'13'.repeat(32)}\nTwo | ${'13'.repeat(32)}`;
+    clipboard = `One | ${'13'.repeat(48)}\nTwo | ${'13'.repeat(48)}`;
     await press('Paste and review keys');
     assert.match(text(render()), /Check the private key/);
     assert(!JSON.stringify(render()).includes(clipboard));
-    clipboard = `One | ${'13'.repeat(32)}` + '\n'.repeat(6001);
+    clipboard = `One | ${'13'.repeat(48)}` + '\n'.repeat(8101);
     await press('Paste and review keys');
     assert.match(text(render()), /Check the private key/);
-    clipboard = `One | ${'13'.repeat(32)}\nTwo | ${'24'.repeat(32)}`;
+    clipboard = `One | ${'13'.repeat(48)}\nTwo | ${'24'.repeat(48)}`;
     await press('Paste and review keys');
     let tree = render();
     assert(text(tree).indexOf('One') < text(tree).indexOf('Two'));
-    assert(!JSON.stringify(tree).includes('13'.repeat(32)));
-    assert(!JSON.stringify(tree).includes('24'.repeat(32)));
+    assert(!JSON.stringify(tree).includes('13'.repeat(48)));
+    assert(!JSON.stringify(tree).includes('24'.repeat(48)));
     await press('Save keys');
     assert.equal(confirmed, 1);
     await press('Import multiple keys');

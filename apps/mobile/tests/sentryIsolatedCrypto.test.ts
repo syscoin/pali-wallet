@@ -1,7 +1,7 @@
 import { execute } from './fixtures/sentryWorker.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash, webcrypto } from 'node:crypto';
+import { createHash, createHmac, webcrypto } from 'node:crypto';
 import { createNativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
 import { readSentrySlot } from '../src/storage/sentryKeyDomain.ts';
 import { createSentryKeyVault, type ISentryKeyVaultHost } from '../../../source/wallet/sentryKeyVault.ts';
@@ -11,7 +11,7 @@ import { on, once } from 'node:events';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { URL } from 'node:url';
-import { sentryP2MRRoot, verifyP2MRLeafSignature } from '@sidhujag/sysweb3-sentry/p2mr';
+import { sentryP2MRRoot } from '@sidhujag/sysweb3-sentry/p2mr';
 import type { SentryGovernanceVoteRequest, SentryGovernanceVoteResponse } from '@sidhujag/sysweb3-sentry';
 import { qualifyNativeSentryIsolated } from '../qualification/native-sentry-isolated.ts';
 import { nativeSentryCryptoFixture } from './fixtures/nativeSentryCrypto.ts';
@@ -25,22 +25,9 @@ import type {
 } from '../../../source/wallet/sentryCryptoJobs.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';
-const SECRET = '37'.repeat(48) + 'df7468cb62f0ff4e6ec27cbe18019216';
-const PUBLIC = '37'.repeat(16) + 'df7468cb62f0ff4e6ec27cbe18019216';
-test('isolated payment signer returns a Core SHAKE-128s signature for the fixed spend context', async () => {
-  const digest = '42'.repeat(32);
-  const job = { type: 'signPayment', secretKey: SECRET, digest } as const;
-  const result = await execute<{ signature: string }>(job);
-  const signature = Buffer.from(result.signature, 'hex');
-  assert.equal(signature.length, 7856);
-  const verify = (domain: string) => verifyP2MRLeafSignature(
-    0xc2, Buffer.from(PUBLIC, 'hex'), Buffer.from(digest, 'hex'), signature, new TextEncoder().encode(domain)
-  );
-  assert.equal(await verify('SYS_P2MR_SLH128S_SPEND_V1'), true);
-  assert.equal(await verify('SYS_P2MR_SLH128S_SPEND_V2'), false);
-  await assert.rejects(execute({ ...job, secretKey: SECRET.slice(0, -2) + '00' }), /SENTRY_EXECUTION_FAILED/);
-});
-
+const SECRET = '37'.repeat(48);
+const PUBLIC = '0e83359ef37bfddd85d09d26b1a9b5eae7ec865fab5e424868270d39ce4030062cb5034f22ed48c404429c3004b2453a';
+const VOTING_PUBLIC = '37373737373737373737373737373737fd39ce66498570427be47f136d0d1f13e9353004120334fc3fb4bc4e99d5ce60';
 test('isolated regtest SHRINCS accepts the fixed stateless profile', async () => {
   const sequence = (n: number) => Buffer.from(Array.from({ length: n }, (_, i) => i)).toString('hex');
   const secretKey = sequence(48);
@@ -50,7 +37,7 @@ test('isolated regtest SHRINCS accepts the fixed stateless profile', async () =>
   const { signature } = await execute<{ signature: string }>(job);
   assert.equal(signature.length, 5777 * 2);
   assert.equal(createHash('sha256').update(Buffer.from(signature, 'hex')).digest('hex'),
-    '0ae7921f2b372e192921b480008f0f9ccee598ec82b279856be16c4ca222ec27');
+    '3ef096a87043e7abd848e8f530bf3f8ba86d78c7923a4f5b8bdd94faaf586e0b');
   const verify = { type: 'verifyRegtestShrincsPayment', publicKey, digest: job.digest, signature } as const;
   assert.deepEqual(await execute(verify), { verified: true });
   assert.deepEqual(await execute({ ...verify, domain:'private-zksys' }), { verified: false });
@@ -85,7 +72,7 @@ test('only the isolated Guardian job spends the reserved zkSYS slot on its expec
     })));
 });
 
-test('exact production SDK worker performs real SHAKE key validation, service and management signatures off the caller thread', async () => {
+test('exact production SDK worker performs real SHRINCS key validation, service and management signatures off the caller thread', async () => {
   let ticks = 0;
   const heartbeat = setInterval(() => ticks++, 5);
   const observed: string[] = [];
@@ -107,7 +94,7 @@ test('exact production SDK worker performs real SHAKE key validation, service an
       .flatMap(step => [`${step}:started`, `${step}:completed`]));
     assert(
       ticks > 10,
-      'caller event loop remains live while the actual SHAKE work executes'
+      'caller event loop remains live while the actual SHRINCS work executes'
     );
   } finally {
     clearInterval(heartbeat);
@@ -136,8 +123,8 @@ test('a failed isolated call leaves the exact started step without a completion 
 test('isolated protocol refuses untagged proof payloads, arbitrary jobs, extra authority fields and wrong-domain results', () => {
   const job: SentryCryptoJob = {
     type: 'import',
-    role: 'operator',
-    scheme: 'slh-dsa-shake-128s',
+    role: 'operator', genesisHash: SENTRY_NETWORKS.mainnet.genesisHash,
+    scheme: 'shrincs-sha256',
     secretKey: SECRET,
   };
   for (const value of [
@@ -173,7 +160,7 @@ test('isolated protocol refuses untagged proof payloads, arbitrary jobs, extra a
       type: 'success',
       result: {
         role: 'owner',
-        scheme: 'slh-dsa-shake-128s',
+        scheme: 'shrincs-sha256',
         secretKey: SECRET,
         publicKey: PUBLIC,
       },
@@ -199,19 +186,19 @@ test('the worker budgets separate historical collateral only for management revi
   assert.throws(() => captureNativeSentryInput(envelope('updateService')), /SENTRY_EXECUTION_FAILED/);
 });
 
-test('worker errors redact an inconsistent complete raw SHAKE key', async () => {
+test('worker errors redact an invalid SHRINCS credential', async () => {
   await assert.rejects(
     execute({
       type: 'import',
-      role: 'operator',
-      scheme: 'slh-dsa-shake-128s',
-      secretKey: SECRET.slice(0, -2) + '00',
+      role: 'operator', genesisHash: SENTRY_NETWORKS.mainnet.genesisHash,
+      scheme: 'shrincs-sha256',
+      secretKey: '00'.repeat(48),
     }),
     { message: 'SENTRY_EXECUTION_FAILED' }
   );
 });
 
-test('termination drains a real SHAKE worker before its held result is published', async () => {
+test('termination drains a real SHRINCS worker before its held result is published', async () => {
   // First prove that the held result is real and publishable, then terminate
   // the same actual SDK job at that boundary. This does not claim mid-hash cancellation.
   for (const release of [true, false]) {
@@ -222,8 +209,8 @@ test('termination drains a real SHAKE worker before its held result is published
     );
     const job: SentryCryptoJob = {
       type: 'import',
-      role: 'operator',
-      scheme: 'slh-dsa-shake-128s',
+      role: 'operator', genesisHash: SENTRY_NETWORKS.mainnet.genesisHash,
+      scheme: 'shrincs-sha256',
       secretKey: SECRET,
     };
     try {
@@ -250,7 +237,7 @@ test('termination drains a real SHAKE worker before its held result is published
         Atomics.notify(new Int32Array(publicationGate), 0);
         const value = readNativeSentryMessage(JSON.stringify((await delivered)[0]), ID, job);
         assert(value.type === 'success');
-        assert.deepEqual(value.result, { role: 'operator', scheme: 'slh-dsa-shake-128s', secretKey: SECRET, publicKey: PUBLIC });
+        assert.deepEqual(value.result, { role: 'operator', scheme: 'shrincs-sha256', secretKey: SECRET, publicKey: PUBLIC });
       } else {
         const terminal: string[] = [];
         worker.on('message', (message) => {
@@ -268,7 +255,7 @@ test('termination drains a real SHAKE worker before its held result is published
 
 
 test('isolated Sentry validates a pinned PQ vote and returns the funding envelope', async () => {
-  const chain = { era: 'pq-v4' as const, genesisHash: '11'.repeat(32) };
+  const chain = { era: 'pq-v4' as const, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash };
   const signingBlock = { height: 1805, hash: '12345678'.repeat(8) };
   const node = { proTxHash: '33'.repeat(32), collateralOutpoint: { txid: '44'.repeat(32), vout: 1 } };
   const request: SentryGovernanceVoteRequest = {
@@ -277,35 +264,35 @@ test('isolated Sentry validates a pinned PQ vote and returns the funding envelop
   };
   const context = { chain, signingBlock, now: request.timestamp, proposalHash: request.proposalHash,
     nodes: [{ ...node, valid: true as const, votingKeyVersion: 4, votingKeyActivatedHeight: 1700, ownerEnrolledHeight: 1650, ownerCommitment: '23'.repeat(32),
-      votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', PUBLIC) }] };
+      votingKeyId: sentryP2MRRoot(chain.genesisHash, 'voting', VOTING_PUBLIC) }] };
   assert.deepEqual(await execute({ type: 'validateVote', request }), request);
   await assert.rejects(execute({ type: 'validateVote', request: { ...request,
     nodes: [{ ...node, ownerCommitment: '23'.repeat(32) }] } }));
 
   const result = await execute<SentryGovernanceVoteResponse>({ type: 'signVote', request, context,
-    proTxHash: node.proTxHash, key: { role: 'voting', scheme: 'slh-dsa-shake-128s',
-      publicKey: PUBLIC, secretKey: SECRET } });
+    proTxHash: node.proTxHash, key: { role: 'voting', scheme: 'shrincs-sha256',
+      publicKey: VOTING_PUBLIC, secretKey: SECRET } });
   const envelope = Buffer.from(result.voteSig, 'base64');
-  assert.equal(envelope.length, 7963);
-  assert.equal(envelope[0], 1);
+  assert.equal(envelope.length, 5900);
+  assert.equal(envelope[0], 2);
   assert.equal(envelope[1], 1);
-  assert.equal(envelope[74], 0xc2);
-  assert.equal(envelope.subarray(75, 107).toString('hex'), PUBLIC);
+  assert.equal(envelope[74], 0xc4);
+  assert.equal(envelope.subarray(75, 123).toString('hex'), VOTING_PUBLIC);
 });
 
 test('isolated owner master is network-bound and derives a separate successor', async () => {
-  const genesisHash = '01234567'.repeat(8);
+  const genesisHash = SENTRY_NETWORKS.mainnet.genesisHash;
   const master = '55'.repeat(32) + Buffer.from(genesisHash, 'hex').reverse().toString('hex');
   const added = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
-    type: 'importOwnerMaster', secretKey: master, genesisHash,
+    type: 'importOwnerMaster', scheme: 'shrincs-sha256', secretKey: master, genesisHash,
   });
   assert.equal(added.ownerMaster, true);
   assert.equal(added.secretKey, master);
-  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: master, genesisHash: '22'.repeat(32) }));
-  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: master.slice(0, -2), genesisHash }));
-  await assert.rejects(execute({ type: 'importOwnerMaster', secretKey: '55'.repeat(32) + genesisHash, genesisHash }));
+  await assert.rejects(execute({ type: 'importOwnerMaster', scheme: 'shrincs-sha256', secretKey: master, genesisHash: '22'.repeat(32) }));
+  await assert.rejects(execute({ type: 'importOwnerMaster', scheme: 'shrincs-sha256', secretKey: master.slice(0, -2), genesisHash }));
+  await assert.rejects(execute({ type: 'importOwnerMaster', scheme: 'shrincs-sha256', secretKey: '55'.repeat(32) + genesisHash, genesisHash }));
   const next = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({
-    type: 'deriveOwner', secretKey: master, path: { proTxHash: '33'.repeat(32), keyVersion: 2, nonce: '66'.repeat(32) },
+    type: 'deriveOwner', scheme: 'shrincs-sha256', secretKey: master, path: { proTxHash: '33'.repeat(32), keyVersion: 2, nonce: '66'.repeat(32) },
   });
   assert.notEqual(next.publicKey, added.publicKey);
   assert.equal(next.ownerMaster, undefined);
@@ -313,29 +300,27 @@ test('isolated owner master is network-bound and derives a separate successor', 
 
 function withChecksum(hex: string) {
   const hash = (data: Uint8Array) => createHash('sha256').update(data).digest();
-  return 'syspqkey1:' + hex + hash(hash(Buffer.from(hex, 'hex'))).subarray(0, 4).toString('hex');
+  return 'syspqkey2:' + hex + hash(hash(Buffer.from(hex, 'hex'))).subarray(0, 4).toString('hex');
 }
 
 test('isolated Sentry authenticates portable Core owner exports including retired addresses', async () => {
   const genesisHash = SENTRY_NETWORKS.testnet.genesisHash;
-  const master = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join('') +
-    Buffer.from(genesisHash, 'hex').reverse().toString('hex');
+  const master = INITIAL_OWNER_RECORD.slice(120, -8);
   const base = INITIAL_OWNER_RECORD.slice(10, -8);
   const derived = DERIVED_OWNER_RECORD.slice(10, -8);
   const load = (secretKey: string, network: string = genesisHash) =>
     execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>(
-      { type: 'importOwnerMaster', secretKey, genesisHash: network });
-  for (const record of [INITIAL_OWNER_RECORD, withChecksum(base + '01'), DERIVED_OWNER_RECORD,
-    withChecksum(derived.slice(0, -2)), 'syspqkey1:' + INITIAL_OWNER_RECORD.slice(10).toUpperCase()]) {
+      { type: 'importOwnerMaster', scheme: 'shrincs-sha256', secretKey, genesisHash: network });
+  for (const record of [INITIAL_OWNER_RECORD, DERIVED_OWNER_RECORD, 'syspqkey2:' + INITIAL_OWNER_RECORD.slice(10).toUpperCase()]) {
     const key = await load(record);
     assert.equal(key.secretKey, master);
-    assert.equal(key.publicKey, base.slice(14, 78));
+    assert.equal(key.publicKey, base.slice(14, 110));
     assert.equal(key.ownerMaster, true);
   }
   await assert.rejects(load(INITIAL_OWNER_RECORD, SENTRY_NETWORKS.mainnet.genesisHash));
   await assert.rejects(load(INITIAL_OWNER_RECORD.slice(0, -8) + '00000000'));
   await assert.rejects(load(INITIAL_OWNER_RECORD + 'ff'));
-  for (const offset of [0, 4, 5, 6, 7, 39, 103, 135, 167, 171, 203]) {
+  for (const offset of [0, 4, 5, 6, 7, 55, 119, 151, 183, 187, 218]) {
     const bytes = Buffer.from(derived, 'hex');
     bytes[offset]! ^= 1;
     await assert.rejects(load(withChecksum(bytes.toString('hex'))));
@@ -355,22 +340,35 @@ test('isolated SHRINCS restore keeps the verified Core derivation separate from 
   assert.equal(restored.ownerBackupPath, retiredPathAndChecksum.slice(0, -8));
 });
 
-test('native Core owner import preserves bootstrap eligibility after approval and reopen', async (t) => {
+test('native Core owner import never restores compact signing after approval and reopen', async (t) => {
+  // Exercise the production compare-and-swap journal with a disposable native slot.
+  const slots = new Map<string, string>();
+  const previousRequire = Object.getOwnPropertyDescriptor(globalThis, 'require');
+  Object.defineProperty(globalThis, 'require', { configurable: true, value: (module: string) => {
+    assert.equal(module, 'expo-modules-core');
+    return { requireNativeModule(name: string) {
+      assert.equal(name, 'PaliSentryCrypto');
+      return {
+        async readCompactSlot(key: string) { return slots.get(key) ?? null; },
+        async compareCompactSlot(key: string, old: string | null, value: string) {
+          if ((slots.get(key) ?? null) !== old) return false;
+          slots.set(key, value);
+          return true;
+        },
+      };
+    } };
+  } });
+  t.after(() => {
+    if (previousRequire) Object.defineProperty(globalThis, 'require', previousRequire);
+    else Reflect.deleteProperty(globalThis, 'require');
+  });
   const seed = 'synthetic Pali encryption passphrase';
   const vaultId = 'ab'.repeat(32);
   const network = 'testnet';
   const request = { intent: '52'.repeat(32), nonce: '54'.repeat(32) };
   const assertCurrent = () => {};
-  const initialPayload = INITIAL_OWNER_RECORD.slice('syspqkey1:'.length, -8);
-  const pathWithoutMarker = DERIVED_OWNER_RECORD.slice('syspqkey1:'.length, -10);
-  const cases = [
-    { name: 'opened initial owner', record: withChecksum(initialPayload + '01'), disclosed: true },
-    { name: 'derived owner without an opened marker', record: withChecksum(pathWithoutMarker), disclosed: true },
-    { name: 'derived owner with an opened marker', record: DERIVED_OWNER_RECORD, disclosed: true },
-    { name: 'unopened initial owner', record: INITIAL_OWNER_RECORD, disclosed: false },
-  ];
-
-  for (const { name, record, disclosed } of cases) {
+  const initialPayload = INITIAL_OWNER_RECORD.slice('syspqkey2:'.length, -8);
+  for (const [name, record] of [['initial owner', INITIAL_OWNER_RECORD], ['retired owner', DERIVED_OWNER_RECORD]] as const) {
     await t.test(name, async () => {
       let slot: string | undefined;
       const read = () => slot === undefined ? undefined : readSentrySlot(slot, network, vaultId);
@@ -392,7 +390,7 @@ test('native Core owner import preserves bootstrap eligibility after approval an
 
       const manager = openManager();
       try {
-        const preview = await manager.prepareImport('Delegated node | ' + record, 'owner', 'slh-dsa-shake-128s', true);
+        const preview = await manager.prepareImport('Delegated node | ' + record, 'owner', 'shrincs-sha256', true);
         assert.equal(preview.keys[0]?.ownerMaster, true);
         assert.equal(Object.hasOwn(preview.keys[0]!, 'initialOwnerOpened'), false);
         assert.equal(slot, undefined);
@@ -407,20 +405,105 @@ test('native Core owner import preserves bootstrap eligibility after approval an
         assert.equal(keys.length, 1);
         const vault = createSentryKeyVault(host);
         const key = await vault.loadSentryKey({ id: keys[0]!.id, vaultId, network, seed, assertCurrent });
-        assert.equal(key.secretKey, initialPayload.slice(78, 206));
-        assert.equal(key.publicKey, initialPayload.slice(14, 78));
+        assert.equal(key.secretKey, initialPayload.slice(110, 238));
+        assert.equal(key.publicKey, initialPayload.slice(14, 110));
         const claim = () => vault.ownerDisclosure(vaultId, network, key.publicKey, request, true, assertCurrent);
-        if (disclosed) {
-          const before = slot;
-          await assert.rejects(claim(), /disclosed its live key/);
-          assert.equal(slot, before);
-        } else {
-          assert.equal(await claim(), request.nonce);
-          assert.deepEqual(read()?.ownerDisclosures?.[key.publicKey], request);
-        }
+        const before = slot;
+        await assert.rejects(claim(), /disclosed its live key/);
+        assert.equal(slot, before);
       } finally {
         reopened.dispose();
       }
     });
+  }
+});
+
+test('a Core voting backup imports only the role seed for its selected network', async () => {
+  const genesisHash = SENTRY_NETWORKS.testnet.genesisHash;
+  const genesis = Buffer.from(genesisHash, 'hex').reverse();
+  const master = Buffer.alloc(32, 0x53);
+  const seed = createHmac('sha512', master).update('SYS_WALLET_SHRINCS_VOTE_V1').update(genesis).digest().subarray(0,48);
+  const job = { type: 'import', role: 'voting', scheme: 'shrincs-sha256', genesisHash } as const;
+  const key = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({ ...job, secretKey: seed.toString('hex') });
+  const secretKey = withChecksum('5350514b020201' + key.publicKey + master.toString('hex') + genesis.toString('hex'));
+  assert.deepEqual(await execute({ ...job, secretKey }), key);
+  await assert.rejects(execute({ ...job, secretKey, role: 'operator' }));
+  await assert.rejects(execute({ ...job, secretKey, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash }));
+  await assert.rejects(execute({ ...job, secretKey: secretKey.slice(0, -8) + '00000000' }));
+});
+
+test('Core cold backup stays network-bound and encrypted after a mobile Sentry restart', async () => {
+  const { sentryKeyPublicIdentity } = await import('../../../source/shared/sentryKeyIdentity.ts');
+  const { shrincsCollateralOpening, sentryP2MRAddress } = await import('@sidhujag/sysweb3-sentry/p2mr');
+  const seed = 'synthetic cold test wallet';
+  const vaultId = 'ac'.repeat(32);
+  const network = 'testnet';
+  const assertCurrent = () => {};
+  const genesisHash = SENTRY_NETWORKS[network].genesisHash;
+  const genesis = Buffer.from(genesisHash, 'hex').reverse();
+  const master = Buffer.alloc(32, 0x27);
+  const secret = createHmac('sha512', master).update('SYS_WALLET_SHRINCS_COLD_V1').update(genesis).digest().subarray(0, 48).toString('hex');
+  const job = { type: 'import', role: 'collateral', scheme: 'shrincs-sha256', genesisHash } as const;
+  const raw = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({ ...job, secretKey: secret });
+  for (const binding of [undefined, '37'.repeat(32)]) {
+    const secretKey = withChecksum('5350514b020204' + raw.publicKey + master.toString('hex') + genesis.toString('hex') + (binding || ''));
+    const imported = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({ ...job, secretKey });
+    assert.equal(imported.bootstrapOwnerRoot, binding);
+    assert.equal(imported.secretKey, secret);
+    await assert.rejects(execute({ ...job, secretKey, role: 'voting' }));
+    await assert.rejects(execute({ ...job, secretKey, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash }));
+    await assert.rejects(execute({ ...job, secretKey: secretKey.slice(0, -8) + '00000000' }));
+    const digest = 'b2'.repeat(32);
+    const collateralAddress = sentryKeyPublicIdentity({ ...imported, network });
+    const cold = {type: 'signColdCollateral', network, digest, collateralAddress, key:imported} as const;
+    const { signature } = await execute<{signature:string}>(cold);
+    assert.equal(signature.length, 11554);
+    const verify = {type:'verifyColdCollateral',publicKey:imported.publicKey,digest,signature} as const;
+    assert.deepEqual(await execute(verify), {verified:true});
+    assert.deepEqual(await execute({...verify,digest:'c3'.repeat(32)}), {verified:false});
+    await assert.rejects(execute({...cold,network:'mainnet'}));
+    await assert.rejects(execute({...cold,key:{...imported,role:'voting'}}));
+    let slot: string | undefined;
+    const read = () => slot === undefined ? undefined : readSentrySlot(slot, network, vaultId);
+    const host: ISentryKeyVaultHost = {
+      crypto: () => webcrypto as unknown as Crypto,
+      read: async () => read(),
+      write: async (_key, expected, value, check) => {
+        check();
+        assert.deepEqual(read(), expected);
+        slot = JSON.stringify(value);
+      },
+    };
+    const openManager = () => createNativeSentryKeyManagement({
+      assertCurrent, async authenticate() {}, derivePublicKey: async () => assert.fail('wrong signer'),
+      lifetime: new AbortController().signal, network, readSeed: async () => seed,
+      run: async operation => operation(), runCrypto: async (job, check) => { check(); return execute(job); },
+      vaultHost: host, vaultId, readSettings: async () => undefined, writeSettings: async () => {},
+    });
+
+    const manager = openManager();
+    const preview = await manager.prepareImport('Sentry | ' + secretKey, job.role, job.scheme);
+    const root = shrincsCollateralOpening(genesisHash, raw.publicKey, binding).root;
+    assert.equal(sentryKeyPublicIdentity({ ...preview.keys[0]!, network }), sentryP2MRAddress(root, 'tsys'));
+    assert(!JSON.stringify(preview).includes(secret));
+    assert.equal(slot, undefined);
+    await manager.confirmImport(preview);
+    manager.dispose();
+    assert(!String(slot).includes(secret));
+    assert(!String(slot).includes(master.toString('hex')));
+    const reopened = openManager();
+    try {
+      const [summary] = await reopened.list();
+      assert.equal(summary!.bootstrapOwnerRoot, binding);
+      assert.equal(sentryKeyPublicIdentity(summary!), sentryP2MRAddress(root, 'tsys'));
+      const load = () => createSentryKeyVault(host).loadSentryKey({ id: summary!.id, vaultId, network, seed, assertCurrent });
+      assert.deepEqual(await load(), imported);
+      const altered = JSON.parse(String(slot));
+      altered.keys[0].summary.bootstrapOwnerRoot = 'c5'.repeat(32);
+      slot = JSON.stringify(altered);
+      await assert.rejects(load());
+    } finally {
+      reopened.dispose();
+    }
   }
 });

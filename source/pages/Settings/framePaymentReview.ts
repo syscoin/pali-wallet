@@ -90,6 +90,8 @@ export function frameActivity(intent: unknown) {
     status:
       action.status === 'failed'
         ? 'Action reverted'
+        : action.status === 'skipped'
+        ? 'Action skipped'
         : action.status === 'success'
         ? 'Action succeeded'
         : action.status === 'pending'

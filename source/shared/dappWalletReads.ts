@@ -58,6 +58,8 @@ export type DappWalletAccount = Readonly<{
   isTrezorWallet?: boolean;
   label?: string;
   paymentCommitment?: string;
+  paymentFundingAddress?: string;
+  paymentSignatureSuite?: 'shrincs-sha256-v1';
   slip44?: number;
   type?: string;
   xpub?: string;
@@ -74,8 +76,23 @@ export function projectWalletAccount(
   const result: {
     -readonly [K in keyof DappWalletAccount]: DappWalletAccount[K];
   } = { address: account.address };
-  const paymentCommitment = projectPaymentCommitment(account, network);
-  if (paymentCommitment) result.paymentCommitment = paymentCommitment;
+  const mnemonic =
+    account.isImported === false &&
+    account.paymentProfile === 'p2mr-hd-v1' &&
+    account.paymentKeyDerivation === 'slip27-shrincs-v1' &&
+    account.paymentSuite === undefined &&
+    Number.isSafeInteger(account.id) &&
+    account.paymentDerivationIndex === account.id;
+  const paymentCommitment = projectPaymentCommitment(
+    account,
+    network,
+    mnemonic
+  );
+  if (paymentCommitment) {
+    result.paymentCommitment = paymentCommitment;
+    result.paymentSignatureSuite = 'shrincs-sha256-v1';
+    if (mnemonic) result.paymentFundingAddress = account.address;
+  }
   for (const field of ['xpub', 'label'] as const)
     if (
       typeof account[field] === 'string' &&

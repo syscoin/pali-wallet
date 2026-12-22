@@ -1,6 +1,5 @@
 const { CRYPTO_FULL_CASES, isCryptoDiagnostic } = require('../src/crypto/diagnostics.ts');
 const { SENTRY_CLASSICAL_CHECK } = require('./native-sentry-classical.ts');
-const { SENTRY_SHAKE_CHECK } = require('./native-sentry-shake.ts');
 const { SENTRY_APPROVAL_CHECK } = require('./native-sentry-approvals.ts');
 
 const { requiresIsolatedSentry, SENTRY_ISOLATED_CHECK } = require('./native-sentry-isolated.ts');
@@ -20,7 +19,6 @@ const commonChecks = Object.freeze([
   'native HMAC vectors',
   'native SLH leaf setup vector',
   SENTRY_CLASSICAL_CHECK,
-  SENTRY_SHAKE_CHECK,
   SENTRY_APPROVAL_CHECK,
 ]);
 const CHECKS = Object.freeze([...commonChecks, SENTRY_ISOLATED_CHECK]);

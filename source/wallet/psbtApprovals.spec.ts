@@ -111,6 +111,11 @@ function fixture(partial = false, asset = false) {
     check
   );
   const readFetch = jest.fn(async (url: string) => {
+    if (url === network.url + '/api/v2/') {
+      const reply = Response.json({ blockbook: {} });
+      Object.defineProperty(reply, 'url', { value: url });
+      return reply;
+    }
     if (url !== `${network.url}/api/v2/tx/${previous.getId()}`)
       throw new Error('Unexpected read');
     const reply = Response.json({ hex: previous.toHex() });
@@ -268,7 +273,11 @@ it('cancels a throttled parent pair without querying the remaining inputs or pub
     );
     const rejected = expect(pending).rejects.toThrow();
     await jest.advanceTimersByTimeAsync(0);
-    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(f.readFetch.mock.calls.map(([url]) => url)).toEqual([
+      network.url + '/api/v2/',
+      expect.stringMatching(/\/api\/v2\/tx\//),
+      ...additionalParents.slice(0, 2),
+    ]);
     expect(onProgress.mock.calls).toEqual([
       [0, 4],
       [1, 4],
@@ -276,7 +285,7 @@ it('cancels a throttled parent pair without querying the remaining inputs or pub
     owner.abort();
     await rejected;
     await jest.advanceTimersByTimeAsync(30_000);
-    expect(f.readFetch).toHaveBeenCalledTimes(3);
+    expect(f.readFetch).toHaveBeenCalledTimes(4);
     expect(onProgress.mock.calls).toEqual([
       [0, 4],
       [1, 4],
@@ -754,3 +763,193 @@ it('captures the bounded two-string envelope before the full SDK parser', () => 
     capturePsbtEnvelope({ psbt: 'x'.repeat(800_000), assets: '[]' })
   ).toThrow('work limits');
 });
+
+function paymentTransfer(version: 138 | 139 | 140 | 141, fault = '') {
+  const f = fixture();
+  const sys = syscoinUtils.syscoinNetworks.mainnet;
+  const address = bitcoin.address.toBech32(Buffer.alloc(32, 35), 2, sys.bech32);
+  const script = Buffer.from('5220' + '23'.repeat(32), 'hex');
+  const sender = { ...network, chainId: 57, slip44: 57, currency: 'sys' };
+  const asset = { assetGuid: '123456', value: '125000000' };
+  const allocation = (n: number, value = asset.value) =>
+    bufferUtils.serializeAssetAllocations([
+      {
+        assetGuid: asset.assetGuid,
+        values: [{ n, value: new syscoinUtils.BN(value) }],
+      },
+    ]);
+  const embed = (...data: Buffer[]) =>
+    bitcoin.payments.embed({ data: [Buffer.concat(data)] }).output!;
+  const parent = new bitcoin.Transaction();
+  parent.addInput(Buffer.alloc(32, 7), 0);
+  parent.addOutput(script, BigInt(version === 139 ? 125_100_000 : 100_000));
+  if (version !== 140) {
+    parent.version = 142;
+    parent.addOutput(embed(allocation(0)), BigInt(0));
+  }
+  if (fault === 'sponsor') parent.addOutput(payer.output, BigInt(25_000));
+  const psbt = new bitcoin.Psbt({ network: sys });
+  psbt.setVersion(version);
+  psbt.addInput({
+    hash: parent.getId(),
+    index: 0,
+    witnessUtxo: parent.outs[0],
+    ...(fault !== 'missing' && { nonWitnessUtxo: parent.toBuffer() }),
+  });
+  if (version !== 140)
+    psbt.addUnknownKeyValToInput(0, {
+      key: Buffer.from('assetInfo'),
+      value: Buffer.from(JSON.stringify(asset)),
+    });
+  if (fault === 'sponsor')
+    psbt.addInput({
+      hash: parent.getId(),
+      index: 1,
+      witnessUtxo: parent.outs[1],
+      nonWitnessUtxo: parent.toBuffer(),
+    });
+  if (version === 138)
+    psbt.addOutput({
+      script,
+      value: BigInt(fault === 'amount' ? '125000001' : asset.value),
+    });
+  psbt.addOutput({
+    script: fault === 'foreign' ? payer.output : script,
+    value: BigInt(99_000),
+  });
+  const trailer =
+    version === 139
+      ? Buffer.alloc(0)
+      : version === 140
+      ? bufferUtils.serializeMintSyscoin({
+          ethtxid: Buffer.alloc(32, 1),
+          blockhash: Buffer.alloc(32, 2),
+          txpos: 0,
+          txparentnodes: Buffer.alloc(32, 3),
+          txpath: Buffer.from([1]),
+          receiptpos: 0,
+          receiptparentnodes: Buffer.alloc(32, 4),
+          txroot: Buffer.alloc(32, 5),
+          receiptroot: Buffer.alloc(32, 6),
+        })
+      : bufferUtils.serializeAllocationBurn({
+          ethaddress:
+            version === 141 ? Buffer.alloc(20, 0x22) : Buffer.alloc(0),
+        });
+  psbt.addOutput({
+    script: embed(
+      version === 139
+        ? allocation(0, fault === 'amount' ? '249999999' : '250000000')
+        : allocation(version === 140 ? 0 : psbt.txOutputs.length),
+      fault === 'truncated' ? trailer.subarray(0, -1) : trailer,
+      fault === 'extra' ? Buffer.from([0]) : Buffer.alloc(0)
+    ),
+    value: version === 139 ? BigInt(asset.value) : BigInt(0),
+  });
+  if (fault === 'final')
+    psbt.updateInput(0, { finalScriptWitness: Buffer.from([1, 1, 1]) });
+  const Syscoin = jest.requireActual('syscoinjs-lib').SyscoinJSLib;
+  const decoder = new Syscoin(undefined, sender.url, sys);
+  const sign = jest
+    .spyOn(f.sdk, 'signPSBT')
+    .mockImplementation(async (input) => input.psbt);
+  jest.spyOn(f.sdk, 'decodeRawTransaction').mockImplementation((envelope) => {
+    const result = decoder.decodeRawTransaction(
+      PsbtUtils.fromPali(envelope, sender)
+    );
+    if (fault === 'display')
+      result.vout[0].scriptPubKey.addresses = [payer.address];
+    return result;
+  });
+  if (fault === 'missing')
+    f.readFetch.mockRejectedValue(new Error('Missing parent'));
+  const withRead = f.host.withRead;
+  const host: PsbtApprovalHost = {
+    ...f.host,
+    network: sender,
+    paymentAddress: fault === 'account' ? payer.address : address,
+    withRead: (check, signal, run) =>
+      withRead(check, signal, (read) =>
+        run({ ...read, assertP2MRPaymentActive: async () => undefined })
+      ),
+  };
+  return {
+    address,
+    script,
+    sign,
+    prepare: () =>
+      preparePsbtApproval(host, {
+        method: 'sys_sign',
+        origin: 'https://dapp.invalid',
+        psbt: PsbtUtils.toPali(psbt),
+        feeAuthorization: null,
+      }),
+  };
+}
+
+it.each([138, 139, 140, 141] as const)(
+  'binds version %i to owned parents, reviewed SYSX, payout and miner fee',
+  async (version) => {
+    const f = paymentTransfer(version);
+    const pending = await f.prepare();
+    expect(f.sign).not.toHaveBeenCalled();
+    expect(pending.review.feeSatoshis).toBe('1000');
+    expect(pending.review.sysxConversionSatoshis).toBe(
+      version === 139 ? '125000000' : undefined
+    );
+    expect(pending.review.outputs[0]).toMatchObject({
+      address: f.address,
+      valueSatoshis: version === 138 ? '125000000' : '99000',
+    });
+    expect(pending.review.outputs.flatMap((o) => o.assets)).toEqual([
+      {
+        assetGuid: '123456',
+        rawAmount: version === 139 ? '250000000' : '125000000',
+        amount: version === 139 ? '2.5' : '1.25',
+        isBurn: version === 138 || version === 141,
+        symbol: 'SYSX',
+      },
+    ]);
+    await pending.approve();
+    const [input, read] = f.sign.mock.calls[0]!;
+    expect(read?.reviewedSysxTransfer).toEqual({
+      version,
+      chainId: 57,
+      recipient:
+        version === 141 ? '0x' + '22'.repeat(20) : f.script.toString('hex'),
+      amount: '125000000',
+      feeSatoshis: '1000',
+      unsignedHash: pending.review.unsignedHash,
+    });
+    expect(
+      PsbtUtils.fromPali(input.psbt, { ...network, chainId: 57, slip44: 57 })
+        .data.inputs[0].nonWitnessUtxo
+    ).toBeDefined();
+    pending.dispose();
+  }
+);
+
+it.each([
+  [138, 'amount'],
+  [138, 'extra'],
+  [138, 'sponsor'],
+  [139, 'amount'],
+  [139, 'extra'],
+  [139, 'sponsor'],
+  [139, 'foreign'],
+  [140, 'truncated'],
+  [140, 'account'],
+  [140, 'foreign'],
+  [140, 'display'],
+  [140, 'missing'],
+  [140, 'final'],
+  [140, 'sponsor'],
+  [141, 'sponsor'],
+] as const)(
+  'refuses mismatched version %i SYSX %s before approval',
+  async (version, fault) => {
+    const f = paymentTransfer(version, fault);
+    await expect(f.prepare()).rejects.toThrow();
+    expect(f.sign).not.toHaveBeenCalled();
+  }
+);

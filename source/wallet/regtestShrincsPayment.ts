@@ -53,7 +53,7 @@ export async function regtestShrincsPaymentInWorker(
   );
 }
 
-// Only the wallet's one-use Guardian grant can select this operation.
+// Only a wallet-reserved single-use Frame slot can select this operation.
 // The ordinary private-zkSYS signing API remains stateless.
 export async function signGuardianFrameInWorker(
   job: Extract<SentryCryptoJob, { type: 'signGuardianFrame' }>
@@ -109,6 +109,26 @@ async function runPayment(
   }
 }
 
+// A saved withdrawal must still authorize this digest under Core's cold role.
+export async function verifyStatelessColdSignature({
+  publicKey,
+  digest,
+  signature,
+}: Extract<SentryCryptoJob, { type: 'verifyColdCollateral' }>) {
+  if (
+    !/^[0-9a-f]{96}$/.test(publicKey) ||
+    !/^[0-9a-f]{64}$/.test(digest) ||
+    !/^ff[0-9a-f]{11552}$/.test(signature)
+  )
+    return false;
+  const wasm = await loadShrincsWorker();
+  const memory = new Uint8Array(wasm.memory.buffer);
+  memory.set(hexToBytes(publicKey), wasm.public_address());
+  memory.set(hexToBytes(digest), wasm.digest_address());
+  memory.set(hexToBytes(signature), wasm.signature_address());
+  return wasm.verify_payment(4) === 1;
+}
+
 export async function verifyRegtestShrincsInWorker(
   publicKey: string,
   digest: string,
@@ -155,6 +175,18 @@ export async function runShrincsPaymentJob<T extends SentryCryptoResult>(
           job.domain
         ),
       } as T;
+    }
+    if (job.type === 'deriveFourShrincsPaymentKeys') {
+      if (!/^[0-9a-f]{384}$/.test(job.secretKey)) throw new Error();
+      let publicKey = '';
+      for (let start = 0; start < 384; start += 96) {
+        assertSynchronousEvmFeeGuard(assertCurrent);
+        const key = await regtestShrincsPaymentInWorker(
+          job.secretKey.slice(start, start + 96)
+        );
+        publicKey += key.publicKey;
+      }
+      return { publicKey } as T;
     }
     if (job.type === 'deriveRegtestShrincsPayment') {
       const { publicKey } = await regtestShrincsPaymentInWorker(

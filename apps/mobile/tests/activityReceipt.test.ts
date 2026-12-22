@@ -181,7 +181,9 @@ test('EIP-7708 preserves the outer transaction and separates native and token ev
     const mixed = await read(id, [{ ...native, address: `0x${emitter.slice(2).toUpperCase()}` }, log({ logIndex: '0x4' })]);
     assert.deepEqual(mixed?.events.map((event) => [event.contractAddress, event.logIndex, event.amountUnits]),
       [[null, '3', '100'], [TOKEN, '4', '43981']]);
-    assert.deepEqual((await read(id, [native], '0x6', true))?.events, direct?.events);
+    const untyped = await read(id, [native], '0x6', true);
+    assert.deepEqual(untyped?.events, direct?.events);
+    assert.equal(untyped?.feeUnits, null);
     assert.equal((await read(id, [native], '0x2'))?.events[0]?.contractAddress?.toLowerCase(), emitter);
     await assert.rejects(read(id, [native, log()]), { code: 'INVALID_RESPONSE' });
     await assert.rejects(read(id, [{ ...native, data: '0x01' }]), { code: 'INVALID_RESPONSE' });
@@ -599,6 +601,155 @@ test('Base details and retained observations include verified L1 fee without ext
   }
 });
 
+const frameBody = { transactionIndex: '0x0', type: '0x6', chainId: '0x167d', frameProfile: 'eip8141', maxTotalFee: '0xa', to: null, value: '0x0' };
+const frameReceipt = { transactionIndex: '0x0', type: '0x6', to: null, payer: OWNER,
+  frameFeePaid: '0x9', gasUsed: '0x4', effectiveGasPrice: '0x2',
+  frameFeeAsset: { kind: 'prepaidZkSys', tank: '0xb49943ea232624dd4aa63e18186076c6c99a68ef' } };
+const frameHeader = { number: '0x50', hash: BLOCK, gasLimit: '0x1c9c380', transactions: [HASH] };
+
+test('a capped Frame shows the exact paid amount even when GASPRICE is lower than the average', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const paid of ['0xb', '0x6']) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash'
+      ? tx({ ...frameBody, gas: '0x5', maxTotalFee: '0xb', maxPriorityFeePerGas: '0x4' })
+      : call.method === 'eth_getTransactionReceipt'
+        ? receipt({ ...frameReceipt, gasUsed: '0x3', frameFeePaid: paid })
+        : call.method === 'eth_getBlockByNumber'
+          ? { ...frameHeader, baseFeePerGas: '0x1' } : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.frameFee?.units, paid === '0xb' ? '11' : undefined);
+  }
+});
+
+for (const joined of [false, true]) test(`partial Frame details require exact block membership (joined=${joined})`, async () => {
+  const network = getNativeNetwork('zksys');
+  const logs = [log({ transactionIndex: '0x0', topics: [TRANSFER, topic(OWNER), topic(OTHER)] })];
+  const mixed = { ...frameReceipt, status: '0x0', logs, frameReceipts: [{ status: '0x1', logs }, { status: '0x0', logs: [] }] };
+  for (const transactions of [[BLOCK, HASH], undefined, [HASH]]) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx(frameBody) :
+      call.method === 'eth_getTransactionReceipt' ? receipt(mixed) :
+      call.method === 'eth_getBlockByNumber' ? { ...frameHeader, transactions } : undefined, undefined, network);
+    const request = { hash: HASH, chainId: network.chainId, from: OWNER, to: null, nonce: '1' };
+    const retained = joined && f.reader.observe(request, signal(), () => undefined, network, 'scope');
+    const detail = f.reader.read(HASH, joined ? OWNER : OTHER, signal(), () => undefined, network, joined ? 'scope' : undefined);
+    if (transactions?.[0] === HASH) assert.equal((await detail)?.partialFrame, true);
+    else await assert.rejects(detail, { code: 'CONTEXT_CHANGED' });
+    if (retained) assert.equal((await retained).status, 'mined');
+    assert.equal(f.calls.length, 5);
+  }
+});
+
+test('a reverted Frame keeps only proven earlier transfers and the outer payer for both accounts', async () => {
+  const network = getNativeNetwork('zksys');
+  const event = log({ transactionIndex: '0x0', topics: [TRANSFER, topic(OWNER), topic(OTHER)] });
+  const success = { status: '0x1', logs: [event] }, failed = { status: '0x0', logs: [] };
+  const mixed = { ...frameReceipt, status: '0x0', logs: [event], frameReceipts: [success, failed, { status: '0x2', logs: [] }] };
+  const read = (owner: string, body = {}, fields = {}, header = {}, chain = network) => fixture(call =>
+    call.method === 'eth_getTransactionByHash' ? tx({ ...frameBody, ...body }) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ ...mixed, ...fields }) :
+    call.method === 'eth_getBlockByNumber' ? { ...frameHeader, ...header } : undefined,
+    undefined, chain).reader.read(HASH, owner, signal(), () => undefined, chain);
+  for (const owner of [OWNER, OTHER]) {
+    const detail = await read(owner, {}, owner === OTHER ? { type: undefined } : {});
+    assert.equal(detail?.status, 'reverted');
+    assert.equal(detail?.partialFrame, true);
+    assert.equal(detail?.events[0]?.to, OTHER);
+    assert.equal(detail?.events[0]?.amountUnits, '43981');
+    assert.deepEqual(detail?.frameFee, { units: '9', asset: 'zkSYS', payer: OWNER });
+  }
+  for (const [body, fields] of [
+    [{ type: '0x2' }, {}], [{ chainId: '0x1' }, {}], [{ frameProfile: undefined }, {}],
+    [{}, { type: '0x2' }], [{}, { frameReceipts: [success] }],
+    [{}, { frameReceipts: [{ ...failed, logs: [event] }] }],
+    [{}, { logs: [{ ...event, logIndex: '0x4' }] }],
+  ]) await assert.rejects(read(OWNER, body, fields), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(read(OWNER, { chainId: '0x1' }, {}, {}, getNativeNetwork('ethereum')), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(read(OTHER, {}, {}, { hash: FINAL_BLOCK }), { code: 'CONTEXT_CHANGED' });
+  await assert.rejects(read(TOKEN), { code: 'IRRELEVANT' });
+});
+
+test('Frame fees require the registered body and exact block position, without hiding a recipient event', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const [body, fields, transactions, expected] of [
+    [{}, {}, [HASH], 'zkSYS'],
+    [{}, { type: undefined, frameFeeAsset: { kind: 'nativeSys' } }, [HASH], 'SYS'],
+    [{}, {}, [BLOCK], undefined],
+    [{}, {}, undefined, undefined],
+    [{ frameProfile: undefined }, {}, [HASH], undefined],
+    [{ chainId: '0x1' }, {}, [HASH], undefined],
+    [{ type: '0x2' }, {}, [HASH], undefined],
+    [{ maxTotalFee: '0x8' }, {}, [HASH], undefined],
+    [{ maxTotalFee: '9' }, {}, [HASH], undefined],
+    [{}, { payer: OTHER }, [HASH], undefined],
+    [{}, { frameFeeAsset: null }, [HASH], undefined],
+  ] as const) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ ...frameBody, ...body }) :
+      call.method === 'eth_getTransactionReceipt' ? receipt({ ...frameReceipt, ...fields,
+        logs: [log({ transactionIndex: '0x0', topics: [TRANSFER, topic(OWNER), topic(OTHER)] })] }) :
+      call.method === 'eth_getBlockByNumber' ? { ...frameHeader, transactions } : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OTHER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.events[0]?.to, OTHER);
+    assert.equal(detail?.feeUnits, null);
+    assert.deepEqual(detail?.frameFee, expected && { units: '9', asset: expected, payer: OWNER });
+    assert.equal(f.calls.length, 5);
+  }
+});
+
+test('joined Frame details report a reverted charge without retaining it as a native gas product', async () => {
+  const network = getNativeNetwork('zksys');
+  const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx(frameBody) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ ...frameReceipt, status: '0x0' }) :
+    call.method === 'eth_getBlockByNumber' ? frameHeader : undefined, undefined, network);
+  const request = { hash: HASH, chainId: network.chainId, from: OWNER, to: null, nonce: '1' };
+  const [retained, detail] = await Promise.all([
+    f.reader.observe(request, signal(), () => undefined, network, 'scope'),
+    f.reader.read(HASH, OWNER, signal(), () => undefined, network, 'scope'),
+  ]);
+  assert.equal(retained.status, 'mined');
+  if (retained.status === 'mined') assert.equal(retained.feeUnits, undefined);
+  assert.equal(detail?.status, 'reverted');
+  assert.equal(detail?.transactionIndex, 0);
+  assert.deepEqual(detail?.frameFee, { units: '9', asset: 'zkSYS', payer: OWNER });
+  assert.equal(f.calls.length, 5);
+});
+
+test('a known Frame cannot inherit a gas product from an incomplete or conflicting receipt', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const [txType, receiptType, expected] of [
+    ['0x6', '0x2', null], [6, undefined, null], ['6', undefined, null],
+    ['0x2', undefined, '8'], [undefined, undefined, '8'],
+  ] as const) {
+    const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ type: txType }) :
+      call.method === 'eth_getTransactionReceipt' ? receipt({ type: receiptType, gasUsed: '0x4',
+        effectiveGasPrice: '0x2', frameFeePaid: null, frameFeeAsset: null }) : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.feeUnits, expected);
+    assert.equal(f.calls.filter(call => call.method === 'eth_getTransactionReceipt').length, 1);
+  }
+});
+
+test('Frame fee metadata without a receipt type never falls back to a native gas product', async () => {
+  const network = getNativeNetwork('zksys');
+  for (const fields of [
+    { frameFeePaid: '0x9' },
+    { frameFeeAsset: { kind: 'prepaidZkSys', tank: TOKEN } },
+    { frameReceipts: [] },
+  ]) {
+    const f = fixture(call => call.method === 'eth_getTransactionReceipt'
+      ? receipt({ gasUsed: '0x4', effectiveGasPrice: '0x2', ...fields }) : undefined, undefined, network);
+    const detail = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+    assert.equal(detail?.status, 'confirmed');
+    assert.equal(detail?.feeUnits, null);
+    const observed = await f.reader.observe({ chainId: network.chainId, from: OWNER,
+      to: OTHER, hash: HASH, nonce: '1' }, signal(), () => undefined, network, 'owner');
+    assert.equal(observed.status, 'mined');
+    if (observed.status === 'mined') assert.equal(observed.feeUnits, undefined);
+  }
+});
+
 test('unpaired Frame activity never claims an exact or native-denominated fee', async () => {
   const network = getNativeNetwork('ethereum');
   for (const [status, outcome] of [['0x1', 'confirmed'], ['0x0', 'reverted']] as const) {
@@ -701,4 +852,19 @@ test('retired Activity reads keep physical slots until an ignored abort drains',
     assert.equal(calls, 4);
   } finally { held.resolve(); }
   assert.equal((await next)?.status, 'confirmed');
+});
+
+test('a sparse Frame receipt can place its only credit after 512 unrelated logs', async () => {
+  const network = getNativeNetwork('zksys');
+  const outer = { from: OTHER, to: null, value: '0x0', type: '0x6' };
+  const logs = Array.from({ length: 513 }, (_, index) => log({
+    logIndex: '0x' + index.toString(16),
+    ...(index === 512 ? { address: '0xfffffffffffffffffffffffffffffffffffffffe' } : { topics: [], data: '0x' }),
+  }));
+  const f = fixture(call => call.method === 'eth_getTransactionByHash' ? tx(outer) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ ...outer, logs }) : undefined, undefined, network);
+  const result = await f.reader.read(HASH, OWNER, signal(), () => undefined, network);
+  assert.equal(result?.events.length, 1);
+  assert.equal(result?.events[0]?.logIndex, '512');
+  assert.equal(result?.events[0]?.contractAddress, null);
 });

@@ -40,6 +40,9 @@ on:
       - 'package.json'
       - 'yarn.lock'
       - 'source/shared/**'
+      - 'source/config/ethChainLookup.js'
+      - 'source/config/isMemoizeOnly.js'
+      - 'source/config/sdkMemoize.js'
       - 'source/scripts/sentryCrypto/**'
       - 'scripts/build-native-sentry-crypto.cjs'
       - 'source/wallet/**'
@@ -343,7 +346,7 @@ jobs:
           node scripts/build-native-sentry-crypto.cjs
       - run: node --import ./scripts/register-shared-test-dependencies.mjs --test qualification/*.test.cjs
       - name: Install pinned native toolchain
-        run: sdkmanager 'ndk;27.1.12297006' 'platforms;android-37.0' 'build-tools;37.0.0'
+        run: bash qualification/install-android-sdk.sh toolchain 'ndk;27.1.12297006' 'platforms;android-37.0' 'build-tools;37.0.0'
       - run: node scripts/configure-native-qualification.cjs
       - run: npx --no-install expo prebuild --platform android --no-install
       - name: Configure Gradle distribution download timeout
@@ -353,11 +356,25 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pali-native-android"
           slh_log="$RUNNER_TEMP/pali-native-android/slh-leaf-ownership.log"
-          check_slh() {
+          run_slh() {
             (cd android && ./gradlew :pali-wallet-crypto:testDebugUnitTest \
               --tests expo.modules.paliwalletcrypto.PaliSlhLeafOperationTest \
               --no-daemon --max-workers 2 -PreactNativeArchitectures=arm64-v8a,x86_64 "$@") \
               2>&1 | tee "$slh_log"
+          }
+          check_slh() {
+            run_slh "$@" && return 0
+            # A missing POM may be cached. Refresh once before any task runs.
+            [[ $# == 0 && ! -e "$slh_log.classpath" ]] || return 1
+            grep -Fxq "Error resolving plugin [id: 'com.facebook.react.settings']" "$slh_log" || return 1
+            grep -Fxq "> A problem occurred configuring project ':gradle-plugin'." "$slh_log" || return 1
+            grep -Fq "Could not resolve all artifacts for configuration 'classpath'." "$slh_log" || return 1
+            grep -Fq '> Could not find ' "$slh_log" || return 1
+            grep -Eq '^[[:space:]]+- https://repo\.maven\.apache\.org/maven2/[^ ]+\.pom$' "$slh_log" || return 1
+            if grep -q '^> Task ' "$slh_log"; then return 1; fi
+            mv "$slh_log" "$slh_log.classpath" || return 1
+            sleep 45 || return 1
+            run_slh --refresh-dependencies
           }
           if ! check_slh; then
             grep -Fxq "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found in any of the following sources:" "$slh_log" || exit 1
@@ -456,14 +473,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           trap 'status=$?; if [ -f "$RUNNER_TEMP/pali-emulator.log" ]; then cp "$RUNNER_TEMP/pali-emulator.log" "$RUNNER_TEMP/pali-native-android/emulator.log"; if [ "$status" -ne 0 ]; then tail -100 "$RUNNER_TEMP/pali-emulator.log"; fi; fi; exit "$status"' EXIT
           sudo chmod a+rw /dev/kvm
-          for attempt in 1 2 3; do
-            log="$RUNNER_TEMP/pali-native-android/sdk-$attempt.log"
-            if sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' 2>&1 | tee "$log"; then
-              break
-            fi
-            if (( attempt == 3 )) || ! grep -Fq 'Error reading Zip content from a SeekableByteChannel' "$log"; then exit 1; fi
-            sleep "$((attempt * 5))"
-          done
+          bash qualification/install-android-sdk.sh sdk 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
           echo no | avdmanager create avd --name PaliQualification --path "$ANDROID_AVD_HOME/PaliQualification.avd" --package 'system-images;android-35;google_apis;x86_64' --force 2>&1 | tee "$RUNNER_TEMP/pali-native-android/avd-create.log"
           {
             printf 'ANDROID_AVD_HOME=%s\n' "$ANDROID_AVD_HOME"

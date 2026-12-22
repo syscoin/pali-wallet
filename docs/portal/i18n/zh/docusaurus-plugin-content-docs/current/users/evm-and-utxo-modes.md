@@ -10,8 +10,10 @@ Pali 支持基于账户的 EVM 网络和基于 UTXO 的网络。由于账户模�
 
 示例：
 
-- Rollux 和 Syscoin NEVM dapp
+- Ethereum 主网和 Syscoin NEVM 上的 dapp
 - ERC-20、ERC-721 和 ERC-1155 交互
+
+你可以在 zkSYS 及其测试网（zkTanenbaum）上查看余额和交易回执。目前，Pali 在这两个网络上都会拦截网站发起的消息签名和交易提交请求，包括来自 Earn 的请求。
 
 ## UTXO 模式
 

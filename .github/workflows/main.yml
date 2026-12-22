@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install --frozen-lockfile
       - name: Verify SHRINCS WASM vectors and isolated native signing bundle
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
       - run: yarn install --frozen-lockfile
       - name: Install pinned local EVM toolchain
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install
       - name: Resolve Playwright browser version
@@ -207,7 +207,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install --frozen-lockfile
       - name: Resolve Playwright browser version
@@ -376,7 +376,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install
       - run: |

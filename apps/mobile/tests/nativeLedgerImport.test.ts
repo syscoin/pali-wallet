@@ -735,7 +735,7 @@ test('Ledger UTXO review uses its saved xpub before connection and the shared si
       else if (route === '/api/v2/block-index/0')
         result = { blockHash: network.genesisHash };
       else if (route === '/api/v2/estimatefee/1')
-        result = { result: '0.00001024' };
+        result = { result: '0.00001000' };
       else if (route.startsWith('/api/v2/xpub/')) result = { tokens: [] };
       else if (route.startsWith('/api/v2/utxo/'))
         result = [

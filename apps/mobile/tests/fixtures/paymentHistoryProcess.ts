@@ -10,8 +10,9 @@ import { nodeConnection, digest, INSTALLATION } from '../storageHelpers.ts';
 import { execute } from './sentryWorker.ts';
 import type { UtxoCompactStore } from '../../../../source/wallet/utxoCompactSuccessor.ts';
 
-const [directory, phase] = process.argv.slice(2);
-if (!directory || (phase !== 'first' && phase !== 'restart') || !process.send) throw Error('Requires isolated test process');
+const [directory, phase, confirmed, pending] = process.argv.slice(2);
+if (!directory || (phase !== 'first' && phase !== 'restart' && phase !== 'issue' && phase !== 'spend' &&
+  phase !== 'speed-up' && phase !== 'cancel') || !process.send) throw Error('Requires isolated test process');
 const fixture = new DatabaseSync(join(directory,'qualification.sqlite'));
 fixture.exec('CREATE TABLE IF NOT EXISTS fixture(key TEXT PRIMARY KEY, value TEXT)');
 const get = (key: string) => fixture.prepare('SELECT value FROM fixture WHERE key=?').get(key)?.value as string | undefined;
@@ -30,7 +31,7 @@ try {
         nodeConnection(join(directory,'wallet.sqlite')).connection,digest,INSTALLATION,true)});
     let runtime!: KeyringRuntime;
     return {owner:new NativeCustodyAuthority({async open(){runtime=await factory.open() as KeyringRuntime; return runtime;}}),runtime:()=>runtime};
-  });
+  }, undefined, confirmed, pending);
   process.send({result});
   // Keep the database, keyring and IPC channel alive for a real SIGKILL.
   setInterval(()=>{},60_000);

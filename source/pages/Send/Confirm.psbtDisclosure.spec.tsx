@@ -267,7 +267,7 @@ async function tabTo(
     await user.tab();
   expect(document.activeElement).toBe(target);
 }
-async function openAdvanced(key: keyof typeof vectors) {
+async function openAdvanced(key: keyof typeof vectors, quote = {}) {
   const data = fixture(key);
   mockDecoded = data.decoded;
   mockLocation.state.tx = {
@@ -277,6 +277,7 @@ async function openAdvanced(key: keyof typeof vectors) {
     fee: 0.00001,
     psbt: data.psbt,
     token: null,
+    ...quote,
   };
   const user = userEvent.setup();
   const view = render(<SendConfirm />);
@@ -289,6 +290,36 @@ async function openAdvanced(key: keyof typeof vectors) {
   expect(view.container.querySelector('form')).toBeNull();
   return { user };
 }
+it.each([true, false])(
+  'explains variable signature size only for eligible inputs (eligible=%s)',
+  async (eligible) => {
+    const { vault } = mockState;
+    vault.activeNetwork.slip44 = 57;
+    Object.assign(vault.accounts.HDAccount[0], {
+      address:
+        'sys1zj3laaeuk6q0wh34kk7c5tkm06fhx528zf393m60a6lsk4yr5wajq58zr63',
+      paymentProfile: 'p2mr-hd-v1',
+      xpub: 'p2mrw1:test',
+    });
+    await openAdvanced('4-1', {
+      feeRate: 0.00000001,
+      utxoFeeReview: { feeSatoshis: '1000' },
+      mayUseCompactSignature: eligible,
+    });
+    expect(screen.getByText('send.networkFee').textContent).toContain(
+      '0.00001 SYS'
+    );
+    expect(screen.getByText('0.00000001 SYS/vbyte')).toBeTruthy();
+    if (eligible) {
+      expect(screen.getByText('send.p2mrFeeBudget')).toBeTruthy();
+      expect(screen.getByText('send.requestedFeeRate')).toBeTruthy();
+    } else {
+      expect(screen.queryByText('send.p2mrFeeBudget')).toBeNull();
+      expect(screen.getByText('Fee Rate:')).toBeTruthy();
+    }
+  }
+);
+
 it('opens and closes four inputs using normal Tab, Enter and Space', async () => {
   const { user } = await openAdvanced('4-1');
   expect(screen.queryByText('Input #0')).toBeNull();

@@ -7,15 +7,15 @@ Ouça eventos do provider para que sua aplicação permaneça sincronizada quand
 ## Eventos EVM
 
 ```js
-window.ethereum.on('accountsChanged', (accounts) => {
+paliEvm.on('accountsChanged', (accounts) => {
   console.log('EVM accounts', accounts);
 });
 
-window.ethereum.on('chainChanged', (chainId) => {
+paliEvm.on('chainChanged', (chainId) => {
   console.log('EVM chain', chainId);
 });
 
-window.ethereum.on('disconnect', (error) => {
+paliEvm.on('disconnect', (error) => {
   console.warn('Provider disconnected', error);
 });
 ```
@@ -36,7 +36,7 @@ A Pali também emite notificações personalizadas da carteira usadas pelo provi
 ## Métodos de estado do provider
 
 ```js
-const evmState = await window.ethereum.request({
+const evmState = await paliEvm.request({
   method: 'wallet_getProviderState',
 });
 

@@ -10,9 +10,9 @@ type Open = (fetch: typeof globalThis.fetch) => { owner: NativeCustodyAuthority;
 export const PUBLIC_PAYMENT_PHRASE =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
-// Public SLIP-27 account 0, canonical SYS, anchor 21…21:0, change 1, nonce 34…34.
+// Public v1 SLIP-27 account 0, canonical SYS, anchor 21…21:0, change 1, nonce 34…34.
 // Only the 33rd transaction's marked output belongs to this phrase.
-const ownedScript = '522064d1bb7cc41fd1b4f578c5249e1c9b3fd019d1049547366ac9a411b99fa095ff';
+const ownedScript = '522004c47ace7ef08be70262f6a9afaae287044f8719e0397786dc027501a319a0a2';
 const marker = Buffer.from('6a185053523101000000' + '34'.repeat(16), 'hex');
 const check = () => {};
 function requireCase(ok: unknown, message: string): asserts ok {

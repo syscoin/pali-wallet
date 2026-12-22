@@ -140,7 +140,7 @@ describe.each(['en', 'de', 'fr'] as const)(
         const stateBefore = JSON.stringify(mockState);
         const instance = createInstance();
         await instance.use(initReactI18next).init({
-          initImmediate: false,
+          initAsync: false,
           lng: locale,
           fallbackLng: 'en',
           react: { useSuspense: false },
@@ -215,7 +215,7 @@ it('renders personal-sign paragraph boundaries and repeated spaces without chang
   const stateBefore = JSON.stringify(mockState);
   const instance = createInstance();
   await instance.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'en',
     fallbackLng: 'en',
     react: { useSuspense: false },

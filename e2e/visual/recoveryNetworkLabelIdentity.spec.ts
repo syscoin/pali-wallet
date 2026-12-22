@@ -14,11 +14,16 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   networkRequestKey,
   observedHistoryCancellation,
+  initialAccountReads,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -598,7 +603,7 @@ for (const scenario of [
       scenario.name,
     async ({}, info) => {
       test.setTimeout(8 * 60_000);
-      expect(process.version).toBe('v26.12.1');
+      expect(process.version).toBe('v26.15.1');
       expect(info.config.workers).toBe(1);
       expect(info.retry).toBe(0);
       expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -707,23 +712,12 @@ for (const scenario of [
           'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
           { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
         );
-        for (const action of [
-          'tokenlist',
-          'txlist',
-          'pendingtxlist',
-          'tokentx',
+        for (const endpoint of [
+          'https://explorer.tanenbaum.io/api',
+          'https://explorer.syscoin.org/api',
+          'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
         ]) {
-          for (const endpoint of [
-            'https://explorer.tanenbaum.io/api',
-            'https://explorer.syscoin.org/api',
-            'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api',
-          ]) {
-            const url = new URL(endpoint);
-            url.searchParams.set('module', 'account');
-            url.searchParams.set('action', action);
-            url.searchParams.set('address', owner);
-            if (action === 'txlist' || action === 'tokentx')
-              url.searchParams.set('sort', 'desc');
+          for (const { action, url } of initialAccountReads(endpoint, owner)) {
             add(url.href, {
               status: action === 'tokenlist' ? '1' : '0',
               message: action === 'tokenlist' ? 'OK' : 'No transactions found',
@@ -818,6 +812,7 @@ for (const scenario of [
           if (rpc) rpc.responseStatus = response.status();
         });
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           const rpc = routedRpc.get(request);
           const error = request.failure()?.errorText;
           if (
@@ -997,6 +992,7 @@ for (const scenario of [
                 observations.worker = value;
               }
             );
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
             await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
             await wallet!.switchNetwork('Syscoin NEVM', 'EVM');

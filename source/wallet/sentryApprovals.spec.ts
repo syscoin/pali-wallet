@@ -626,16 +626,19 @@ it('passes the fresh child signal to every owned fee read and aborts a held revi
 it('matches the PQ delegate to the voting root and signs against the reviewed block', async () => {
   const f = fixture();
   const scope = f.scope();
-  const lifetime = { assertCurrent() {}, signal: new AbortController().signal };
+  const lifetime = {
+    assertCurrent: () => undefined,
+    signal: new AbortController().signal,
+  };
   const pqChain = { ...chain, era: 'pq-v4' as const };
   const signingBlock = { height: 1840, hash: '54'.repeat(32) };
-  const publicKey = '68'.repeat(32);
+  const publicKey = '68'.repeat(48);
   const voteKey = {
     id: 'pq-voter',
     network: 'mainnet' as const,
     label: 'PQ delegate',
     role: 'voting' as const,
-    scheme: 'slh-dsa-shake-128s' as const,
+    scheme: 'shrincs-sha256' as const,
     publicKey,
   };
   const context = {
@@ -667,7 +670,7 @@ it('matches the PQ delegate to the voting root and signs against the reviewed bl
   const fallback = jest.spyOn(f.host, 'hasWalletAuthority');
   jest
     .spyOn(f.host, 'loadKey')
-    .mockResolvedValue({ ...voteKey, secretKey: '69'.repeat(64) });
+    .mockResolvedValue({ ...voteKey, secretKey: '69'.repeat(48) });
   const id = await f.votes.prepare(
     { ...voteRequest, chain: pqChain },
     'https://node.example',
@@ -742,7 +745,7 @@ it.each([undefined, false])(
     };
     await expect(
       f.operations.prepare(request, 'https://dapp.example', f.scope(), {
-        assertCurrent() {},
+        assertCurrent: () => undefined,
         signal: new AbortController().signal,
       })
     ).rejects.toThrow('Funded cold collateral registration is not active');
@@ -765,7 +768,7 @@ it.each(['updateService', 'revoke', 'register'])(
         'https://dapp.example',
         scope,
         {
-          assertCurrent() {},
+          assertCurrent: () => undefined,
           signal: new AbortController().signal,
         }
       )

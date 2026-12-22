@@ -196,7 +196,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
     let identityFunding = false;
     let retryFunding: InstanceType<typeof bitcoin.Transaction> | undefined;
     let quoteReplacementFunding = false;
-    let feeEstimate = '0.00001024';
+    let feeEstimate = '0.00001000';
     let fundingSpentElsewhere = false;
     let reportedConfirmations = 1;
     let reportBlockHash = true;
@@ -234,7 +234,15 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         const status = metadata(network);
         if (identityMismatch === 'coin') status.blockbook.coin = 'Wrong coin';
         if (identityMismatch === 'backend') status.backend.chain = network.backendChain === 'main' ? 'test' : 'main';
-        return reply(url, status);
+        return reply(url, { ...status, blockbook: { ...status.blockbook, ...(fragmented ? { rawTxBatch: true } : {}) } });
+      }
+      if (path === '/api/v2/rawtxs') {
+        assert(fragmented);
+        assert.equal(init?.method, 'POST');
+        const { txids } = JSON.parse(String(init.body));
+        assert.deepEqual([...txids].sort(), fragments.map(tx => tx.getId()).sort());
+        const byId = new Map(fragments.map(tx => [tx.getId(), tx.toHex()]));
+        return reply(url, { transactions: txids.map((txid: string) => ({ txid, hex: byId.get(txid) })) });
       }
       if (path === '/api/v2/block-index/0') return reply(url, { blockHash: identityMismatch === 'genesis' ? 'c'.repeat(64) : network.genesisHash });
       if (path === '/api/v2/estimatefee/1')
@@ -420,11 +428,40 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(posted.length, 0);
     }
     identityMismatch = undefined; calls.length = 0;
+    if (network.id === 'bitcoin' || network === litecoinRegistration) {
+      await t.test('MAX verifies both parents individually on an older Blockbook', async () => {
+        quoteFreeFunding = true;
+        const before = calls.length;
+        try {
+          const review = await send.prepare({ amount: '', recipient, max: true });
+          assert(BigInt(review.outputs[0]!.amountSatoshis) > 100000n);
+          const traffic = calls.slice(before);
+          assert.deepEqual(traffic.filter(call => call.startsWith('GET /api/v2/tx/')).sort(),
+            [previousId, freeFundingId].map(txid => 'GET /api/v2/tx/' + txid).sort());
+          assert(!traffic.some(call => call.endsWith('/api/v2/rawtxs')));
+        } finally {
+          send.cancel();
+          quoteFreeFunding = false;
+          calls.length = 0;
+        }
+      });
+    }
+
     if (network.id === 'bitcoin') {
       const core = ring.syscoinTransaction as unknown as { createUnsignedPSBT(input: { feeRateBN: { toString(): string } }): Promise<unknown> };
       const builder = t.mock.method(core, 'createUnsignedPSBT');
+      const previousEstimate = feeEstimate;
+      try {
+        feeEstimate = '0.00001126';
+        const quote = await send.feeRecommendations();
+        assert(quote > 1e-8 && quote < 1.2e-8);
+        for (const kind of ['low', 'high'] as const) {
+          await send.prepare({ amount: '0.0004', recipient, feeChoice: { kind } });
+          assert.equal(builder.mock.calls.at(-1)!.arguments[0].feeRateBN.toString(), kind === 'low' ? '1' : '2');
+        }
+      } finally { feeEstimate = previousEstimate; }
       await send.prepare({ amount: '0.0004', recipient, feeChoice: { kind: 'custom', satPerVbyte: '7' } });
-      assert.equal(builder.mock.calls[0]!.arguments[0].feeRateBN.toString(), '7');
+      assert.equal(builder.mock.calls.at(-1)!.arguments[0].feeRateBN.toString(), '7');
       builder.mock.restore();
       const low = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '7' } });
       const high = await send.prepare({ amount: '0.0004', recipient, max: true, feeChoice: { kind: 'custom', satPerVbyte: '14' } });
@@ -499,9 +536,13 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
       assert.equal(maximum.outputs.slice(1).some((output) => output.asset), false);
       maxQuote.mock.restore();
       fragmented = true;
+      const fragmentStart = calls.length;
       const large = await send.prepare({ ...draft, amount: assetMaximum, max: true });
       assert.deepEqual(large.transactionOptions, { rbf: true, zdag: false, zdagUnavailable: true });
       assert.equal(large.outputs[0]?.asset?.rawAmount, '200000000');
+      const fragmentReads = calls.slice(fragmentStart);
+      assert.equal(fragmentReads.filter(call => call === 'POST /api/v2/rawtxs').length, 1);
+      assert.equal(fragmentReads.filter(call => call.startsWith('GET /api/v2/tx/')).length, 0);
       fragmented = false;
       assert.equal(sign.mock.callCount(), 0);
       assert.deepEqual(await retainedTransfers(), []);
@@ -824,7 +865,7 @@ test(`real native SDK ${spt ? `${assetSpec?.symbol ?? 'SYSX'} on ${network.symbo
         assert.deepEqual(await send.availableReplacements(originalId, assertCurrent), ['speed-up', 'cancel']);
         const speedUp = { txid: originalId, mode: 'speed-up' as const };
         feeEstimate = '0';
-        replacementTest.after(() => { feeEstimate = '0.00001024'; });
+        replacementTest.after(() => { feeEstimate = '0.00001000'; });
         for (const mode of ['speed-up', 'cancel'] as const)
           await cancelThrottledReview(1, progress => send.prepareReplacement({ txid: originalId, mode }, fee, progress));
         const initialReview = await send.prepareReplacement(speedUp, fee);
@@ -980,7 +1021,7 @@ test('native custody combines shared-default WIF and BIP84 accounts on supported
       return reply(url, { address: lookup, balance: '100000', unconfirmedBalance: '0', unconfirmedTxs: 0 });
     if (lookup !== address && path === `/api/v2/xpub/${lookup}?tokens=used&details=tokens`)
       return reply(url, { tokens: [] });
-    if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001024' });
+    if (path === '/api/v2/estimatefee/1') return reply(url, { result: '0.00001000' });
     if (path === `/api/v2/utxo/${lookup}`) return reply(url, [{
       txid: previous.getId(), vout: 0, value: '100000', address: fundingAddress, confirmations: 10,
       ...(lookup !== address && { path: `m/84'/${network.slip44}'/7'/0/4` }),
@@ -1499,7 +1540,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
         p2mr: { genesisHash: network.genesisHash, nextBlockHeight: 124, preparationActive: active, shrincsPaymentActive: active, paymentSignatureSuite: 'shrincs-sha256-v1' } } };
     } else if (path === '/api/v2/block-index/0') body = { blockHash: network.genesisHash };
     else if (path === '/api/v2/block-index/123') body = { blockHash: '2'.repeat(64) };
-    else if (path === '/api/v2/estimatefee/1') body = { result: '0.00001024' };
+    else if (path === '/api/v2/estimatefee/1') body = { result: '0.00001000' };
     else if (path === '/api/v2/utxo/' + address && previous)
       body = [{ txid: previous.getId(), vout: 0, value: '100000', address, confirmations: 10 }];
     else if (previous && path === '/api/v2/tx/' + previous.getId()) body = { hex: previous.toHex() };
@@ -1537,7 +1578,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   assert.match(paymentCommitment!, /^[0-9a-f]{64}$/);
   const flow = new HdKeyExportFlow(owner, () => runtime.keyExport && testHdKeyExportRuntime(runtime.keyExport));
   const revealed = await flow.begin();
-  assert.match(revealed.privateKey, /^syspqkey1:[0-9a-f]{214}$/);
+  assert.match(revealed.privateKey, /^syspqkey2:5350514b020208[0-9a-f]{232}$/);
   assert.equal(revealed.address, address);
   flow.dispose();
   assert(!JSON.stringify(await storage.recovery.readSnapshot()).includes(revealed.privateKey));
@@ -1573,7 +1614,7 @@ test('native P2MR creation, protected export, reimport and ordinary payment use 
   const signed = submitted as InstanceType<typeof bitcoin.Transaction> | undefined;
   assert(signed);
   assert.equal(result.txid, signed.getId());
-  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), [7856, 32, 68, 33]);
+  assert.deepEqual(signed.ins[0]!.witness.map((item: Uint8Array) => item.length), [5777, 48, 68, 33]);
   assert(BigInt(next.feeSatoshis) >= BigInt(signed.virtualSize()), `fee ${next.feeSatoshis}, signed vsize ${signed.virtualSize()}`);
 });
 
@@ -1612,6 +1653,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   let rows: {path: string; address: string; value: string; vout: number; confirmations: number; txid: string}[] = [];
   let external: InstanceType<typeof bitcoin.Transaction> | undefined;
   let initial = '', previous: InstanceType<typeof bitcoin.Transaction> | undefined;
+  const usageReads: string[] = [];
   const windowReads: string[] = [];
   let signed: InstanceType<typeof bitcoin.Transaction> | undefined;
   const fetcher: typeof fetch = async (input, init) => {
@@ -1629,9 +1671,13 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       const txids = id === initial ? [...(change ? [change.getId()] : []), ...(previous ? [previous.getId()] : [])] :
         id === changeAddress && change ? [change.getId(), ...(refund ? [refund.getId()] : [])] : [];
       body = { address: id, balance: id === initial ? String(rows.length * 100000) : '0', unconfirmedBalance: '0',
+        ...(url.searchParams.get('tokens') === 'used' && { tokens: id === initial ? rows.map(r => ({path:r.path,name:r.address,transfers:1})) : [] }),
         page: 1, totalPages: 1, txids, txs: txids.length, unconfirmedTxs: 0 };
     }
-    else if (method === 'xpub') body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    else if (method === 'xpub') {
+      usageReads.push(id);
+      body = {address: id, tokens: id === initial ? rows.map(r=>({path:r.path,name:r.address,transfers:1})) : []};
+    }
     else if (method === 'utxo') body = id === initial ? rows : id === changeAddress && change ?
       (refund ? [{txid: refund.getId(), vout: 0, value: String(refund.outs[0]!.value), address: id, height: 122, confirmations}] :
         [{txid: change.getId(), vout: confirmedChangeIndex, value: String(change.outs[confirmedChangeIndex]!.value), address: id, height: 122, confirmations}]) : [];
@@ -1709,8 +1755,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   for(const child of [page.receive[0]!,page.change[0]!]) previous.addOutput(bitcoin.address.toOutputScript(child.address,network.addressNetwork),100000n);
   rows=[page.receive[0]!,page.change[0]!].map((child,i)=>({txid:previous!.getId(),vout:i,value:'100000',address:child.address,path:'p2mr/'+i+'/0',confirmations:10}));
   const signal=new AbortController().signal;
+  usageReads.length = 0;
   windowReads.length = 0;
   const balance=await runtime.readUtxoBalance!(network.id,address,signal);
+  assert.deepEqual(usageReads, []);
+  assert.equal(windowReads.length, 2);
   assert(windowReads.includes(initial));
   assert.equal(windowReads.length, new Set(windowReads).size);
   assert.equal(balance.confirmedUnits,'200000');
@@ -1725,9 +1774,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     await assert.rejects(syscoin.assertPaymentPublication!(address, signal, check));
     active = true;
     await syscoin.assertPaymentPublication!(address, signal, check);
+    const { paymentP2MRRootFromCommitment } = await import('@sidhujag/sysweb3-sentry/p2mr');
+    assert.equal(paymentP2MRRootFromCommitment(network.genesisHash, account.paymentCommitment!), page.receive[0]!.root);
     for (const method of ['sys_getAccount', 'wallet_getAccount']) {
       assert.deepEqual(await read(method), { id: account.index, label: account.label, address,
-        paymentFundingAddress: address, paymentSignatureSuite: 'shrincs-sha256-v1' });
+        paymentCommitment: account.paymentCommitment, paymentFundingAddress: address, paymentSignatureSuite: 'shrincs-sha256-v1' });
     }
     assert.equal(await read('sys_getPublicKey'), null);
     for (const unavailable of [{ ...account, hasPublicPaymentSigner: undefined }, { ...account, address: page.change[0]!.address }]) {
@@ -1772,7 +1823,9 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.notEqual(next,address);
   const send=await runtime.openUtxoSend!(check);
   const recipient=bitcoin.payments.p2wpkh({hash:Buffer.alloc(20,7),network:network.addressNetwork}).address!;
+  assert.equal(send.supportsCompactPayment, true);
   const review=await send.prepare({amount:'0.0015',recipient});
+  assert.equal(review.mayUseCompactSignature, undefined);
   assert.equal(review.outputs[0]?.address,recipient);
   assert(!page.change.some(c=>c.address===review.outputs[1]?.address));
   const result=await send.confirm(review,{method:'device'});
@@ -1810,6 +1863,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.equal(credentialPort.secretReads,reads);
   const spend = await runtime.openUtxoSend!(check);
   const payment = await spend.prepare({amount:'0.0002',recipient,rbf:networkId === 'syscoin'});
+  assert.equal(payment.mayUseCompactSignature, true);
   if (networkId === 'utxo:5700') {
     canonicalHash = 'a'.repeat(64);
     interruptAfterSign = true;
@@ -1824,6 +1878,8 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
   assert.equal(signed!.ins[0]!.witness[0]!.length,networkId === 'syscoin' ? 548 : 5777);
   if (networkId === 'syscoin') {
     const compactOriginal = signed!;
+    const totalOutputs = compactOriginal.outs.reduce((sum: bigint, output: { value: bigint }) => sum + output.value, 0n);
+    assert.equal(change.outs[1]!.value - totalOutputs, BigInt(payment.feeSatoshis));
     const speedUp = {txid:compactOriginal.getId(),mode:'speed-up' as const};
     await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
     const replace = await runtime.openUtxoSend!(check);
@@ -1842,28 +1898,31 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     assert.notDeepEqual(signed!.outs[1]!.script,compactOriginal.outs[1]!.script);
     refund = new bitcoin.Transaction();
     refund.addInput(Buffer.alloc(32, 91), 7);
-    refund.addOutput(change.outs[1]!.script, 80000n);
+    const refundValue = 15_000_000n;
+    refund.addOutput(change.outs[1]!.script, refundValue);
     await owner.dispose();
     file = join(directory, 'refund-recovery.sqlite');
     owner = open(); await owner.initialize(); await owner.importPhrase(phrase);
     await owner.selectNetwork(network.id, owner.getSnapshot().revision, owner.getCatalogue()!.revision, check);
     await activate();
-    assert.equal((await runtime.readUtxoBalance!(network.id, address, signal)).confirmedUnits, '80000');
+    assert.equal((await runtime.readUtxoBalance!(network.id, address, signal)).confirmedUnits, String(refundValue));
     const recovered = await runtime.openUtxoSend!(check);
     const refundReview = await recovered.prepare({amount:'0.0003', recipient, rbf:true});
+    assert.equal(refundReview.mayUseCompactSignature, undefined);
     await recovered.confirm(refundReview, {method:'device'});
     assert.equal(signed!.ins.length, 1);
     assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'), refund.getId());
     assert.equal(signed!.ins[0]!.index, 0);
     assert.equal(signed!.ins[0]!.witness[0]!.length, 5777);
     assert.equal(signed!.outs[0]!.value, 30000n);
-    assert.equal(80000n - signed!.outs[0]!.value - signed!.outs[1]!.value, BigInt(refundReview.feeSatoshis));
+    assert.equal(refundValue - signed!.outs[0]!.value - signed!.outs[1]!.value, BigInt(refundReview.feeSatoshis));
     const first = signed!;
     assert.deepEqual(await recovered.availableReplacements(first.getId(), check), ['speed-up','cancel']);
     for (const mode of ['speed-up', 'cancel'] as const) {
       const parent = signed!;
       const fresh = await recovered.prepareReplacement({txid:parent.getId(), mode}, {kind:'automatic'});
       assert.equal(fresh.signsP2MRInputs,true);
+      assert.equal(fresh.mayUseCompactSignature, undefined);
       assert.equal(fresh.outputs.length,mode === 'cancel' ? 1 : 2);
       if (mode === 'speed-up') assert.deepEqual(fresh.outputs[0], refundReview.outputs[0]);
       const index = mode === 'cancel' ? 0 : 1;
@@ -1877,7 +1936,7 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
       assert.equal(signed!.ins[0]!.index,0);
       assert.equal(Buffer.from(signed!.outs.at(-1)!.script).subarray(2,6).toString(),'PSR1');
       assert.equal(Buffer.from(signed!.outs.at(-1)!.script).readUInt32LE(6),index);
-      assert.equal(80000n - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
+      assert.equal(refundValue - signed!.outs.reduce((sum: bigint,item: {value:bigint})=>sum+item.value,0n), BigInt(fresh.feeSatoshis));
     }
     // A confirmed cancellation returns all remaining funds to its fresh vout 0.
     change = signed!; signed = undefined; refund = undefined; previous = undefined;
@@ -1885,6 +1944,11 @@ test(`${networkId} mobile Send restores statelessly and binds confirmed change t
     changeAddress = bitcoin.address.fromOutputScript(change.outs[0]!.script,network.addressNetwork);
     await owner.dispose(); owner=open(); await owner.initialize(); await owner.unlock();
     const afterCancel = await runtime.openUtxoSend!(check);
+    // A full-size quote at 1,100 sat/vB would exceed 5,000 sat/vB after compact signing.
+    await assert.rejects(afterCancel.prepare({
+      amount: '0.0002', recipient, feeChoice: { kind: 'custom', satPerVbyte: '1100' },
+    }), { code: 'UTXO_FEE_RATE_EXCEEDED' });
+    assert.equal(signed, undefined);
     const next = await afterCancel.prepare({amount:'0.0002',recipient});
     await afterCancel.confirm(next,{method:'device'});
     assert.equal(Buffer.from(signed!.ins[0]!.hash).reverse().toString('hex'),change.getId());

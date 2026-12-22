@@ -5,15 +5,35 @@ manages the node lifecycle. Hosting providers are optional adapters: neither
 operator private keys nor wallet recovery phrases are sent to the dapp or its
 backend.
 
+## Add a Sentry
+
+In **Sentry operators**, choose **Add a Sentry**. On mainnet the default
+service links to the public Sysnode registration page. The mobile app can
+also copy the link for a second device. The link carries no wallet data.
+For Tanenbaum or a custom service, open the matching dashboard yourself.
+A data service URL alone does not identify a registration site.
+
+Connect the payment account in Sysnode and keep Pali open while approving
+the role and fee requests. Mobile pairing needs WalletConnect configured on
+the dashboard. Use a fresh cold collateral address for each new PQ node.
+Back up the cold Core wallet and provide only the public result of
+`protx_generate_collateral_key`. Link each confirmed registration in Pali.
+
+An ordinary payment can equal the collateral amount. Pali selects payment
+inputs by their wallet-derived receive and change addresses. It skips unrelated
+collateral returned by the indexer and rejects duplicate or conflicting
+references. Use the payment account's Receive address for everyday funds.
+A normal cold-wallet withdrawal retires the node.
+
 ## Keys and roles
 
 Open **Sentry operators** in the wallet menu. The key-import form keeps owner,
 operator, voting and collateral roles separate. Legacy operators use
 BLS Basic. Legacy owner, voting and collateral keys use secp256k1.
 
-This build still pins Sentry SDK 0.1.5. Its PQ operator and voting formats
-are incompatible with Core 6.0. Wait for the matched wallet and node releases
-before registering or rotating a Sentry with the new rules.
+Core 6.0 uses SHA-256 SHRINCS. Register the 48-byte public key for the
+operator and the role-specific P2MR address for each owner, voting or
+collateral key. Keep each authority separate.
 
 For automatic owner rotation, select **Core owner master** and paste the complete
 `syspqkey2:` SHRINCS record from Core’s `dumppqkey <owner-address>` into the private-key
@@ -188,7 +208,9 @@ under **Review nodes and vote details**.
 
 For a PQ funding vote, Pali checks the registered delegate at the signing
 block. Core checks the public key and leaf version against that delegate's
-P2MR root. Use the voting format for the installed wallet and node versions.
+P2MR root. The 5,900-byte envelope includes the `0xc4` leaf, the 48-byte
+public key and a 5,777-byte stateless SHRINCS signature. Owner updates
+use the separate `0xc6` authorization context.
 
 Legacy funding votes use a matching secp256k1 **voting** key. Legacy
 compressed and uncompressed voting identities are supported, including a
@@ -208,7 +230,7 @@ The PR browser-conformance job runs `sentry-operator.journey.spec.ts`,
 `sentry-wallet-authority.journey.spec.ts`, `sentry-batch-import.journey.spec.ts`
 and `sentry-governance-vote.journey.spec.ts` with a disposable synthetic wallet and
 local-only read endpoints. It checks encrypted
-key storage across lock/unlock, small-window controls, real BLS and PQ
+key storage across lock/unlock, small-window controls, real BLS and SHRINCS
 authorizations through the public provider, wrong-network rejection, signature
 tampering, imported Taproot WIF owner authorization, public node linking,
 persistence across reload/lock and ordinary PSBT

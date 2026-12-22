@@ -19,6 +19,20 @@ import type {
 
 export type SentryCryptoJob =
   | {
+      collateralAddress: string;
+      digest: string;
+      key: SentryAuthorityKey;
+      network: 'mainnet' | 'testnet';
+      type: 'signColdCollateral';
+    }
+  | {
+      digest: string;
+      publicKey: string;
+      signature: string;
+      type: 'verifyColdCollateral';
+    }
+  | { secretKey: string; type: 'deriveFourShrincsPaymentKeys' }
+  | {
       digest: string;
       domain?: 'private-zksys';
       publicKey: string;
@@ -45,7 +59,6 @@ export type SentryCryptoJob =
       secretKey: string;
       type: 'signGuardianFrame';
     }
-  | { digest: string; secretKey: string; type: 'signPayment' }
   | {
       genesisHash: string;
       scheme?: 'shrincs-sha256';
@@ -71,6 +84,7 @@ export type SentryCryptoJob =
     }
   | { publicKeys: string[]; type: 'votingIdentities' }
   | {
+      genesisHash?: string;
       role: SentryAuthorityRole;
       scheme: SentryAuthorityScheme;
       secretKey: string;

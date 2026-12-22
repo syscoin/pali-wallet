@@ -10,6 +10,7 @@ import {
 
 import { frameTransactionId } from './eip8141Frame.mjs';
 import { guardianAccount, guardianCall } from './guardianFrame.mjs';
+import { nevmGuardianDeployment, NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
 
 const rotationSelector = id('rotateCommitment(bytes32)').slice(0, 10);
 const recoverySelector = id('setRecoveryModule(address)').slice(0, 10);
@@ -18,7 +19,7 @@ const knownWitnessBytes = [596, 612, 628, 5825];
 const word = /^0x[0-9a-f]{64}$/i;
 const bytes = /^0x(?:[0-9a-f]{2})*$/i;
 const outcome = (s) =>
-  s === '0x1' ? 'success' : s === '0x0' || s === '0x2' ? 'failed' : 'unknown';
+  s === '0x1' ? 'success' : s === '0x0' ? 'failed' : s === '0x2' ? 'skipped' : 'unknown';
 
 function isFrame(f, mode, flags, target) {
   if (!f || typeof f.data !== 'string' || !bytes.test(f.data)) return false;
@@ -57,7 +58,8 @@ function isDeployment(f, sender, profile) {
  * different semantics; show it as unknown, including unsupported custom code.
  *
  * @param {{transaction: any, account: string, receipt?: any, profile: {
- *   chainId: bigint, verifier: string, factory: string, creationCode: string
+ *   chainId: bigint, verifier: string, factory: string, creationCode: string,
+ *   accountProfile?: string
  * }}} input
  */
 export function projectNativeFrameIntent({
@@ -142,6 +144,10 @@ export function projectNativeFrameIntent({
 
     const to = getAddress(app.target);
     const data = app.data.toLowerCase();
+    const nevmGuardian = profile.accountProfile === NEVM_GUARDIAN_PROFILE &&
+      (profile.chainId === 57n || profile.chainId === 5700n) &&
+      profile.creationCode === nevmGuardianDeployment.creationCode;
+    const restrictedTip = nevmGuardian ? NEVM_GUARDIAN_TIP : 0n;
     let operation;
     let approve;
     if (to === sender) {
@@ -169,11 +175,13 @@ export function projectNativeFrameIntent({
           (deployment && operation !== 'setGuardianPolicy') ||
           (operation === 'cancelProtected' && !dual) ||
           (operation === 'replaceFrozenGuardian' &&
-            (!dual || transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
+            (!dual || (transaction.chainId !== 5757n && !nevmGuardian) ||
+              transaction.tip !== restrictedTip)) ||
           (operation === 'queueProtected' &&
-            (dual || transaction.tip !== 0n)) ||
+            (dual || transaction.tip !== restrictedTip)) ||
           (operation === 'decideRecovery' &&
-            (transaction.chainId !== 5757n || transaction.tip !== 0n)) ||
+            ((transaction.chainId !== 5757n && !nevmGuardian) ||
+              transaction.tip !== restrictedTip)) ||
           (approve && dual)
         )
           return unknown;

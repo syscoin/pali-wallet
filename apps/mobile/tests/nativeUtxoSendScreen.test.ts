@@ -128,6 +128,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
+    enableCompactPayment() { Object.assign(service, { supportsCompactPayment: true }); },
     setReplacement(mode: NativeUtxoReplacement['mode']) { replacement = { txid: 'ab'.repeat(32), mode }; },
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
     holdConfirmation(wait: Promise<void>) { confirmationGate = wait; }, signatures: () => signatures,
@@ -156,15 +157,18 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
   } finally { f.close(); }
 });
 
-test('an incomplete restored wallet history leaves the draft ready to retry', async () => {
+for (const [code, key] of [
+  ['PAYMENT_HISTORY_PENDING', 'send.paymentHistoryPending'],
+  ['UTXO_FEE_RATE_EXCEEDED', 'send.utxoEffectiveFeeTooHigh'],
+] as const) test(`a refused quote leaves the draft ready to retry with ${code} guidance`, async () => {
   const f = fixture();
   try {
     f.render(); await tick();
     f.edit('Recipient address', 'bc1qfixture'); f.press('MAX');
-    f.failPreparation(Object.assign(new Error(), { code: 'PAYMENT_HISTORY_PENDING' }));
+    f.failPreparation(Object.assign(new Error(), { code }));
     f.review(); await tick();
-    assert(all(f.render()).some(node => node.props.title === nativeTranslationFixture.nativeI18n.t('send.paymentHistoryPending') ||
-      node.children.includes(nativeTranslationFixture.nativeI18n.t('send.paymentHistoryPending'))));
+    assert(all(f.render()).some(node => node.props.title === nativeTranslationFixture.nativeI18n.t(key) ||
+      node.children.includes(nativeTranslationFixture.nativeI18n.t(key))));
     assert.equal(f.signatures(), 0);
   } finally { f.close(); }
 });
@@ -562,11 +566,46 @@ test('UTXO fee sheet selection reaches a fresh prepare and cannot reuse consent'
   f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1');
   f.press('Network Fee · Automatic');
   const sheet = all(f.render()).find(node => node.type === 'NetworkFeeSheet'); assert(sheet);
+  assert.equal(sheet.props.requestedFeeRate, false);
   sheet.props.onApply({ kind: 'custom', satPerVbyte: '7' });
   assert(f.counts().cancels > 0);
   f.review(); await tick();
   assert.deepEqual(f.requests[0].feeChoice, { kind: 'custom', satPerVbyte: '7' });
   f.close();
+});
+
+test('only a potentially shorter signature explains the fixed SYS fee at review', async () => {
+  const f = fixture();
+  f.changeNetwork('syscoin'); f.enableCompactPayment(); f.render(); await tick();
+  try {
+    f.edit('Recipient address', 'sys1qfixture'); f.edit('Amount in SYS', '0.1');
+    f.press('Network Fee · Automatic');
+    const sheet = all(f.render()).find(node => node.type === 'NetworkFeeSheet')!;
+    assert.equal(sheet.props.requestedFeeRate, true);
+    sheet.props.onApply({ kind: 'custom', satPerVbyte: '7' });
+    f.review(); await tick();
+    const budget = languageMessages('en').send.p2mrFeeBudget;
+    const shown = () => all(f.render()).some(node => node.children.includes(budget));
+    Object.assign(f.reviews[0]!, { signsP2MRInputs: true });
+    assert(!shown());
+    Object.assign(f.reviews[0]!, { mayUseCompactSignature: true });
+    assert(shown());
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-fee')?.children.join(''), '0.000001 SYS');
+    f.press('Confirm and send'); await tick();
+    assert.strictEqual(f.authorized[0]!.review, f.reviews[0]);
+    assert(!shown());
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-outcome-fee')?.children.join(''), '0.000001 SYS');
+  } finally { f.close(); }
+});
+
+for (const context of ['asset', 'replacement']) test(`SYS ${context} keeps the ordinary fee sheet`, async () => {
+  const f = fixture(context === 'asset' ? { assetGuid: '123456', decimals: 3, symbol: 'SPT' } : undefined);
+  if (context === 'replacement') f.setReplacement('speed-up');
+  f.changeNetwork('syscoin'); f.enableCompactPayment(); f.render(); await tick();
+  try {
+    f.press('Network Fee · Automatic');
+    assert.equal(all(f.render()).find(node => node.type === 'NetworkFeeSheet')?.props.requestedFeeRate, false);
+  } finally { f.close(); }
 });
 
 test('Trezor UTXO resume keeps custom seven sat/vB, MAX and RBF in the actual form', async () => {

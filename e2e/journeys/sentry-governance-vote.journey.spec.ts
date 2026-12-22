@@ -124,6 +124,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
         await page
           .getByLabel('Key role', { exact: true })
           .selectOption('voting');
+        await page.getByLabel('Key type').selectOption('secp256k1');
         await page
           .getByLabel('Key label', { exact: true })
           .fill('Private governance key');
@@ -167,7 +168,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
             .governanceVote
         ).toEqual({
           scheme: 'secp256k1',
-          schemes: ['secp256k1', 'slh-dsa-shake-128s'],
+          schemes: ['secp256k1'],
           signal: 'funding',
           maxNodes: 20,
         });

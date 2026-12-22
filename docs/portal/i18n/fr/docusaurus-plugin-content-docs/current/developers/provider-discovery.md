@@ -14,36 +14,36 @@ Utilisez EIP-6963 pour la découverte de provider EVM et `window.pali` pour la d
 </figure>
 
 ```js
-export async function getPaliEthereumProvider(timeoutMs = 300) {
-  const providers = [];
+export async function getPaliEthereumProvider(timeoutMs = 300, channel = 'stable') {
+  if (channel !== 'stable' && channel !== 'canary') return null;
+  const rdns = channel === 'canary' ? 'com.paliwallet.canary' : 'com.paliwallet';
+  const matches = new Set();
 
   function onProvider(event) {
-    providers.push(event.detail);
+    const { info, provider } = event.detail ?? {};
+    if (info?.rdns === rdns && typeof provider?.request === 'function') {
+      matches.add(provider);
+    }
   }
 
   window.addEventListener('eip6963:announceProvider', onProvider);
-  window.dispatchEvent(new Event('eip6963:requestProvider'));
-
-  await new Promise((resolve) => setTimeout(resolve, timeoutMs));
-  window.removeEventListener('eip6963:announceProvider', onProvider);
-
-  const match = providers.find(({ info }) => {
-    const name = String(info.name || '').toLowerCase();
-    const rdns = String(info.rdns || '').toLowerCase();
-    return name.includes('pali') || rdns.includes('pali');
-  });
-
-  return match?.provider || window.ethereum;
+  try {
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+    return matches.size === 1 ? matches.values().next().value : null;
+  } finally {
+    window.removeEventListener('eip6963:announceProvider', onProvider);
+  }
 }
 ```
 
-Pali s'annonce comme provider EIP-6963 et garde aussi `window.ethereum` compatible pour les dapps existantes de style MetaMask.
+Utilisez le fournisseur choisi `paliEvm` pour chaque requête et événement des exemples. Si Pali est absent ou si plusieurs fournisseurs annoncent le même identifiant, demandez à l’utilisateur de choisir. Canary doit être sélectionné explicitement. L’identifiant seul ne garantit pas l’identité du portefeuille.
 
 ## Découverte du provider UTXO
 
 ```js
 export function getPaliUtxoProvider() {
-  if (!window.pali) {
+  if (typeof window.pali?.request !== 'function') {
     throw new Error('Pali UTXO provider not found.');
   }
   return window.pali;
@@ -52,6 +52,6 @@ export function getPaliUtxoProvider() {
 
 ## Recommandation pratique
 
-- Dapp EVM : préférez EIP-6963, avec repli vers `window.ethereum`.
+- EVM · `paliEvm` (EIP-6963)
 - Dapp UTXO : exigez `window.pali`.
 - Dapp bimode : conservez les deux providers et routez les méthodes selon le type de compte/réseau.

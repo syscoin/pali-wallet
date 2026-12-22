@@ -70,7 +70,7 @@ afterEach(cleanup);
 async function mount(locale: Locale = 'en', duplicate = true) {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     resources: { [locale]: { translation: resources[locale] } },
     react: { useSuspense: false },

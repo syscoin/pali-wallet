@@ -688,3 +688,42 @@ test('Forget Wallet keeps node+collateral records when its owner retires during 
     await f.close();
   }
 });
+
+test('an unanswered withdrawal survives a SQLite reopen without disclosing its bytes in a node listing', async () => {
+  const f = await fixture();
+  try {
+    for (const network of ['mainnet','testnet'] as const) {
+      const open = async () => {
+        const { port, empty, scope, rootPublicIdentity } = await f.bind(network);
+        return {
+          port,
+          empty,
+          ...createNativeSentryCollateral({
+            storage: port,
+            rootPublicIdentity,
+            scope,
+            coordinator: createSentryCollateralCoordinator(),
+            assertCurrent: current,
+          })
+        };
+      };
+      const { port, empty, registry, scope } = await open();
+      const original = linked(empty);
+      const point = original.collateral[0]!;
+      await port.compareAndSet(undefined, original, current);
+      const saved = 'aa'.repeat(6050);
+      const admission = await registry.captureSentryCollateralAdmission(scope);
+      await registry.submitColdWithdrawal(scope,point,admission,undefined,saved,current,async () => {
+        assert.equal((await port.read())!.collateral[0]!.signedWithdrawal,saved);
+      });
+      await f.reopen();
+      const restored = await open();
+      assert.equal(await restored.registry.readColdWithdrawal(restored.scope,point),saved);
+      assert.deepEqual(await restored.registry.getSentryCollateralReservations(restored.scope),[point]);
+      await restored.registry.finishColdWithdrawal(restored.scope,point,saved,current);
+      assert.deepEqual(await restored.port.read(),original);
+    }
+  } finally {
+    await f.close();
+  }
+});

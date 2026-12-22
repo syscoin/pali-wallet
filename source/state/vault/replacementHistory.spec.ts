@@ -700,3 +700,66 @@ it('preserves Smart history when an ordinary incoming row advances the recent wi
     rows(state).filter((row) => !row.smartAccountExecutionFrom)
   ).toHaveLength(30);
 });
+
+const inboundPending = (length: number) =>
+  Array.from({ length }, (_, i) => ({
+    from: RECIPIENT,
+    to: SENDER,
+    nonce: i,
+    confirmations: 0,
+    hash: '0x' + (i + 1).toString(16).padStart(64, '0'),
+    historySource: EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending,
+  }));
+
+it.each([true, false])(
+  'keeps one observed winner with its root when explorer pending rows fill the page (cancel=%s)',
+  (cancel) => {
+    const child = localWinner({
+      replacesHash: ROOT,
+      isCancel: cancel,
+      to: cancel ? SENDER : RECIPIENT,
+    });
+    const pending = inboundPending(30);
+    const incoming = incomingWinner({ to: child.to });
+    let state = insert(insert(initial(), root()), child);
+    for (let i = 0; i < 2; i++) {
+      state = refresh(state, [...pending, incoming]);
+      const page = rows(state);
+      const original = page.find((row) => row.hash === ROOT);
+      const winner = page.find((row) => row.hash === WINNER);
+      expect(page).toHaveLength(30);
+      expect(new Set(page.map((row) => row.hash)).size).toBe(30);
+      expect(settlement(original, state)).toBe('replaced');
+      expect(settlement(winner, state)).toBe('confirmed');
+      expect(winner).toMatchObject({
+        isSpeedUp: true,
+        replacesHash: ROOT,
+        type: 2,
+      });
+      expect(Boolean(winner.isCancel)).toBe(cancel);
+      state = structuredClone(state);
+    }
+  }
+);
+
+it('keeps a Smart outcome exactly once if a local send displaces it on insertion', () => {
+  const pending = inboundPending(28);
+  const smart = tx(PARENT, {
+    smartAccountExecutionFrom: SMART,
+    blockNumber: 20,
+    confirmations: 1,
+    txreceipt_status: '1',
+  });
+  const legacy = tx(ROOT, {
+    data: '0x',
+    historySource: EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending,
+  });
+  const state = insert(
+    refresh(initial(), [...pending, smart, legacy]),
+    tx(WINNER, { nonce: 9 })
+  );
+  expect(rows(state)).toHaveLength(31);
+  expect(rows(state).filter((row) => row.hash === PARENT)).toEqual([smart]);
+  expect(rows(state).find((row) => row.hash === ROOT)).toEqual(legacy);
+  expect(rows(state)[0].hash).toBe(WINNER);
+});

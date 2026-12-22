@@ -81,6 +81,7 @@ import {
   replacementHash,
   ReplacementWinner,
 } from './replacementWinner';
+import type { ReportedFrameFee } from '../../../../../../shared/evmTransactionObservation';
 
 type LiveObservation = { summary?: string; token: object };
 type DetailsRead = {
@@ -447,27 +448,50 @@ export const EvmTransactionDetailsEnhanced = ({
         Number(enhancedDetails.blockNumber) ===
           Number(mergedTransaction.blockNumber);
       const account = currentAccount?.address?.toLowerCase() || '';
-      const { nativeTransfers, tokenTransfers } = getEvmFrameTransfers(
-        mergedTransaction,
-        account,
-        placed ? enhancedDetails.logs ?? [] : []
-      );
+      const current =
+        placed && detailsRead?.observationAtRead === observation.token;
+      const partialFrame =
+        current &&
+        enhancedDetails.partialFrame === true &&
+        enhancedDetails.success === false;
+      const { nativeTransfers, tokenTransfers, incomplete } =
+        getEvmFrameTransfers(
+          mergedTransaction,
+          account,
+          placed ? enhancedDetails.logs ?? [] : [],
+          partialFrame
+        );
       const indexed =
         mergedTransaction.nativeTransfers?.length ||
+        mergedTransaction.frameCandidateFor === account ||
         Boolean(mergedTransaction.tokenTransfer) ||
         mergedTransaction.historySource ===
           EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer;
+      // An earlier frame can complete even when the whole transaction failed.
+      // Show its individual movements without attributing an outer amount.
+      const transfers =
+        partialFrame || nativeTransfers.length > 1
+          ? [...nativeTransfers, ...tokenTransfers].sort(
+              (a, b) => a.logIndex - b.logIndex
+            )
+          : nativeTransfers.length || indexed
+          ? tokenTransfers
+          : [];
       return {
+        partialFrame,
+        incomplete,
         transaction:
-          indexed && !nativeTransfers.length
+          incomplete || partialFrame || (indexed && !nativeTransfers.length)
             ? undefined
             : { ...mergedTransaction, nativeTransfers },
         isOperation: false,
         frame: true,
-        frameTokens:
-          (nativeTransfers.length || indexed) && tokenTransfers.length
-            ? { account, chainId, tokenTransfers }
-            : undefined,
+        reportedFrameFee: current
+          ? enhancedDetails.reportedFrameFee
+          : undefined,
+        frameEvents: transfers.length
+          ? { account, chainId, transfers }
+          : undefined,
       };
     }
     if (!hasHandleOpsInput(mergedTransaction)) {
@@ -570,6 +594,8 @@ export const EvmTransactionDetailsEnhanced = ({
   }, [
     mergedTransaction,
     detailsRead?.fromProvider,
+    detailsRead?.observationAtRead,
+    observation.token,
     matchingTx,
     enhancedDetails,
     currentAccount?.address,
@@ -1123,6 +1149,21 @@ export const EvmTransactionDetailsEnhanced = ({
       (a, b) => labelsToUse.indexOf(a.label) - labelsToUse.indexOf(b.label)
     );
 
+  const fee: ReportedFrameFee | undefined = displayContext.reportedFrameFee;
+  if (fee)
+    formattedTransactionDetails.push(
+      {
+        label: 'Fees',
+        value: `${formatUnits(fee.units, 18)} ${fee.asset}`,
+        showFullValue: true,
+      },
+      {
+        label: t('transactions.feePayer'),
+        value: fee.payer,
+        showFullValue: true,
+      }
+    );
+
   if (transactionDisplayInfo?.actualSender) {
     if (
       transactionDisplayInfo.actualSender.toLowerCase() !==
@@ -1305,21 +1346,25 @@ export const EvmTransactionDetailsEnhanced = ({
         txStatus={
           <p
             className={`text-xs font-normal ${
-              unknownExecution
+              unknownExecution || displayContext.incomplete
                 ? 'text-brand-gray200'
                 : evmSettlementClass(settlement)
             }`}
           >
-            {t(
-              unknownExecution
-                ? 'notifications.activityUnknown'
-                : settlement === 'pending' &&
-                  !enhancedDetails &&
-                  (transactionTx as any)?.historySource ===
-                    EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned
-                ? 'transactions.unconfirmed'
-                : evmSettlementLabel(settlement)
-            )}
+            {displayContext.incomplete
+              ? `${t('transactions.eventLogs')} · ${t('settings.unavailable')}`
+              : t(
+                  unknownExecution
+                    ? 'notifications.activityUnknown'
+                    : displayContext.partialFrame && settlement === 'failed'
+                    ? 'send.partiallyReverted'
+                    : settlement === 'pending' &&
+                      !enhancedDetails &&
+                      (transactionTx as any)?.historySource ===
+                        EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned
+                    ? 'transactions.unconfirmed'
+                    : evmSettlementLabel(settlement)
+                )}
           </p>
         }
         isLoading={awaitingDetails}
@@ -1339,12 +1384,14 @@ export const EvmTransactionDetailsEnhanced = ({
       <DecodedTransactionParams decodedData={decodedTxData} />
 
       {/* Display event logs */}
-      <TransactionEventLogs
-        frame={displayContext.frameTokens}
-        logs={
-          Array.isArray(mergedTransaction?.logs) ? mergedTransaction.logs : []
-        }
-      />
+      {!displayContext.incomplete && (
+        <TransactionEventLogs
+          frame={displayContext.frameEvents}
+          logs={
+            Array.isArray(mergedTransaction?.logs) ? mergedTransaction.logs : []
+          }
+        />
+      )}
     </>
   );
 };

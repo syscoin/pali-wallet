@@ -21,6 +21,7 @@ import {
   createUtxoFeeReview,
   getSyscoinPsbtValueSummary,
   getVerifiedSyscoinPsbtValueSummary,
+  type RawTransactionBatchFetcher,
   isPositiveSptAmount,
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
@@ -28,6 +29,7 @@ import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
 import {
   assertPaymentSuccessorQuote,
   type UtxoCompactOutput,
+  type utxoCompactSuccessorJournal,
 } from './utxoCompactSuccessor.ts';
 import type { Psbt, Transaction } from 'bitcoinjs-lib';
 
@@ -174,6 +176,41 @@ export function createUtxoTransactionBinding(
   return Object.freeze({
     review,
     outpoints,
+    // Ordinary native HD spends have one fixed-width P2MR opening per input.
+    // A shorter witness can cross the extraction limit after a slot is spent.
+    async assertCompactFee(
+      candidates: readonly UtxoCompactOutput[],
+      getJournal: () => Promise<
+        ReturnType<typeof utxoCompactSuccessorJournal> | undefined
+      >
+    ) {
+      if (!candidates.length) return;
+      const fee = BigInt(feeSatoshis);
+      const ceiling = BigInt(quote['opts'].maximumFeeRate);
+      const exceeds = (compact: number) => {
+        // Marker and flag, then item count, length prefixes and four witness items.
+        const opening = 1 + 3 + (1 + 48) + (1 + 68) + (1 + 33);
+        const witness =
+          2 + outpoints.length * (opening + 5777) - compact * (5777 - 548);
+        return (
+          fee >= ceiling * BigInt(unsigned.length / 2 + Math.ceil(witness / 4))
+        );
+      };
+      // Usual quotes require no extra storage or network reads. Restored
+      // accounts can spend the same outpoint without a local one-use grant.
+      if (!exceeds(candidates.length)) return;
+      if (exceeds(0)) throw excessiveUtxoFee();
+      check();
+      const journal = await getJournal();
+      check();
+      // An unavailable wallet salt can become readable again at approval.
+      if (!journal) throw excessiveUtxoFee();
+      let pending = 0;
+      for (const candidate of candidates) {
+        if (await journal.isPending(candidate, check)) pending++;
+        if (exceeds(pending)) throw excessiveUtxoFee();
+      }
+    },
     bindSigned(finalized: Psbt) {
       check();
       if (unsignedTransactionHex(finalized) !== unsigned)
@@ -308,6 +345,7 @@ export async function prepareUtxoSignedBinding(
     assertCurrent: () => void;
     assertP2MRPaymentActive?: (genesisHash: string) => Promise<void>;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
+    fetchPreviousTransactions?: RawTransactionBatchFetcher;
     onFundingProgress?: (completed: number, total: number) => void;
     ownsPaymentScript?: (script: Uint8Array, change?: boolean) => boolean;
     successor?: UtxoCompactOutput;
@@ -424,7 +462,8 @@ export async function prepareUtxoSignedBinding(
     undefined,
     (verified) => {
       parents = verified;
-    }
+    },
+    ports.fetchPreviousTransactions
   );
   check();
   const paymentChain = p2mrPaymentNetwork(scope.network);
@@ -511,6 +550,7 @@ export async function prepareUtxoSignedBinding(
     review,
     usesP2MRPayment: usesPayment,
     signsP2MRInputs: usesPaymentInput,
+    assertCompactFee: transactionBinding.assertCompactFee,
     rbf: inspectUtxoRbf(parsed.txInputs),
     // Only the trusted host's finalized SDK signing result can enter this seam.
     bindSigned(signed: PsbtData) {

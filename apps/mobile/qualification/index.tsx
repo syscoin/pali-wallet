@@ -318,11 +318,9 @@ function QualificationApp() {
         });
         const { createNativeSentryPublicKeyDeriver } = await import('../src/crypto/sentryPublicKey.native');
         const { qualifyNativeSentryClassical, SENTRY_CLASSICAL_CHECK } = await import('./native-sentry-classical.ts');
-        const { qualifyNativeSentryShake, SENTRY_SHAKE_CHECK } = await import('./native-sentry-shake.ts');
         const sentryDerive = createNativeSentryPublicKeyDeriver();
         await check(SENTRY_CLASSICAL_CHECK, () => qualifyNativeSentryClassical(
           qualificationLifetime.signal, () => sentryBlindingCalls, sentryDerive));
-        await check(SENTRY_SHAKE_CHECK, () => qualifyNativeSentryShake(qualificationLifetime.signal, sentryDerive));
         const { qualifyNativeSentryApprovals, SENTRY_APPROVAL_CHECK } = await import('./native-sentry-approvals.ts');
         const { createNativeSentryCryptoExecutor } = await import('../src/crypto/sentryCrypto.native');
         const executeSentry = createNativeSentryCryptoExecutor();

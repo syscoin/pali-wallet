@@ -2,6 +2,7 @@ import { sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
 import { Transaction } from 'bitcoinjs-lib';
 import { Buffer } from 'buffer';
 
+import { createOwnedUtxoBlockbookRead } from './utxoBlockbookReads';
 import {
   createCompactDiscovery,
   completePaymentHistoryForSweep,
@@ -666,6 +667,86 @@ it('reads each verified parent once per discovery, warm refresh and cold replay'
   }
   expect(derive).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  { paced: false, expected: [0, 0] },
+  { paced: true, expected: [14000, 21000] },
+])(
+  'overlaps live UTXO views only on an unpaced origin (paced=$paced)',
+  async ({ paced, expected }) => {
+    jest.useFakeTimers();
+    try {
+      const url = paced
+        ? 'https://paced-discovery.invalid'
+        : 'https://fast-discovery.invalid';
+      const xpub = [
+        'p2mrw1',
+        genesis,
+        '0',
+        '0',
+        '3'.repeat(64),
+        '4'.repeat(64),
+      ].join(':');
+      const f = fixture(url);
+      const { tx, output } = transaction(112);
+      f.history.set('/api/v2/xpub/' + encodeURIComponent(xpub), [output.txid]);
+      f.detail(tx);
+      f.unspent(output);
+      const tip = {
+        blockbook: { inSync: true, bestHeight: 15 },
+        backend: {
+          chain: 'test',
+          blocks: 15,
+          bestBlockHash: hash,
+          p2mr: {
+            genesisHash: genesis,
+            nextBlockHeight: 16,
+            preparationActive: true,
+            shrincsPaymentActive: true,
+            paymentSignatureSuite: 'shrincs-sha256-v1',
+          },
+        },
+      };
+      const calls: number[] = [];
+      let throttle = paced;
+      const start = Date.now();
+      const fetch = jest.fn(async (source: string) => {
+        const path = source.slice(url.length);
+        // Learn the limit during the scan, after the reader was created.
+        if (throttle && path.startsWith('/api/v2/address/')) {
+          throttle = false;
+          return new Response(null, {
+            status: 429,
+            headers: { 'Retry-After': '7' },
+          });
+        }
+        if (path.startsWith('/api/v2/utxo/')) {
+          calls.push(Date.now() - start);
+          if (path === '/api/v2/utxo/' + output.address)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        const response = Response.json(
+          path === '/api/v2/' ? tip : await f.read(path)
+        );
+        Object.defineProperty(response, 'url', { value: source });
+        return response;
+      });
+      const reader = createOwnedUtxoBlockbookRead(
+        { kind: 'wallet', url, xpub, address: '', paymentNetwork: 'testnet' },
+        new AbortController().signal,
+        guard,
+        fetch
+      );
+      const pending = reader.discoverCompactOutputs(async () => output);
+      await jest.advanceTimersByTimeAsync(21_000);
+      expect(calls).toEqual(expected);
+      expect(await pending).toHaveLength(1);
+      expect(reader.successorBalance().confirmedUnits).toBe('50');
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);
 
 it('rotates cold alert paths and revalidates queued change while the tip advances', async () => {
   const f = durableFixture('cold-alert');

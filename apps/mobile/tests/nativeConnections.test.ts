@@ -1,3 +1,5 @@
+import { bridgeRecipient } from './fixtures/frameMessages.ts';
+import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
 import * as privateAuthentication from '../src/custody/privateAuthentication.ts';
 import { bindTestRequestAuthentication } from './fixtures/privateAuthentication.ts';
 import { SMART_ACCOUNT_MODULE_REQUEST_METHODS, type SmartAccountModuleRequest } from '../../../source/shared/smartAccountModuleRequest.ts';
@@ -63,7 +65,9 @@ const ADDRESS = '0x' + '11'.repeat(20),
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
   options: {
+    Controller?: typeof NativeConnectionsController;
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
     registered?: string;
     persistedRows?: ReadonlyMap<string, unknown>;
     walletReads?: boolean;
@@ -261,6 +265,7 @@ function fixture(
     });
   };
   const host: Omit<NativeConnectionHost, 'repository' | 'calls'> = {
+    nevmFrame: options.nevmFrame,
     ...(options.actualWalletReads ? { walletReads: options.actualWalletReads } : options.walletReads ? { walletReads: { async read(method: string, account: { id: string; address: string }, signal: AbortSignal, check: () => void) {
       check(); walletReadRequests.push({ method, accountId: account.id, address: account.address });
       await readWait; check(); if (signal.aborted) throw Error('CANCELLED');
@@ -562,6 +567,7 @@ function fixture(
         accounts: [options.utxo ? `${dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' })}:${UTXO_ADDRESSES.syscoin}` : `${evmChain}:${ADDRESS}`],
         chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame?.supportsBridge ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -599,6 +605,7 @@ function fixture(
       [options.utxo ? 'bip122' : 'eip155']: {
         chains: [options.utxo ? dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }) : evmChain],
         methods: [
+          ...(options.nevmFrame?.supportsBridge ? ['pali_getFrameAccount', 'pali_sendFrameTransaction'] : []),
           ...(options.capabilities ? ['wallet_getCapabilities'] : []),
           ...(options.moduleInventory ? ['wallet_getSmartAccountModules'] : []),
           ...(options.moduleChanges ? SMART_ACCOUNT_MODULE_REQUEST_METHODS : []),
@@ -649,7 +656,7 @@ function fixture(
     }
     return value;
   });
-  const controller = new NativeConnectionsController({
+  const controller = new (options.Controller ?? NativeConnectionsController)({
     bindAuthentication: (scope, check) => options.requestAuthentication ? privateAuthentication.bindNativePrivateAuthentication(scope, { assertCurrent: check, isPromptActive: () => promptActive }) : bindTestRequestAuthentication(scope, check),
     openExternalUrl: async url => { externalUrls.push(url); },
     async activateAccount(accountId, expectedRevision, guard) {
@@ -753,7 +760,7 @@ function fixture(
         approve: async (_proposal, namespaces, guard) => {
           guard();
           approved++;
-          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && [1, 57, 5700].includes(network.chainId) && !smart);
+          if (!options.utxo) assert.equal(namespaces.eip155!.methods.includes('personal_sign'), !!registered && !smart && (options.Controller ? !!options.nevmFrame?.supportsMessages : [1, 57, 5700].includes(network.chainId)));
           await approveWait;
           Object.assign(session, { namespaces });
           return session;
@@ -906,6 +913,11 @@ function fixture(
     session,
     proposal,
     repository: restoredRepository,
+    repeatAdmission(id:number) {
+      const request=wireAdmissions.get(id);
+      assert(request);
+      event({type:'request', request});
+    },
     event: (value: WalletConnectTransportEvent) => {
       if (value.type === 'request') wireAdmissions.set(value.request.id, value.request);
       else if (value.type === 'request-expired') wireAdmissions.delete(value.id);
@@ -1931,6 +1943,7 @@ for (const retirement of [
 async function connectedFixture(
   options: {
     requestAuthentication?: boolean;
+    nevmFrame?: NativeConnectionHost['nevmFrame'];
     registered?: string;
     walletReads?: boolean;
     actualWalletReads?: NativeConnectionHost['walletReads'];
@@ -2041,6 +2054,192 @@ async function messageRequest(
   await settle();
   return f.view.getSnapshot().signingReview;
 }
+const frameTarget = '0x' + '45'.repeat(20);
+const verifiedBridge = { validation: 'VALID', isScam: false } as const;
+function frameFixture(supportsMessages = false, supportsBridge = true) {
+  const opened: string[] = [], confirmed: string[] = [], closed: string[] = [];
+  const hash = '0x' + 'AB'.repeat(32);
+  const account = { chainId: '0x39', sender: '0x' + 'ab'.repeat(20) };
+  const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+    supportsMessages, supportsBridge,
+    available: (origin, method) => origin === ORIGIN && (method === 'personal_sign' || method==='eth_signTypedData_v4' ? supportsMessages : supportsBridge),
+    async prepare({ request, approval, authentication, accountId, networkId, origin, checkDocument, onBroadcast }) {
+      privateAuthentication.assertNativePrivateAuthentication(authentication);
+      approval.assertCurrent();
+      await checkDocument();
+      assert.equal(accountId, 'hd:60:0');
+      assert.equal(networkId, 'syscoin-nevm');
+      assert.equal(origin, ORIGIN);
+      const send = request.method === 'pali_sendFrameTransaction';
+      opened.push(request.method);
+      return {
+        view: { title: 'NEVM Frame', description: 'Review', rows: [{ label: 'Sender', value: account.sender }], button: send ? 'Pay fee and authorize' : 'Share Frame address' },
+        async confirm() {
+          approval.assertCurrent();
+          await checkDocument();
+          confirmed.push(request.method);
+          if (send) onBroadcast(hash);
+          return send ? hash : account;
+        },
+        close() { closed.push(request.method); },
+      };
+    },
+  };
+  return { nevmFrame, opened, confirmed, closed, hash, account };
+}
+
+test('message-only WalletConnect grants do not authorize Frame disclosures or transactions', async () => {
+  const frame = frameFixture(true, false);
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    const methods = f.session.namespaces.eip155!.methods;
+    for(const method of ['pali_getFrameAccount','pali_sendFrameTransaction','pali_signFrameMessage'])
+      assert(!methods.includes(method));
+    assert.equal(await messageRequest(f,'pali_signFrameMessage',[],91,verifiedBridge),null);
+    assert.deepEqual(frame.opened,[]);
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+test('the Bridge Frame-only proposal grants just its two methods on the active HD account', async () => {
+  const f = fixture({ ...frameFixture(), registered: 'syscoin-nevm', secondAccount: true });
+  const methods = ['pali_getFrameAccount', 'pali_sendFrameTransaction'];
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge,
+      requiredNamespaces: { eip155: { chains: ['eip155:57'], methods, events: ['chainChanged', 'accountsChanged'] } },
+      optionalNamespaces: {} } });
+    const view = f.view.getSnapshot();
+    assert.deepEqual(view.proposals[0]?.methodsByAccount, [
+      { accountId: 'hd:60:0', methods, canApprove: true },
+      { accountId: 'hd:60:1', methods: [], canApprove: false },
+    ]);
+    await assert.rejects(f.view.approve(3, 'hd:60:1', 'syscoin-nevm', view.revision));
+    assert.equal(f.signatures.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const method of ['pali_getFrameAccount', 'pali_sendFrameTransaction']) test(method + ' requires a separate verified Frame preview and approval', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    assert(f.session.namespaces.eip155!.methods.includes(method));
+    const params = method === 'pali_getFrameAccount' ? [] : [{ action: 'authorize', from: frame.account.sender, to: frameTarget }];
+    const first = await messageRequest(f, method, params, 41, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    assert.equal(first.frame, null);
+    assert.deepEqual(frame.opened, []);
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview;
+    assert(review?.kind === 'nevm-frame' && review.frame);
+    assert.equal(review.frame.rows[0]?.value, frame.account.sender);
+    assert.deepEqual(frame.opened, [method]);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(f.responses, []);
+    await assert.rejects(f.view.approveRequest(first.id, first.revision, false));
+    assert.deepEqual(frame.confirmed, []);
+    await f.view.approveRequest(review.id, f.view.getSnapshot().revision, false);
+    assert.deepEqual(frame.confirmed, [method]);
+    assert.deepEqual(frame.closed, [method]);
+    assert.deepEqual(f.responses, [{ id: 41, result: { result: method === 'pali_sendFrameTransaction' ? frame.hash : frame.account } }]);
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+  } finally { await f.controller.dispose(); }
+});
+
+for (const cause of ['paused', 'unknown origin', 'hardware', 'invalid event', 'stale pending', 'locked', 'blocked', 'blocked target', 'wrong account', 'wrong chain', 'expired'] as const)
+  test('Frame requests fail closed on ' + cause, async () => {
+    const frame = frameFixture();
+    const f = await connectedFixture({ nevmFrame: cause === 'paused' ? undefined : frame.nevmFrame,
+      registered: 'syscoin-nevm', verification: cause === 'unknown origin' ? UNKNOWN : verifiedBridge,
+      ...(cause === 'hardware' && { hardware: 'Ledger' as const, accountId: 'ledger:60:0' }) });
+    try {
+      const method = 'pali_sendFrameTransaction';
+      const enabled = !['paused', 'unknown origin', 'hardware'].includes(cause);
+      assert.equal(f.session.namespaces.eip155!.methods.includes(method), enabled);
+      const preview = await messageRequest(f, method, [{ action: 'deposit', to: frameTarget }], 42, cause === 'invalid event' ? UNKNOWN : verifiedBridge);
+      if (enabled && cause !== 'invalid event') {
+        assert(preview?.kind === 'nevm-frame');
+        await f.view.approveRequest(preview.id, preview.revision, false);
+        assert.deepEqual(frame.opened, [method]);
+        if (cause === 'blocked') f.blockSite();
+        if (cause === 'blocked target') f.blockAddress();
+        if (cause === 'wrong account') f.selectDisplayAccount('hd:60:1');
+        if (cause === 'locked') f.lock();
+        if (cause === 'wrong chain') f.selectChain(5700);
+        if (cause === 'stale pending') f.setPendingOverride('method');
+        if (cause === 'expired') f.event({ type: 'request-expired', id: 42 });
+        const current = f.view.getSnapshot().signingReview;
+        if (current) {
+          await f.view.approveRequest(current.id, current.revision, false);
+          assert(f.view.getSnapshot().signingReview?.error);
+        }
+        assert.deepEqual(frame.closed, [method]);
+      } else {
+        assert.equal(preview, null);
+        assert.deepEqual(frame.opened, []);
+      }
+      assert.deepEqual(frame.confirmed, []);
+      assert.equal(f.signatures.length + f.transactions.length + f.preparedTransactions.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+
+test('Frame mobile review shows the prepared sender and closes on focus loss without consenting', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  const handlers = new Map<string, () => void>();
+  const host = screenFixture(new URL('../src/screens/NativeNevmFrameReview.tsx', import.meta.url), 'NativeNevmFrameReviewScreen', {
+    'react-native': { View: 'View', StyleSheet: { create: (value: unknown) => value },
+      AppState: { currentState: 'active', addEventListener(name: string, fn: () => void) {
+        handlers.set(name, fn); return { remove: () => handlers.delete(name) };
+      } },
+      BackHandler: { addEventListener: () => ({ remove() {} }) } },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '../ui': { ...Object.fromEntries(['Button', 'Card', 'Header', 'Notice', 'Screen', 'Text'].map(name => [name, name])), colors: {} },
+    './DappSiteStatus': { DappSiteStatus: 'DappSiteStatus' },
+    './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption },
+  });
+  const render = () => screenElements(host.render({ controller: f.view, review: f.view.getSnapshot().signingReview }));
+  try {
+    await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'authorize', to: frameTarget }], 44, verifiedBridge);
+    const preview = render();
+    assert(!preview.some(entry => entry.props.title === 'Pay fee and authorize'));
+    preview.find(entry => entry.props.title === 'Review transaction')!.props.onPress();
+    await settle();
+    const approving = render();
+    const text = approving.filter(entry => entry.type === 'Text').flatMap(entry => entry.children);
+    assert(text.includes(frame.account.sender) && text.includes(ORIGIN) && text.includes('Sender'));
+    const button = approving.find(entry => entry.props.title === 'Pay fee and authorize');
+    assert(button && !button.props.disabled);
+    handlers.get('blur')!();
+    button.props.onPress();
+    await settle();
+    assert.equal(f.view.getSnapshot().signingReview, null);
+    assert.deepEqual(frame.confirmed, []);
+    assert.deepEqual(frame.closed, ['pali_sendFrameTransaction']);
+  } finally { host.close(); await f.controller.dispose(); }
+});
+
+test('Frame broadcast with lost WalletConnect handoff cannot be replayed or declined as unsent', async () => {
+  const frame = frameFixture();
+  const f = await connectedFixture({ ...frame, registered: 'syscoin-nevm', verification: verifiedBridge });
+  try {
+    const first = await messageRequest(f, 'pali_sendFrameTransaction', [{ action: 'relay', to: frameTarget }], 43, verifiedBridge);
+    assert(first?.kind === 'nevm-frame');
+    await f.view.approveRequest(first.id, first.revision, false);
+    const review = f.view.getSnapshot().signingReview!;
+    f.failBeforeDispatch();
+    await assert.rejects(f.view.approveRequest(review.id, review.revision, false));
+    const result = f.view.getSnapshot().signingReview;
+    assert(result?.kind === 'nevm-frame' && result.broadcastHash === frame.hash && result.error === 'DELIVERY_UNCERTAIN');
+    await assert.rejects(f.view.approveRequest(result.id, result.revision, false));
+    await f.view.rejectRequest(result.id);
+    assert.equal(frame.confirmed.length, 1);
+    assert.deepEqual(f.responses, []);
+  } finally { await f.controller.dispose(); }
+});
+
 async function syscoinRequest(f: ReturnType<typeof fixture>, method: string, params: unknown = [], id = 10) {
   f.event({ type: 'request', request: { freshness: 'fresh', id, session: f.session, method, params, chainId: dappCaipChain({ ...getUtxoNetwork('syscoin'), kind: 'syscoin' }), expiresAt: Date.now() + 300000, verification: UNKNOWN } });
   await settle();
@@ -3674,6 +3873,30 @@ test('an acknowledgment failure after dispatch reports uncertainty without retry
   }
 });
 
+test('reject frees the next review after handoff while the relay is slow', async () => {
+  const f = await connectedFixture();
+  let release!: () => void;
+  try {
+    const first = await messageRequest(f);
+    assert.ok(first);
+    f.setDispatchWait(new Promise<void>(resolve => { release = resolve; }));
+    let retired = false;
+    const rejection = f.view.rejectRequest(first.id).then(() => { retired = true; });
+    await settle();
+    assert.equal(f.handedOff.length, 1);
+    assert.equal(f.responses.length, 0);
+    assert.equal(retired, true);
+    const next = await messageRequest(f, 'eth_decrypt', ['0xab', ADDRESS], 11);
+    assert.ok(next);
+    assert.equal(next.method, 'eth_decrypt');
+    release();
+    await rejection;
+    await settle();
+    assert.equal(f.responses.length, 1);
+    assert.equal(f.view.getSnapshot().signingReview?.id, next.id);
+  } finally { release?.(); await f.controller.dispose(); }
+});
+
 test('a queued decryption waits while the displayed response is still being delivered', async () => {
   const f = await connectedFixture();
   let release!: () => void;
@@ -4339,14 +4562,15 @@ test('same-account request is a read-only public projection and another account 
     assert.equal(review.selectedAccountId, 'hd:60:0'); assert.equal(f.preparedAccountUpdates.length, 0);
   } finally { await f.controller.dispose(); }
 });
-for (const boundary of ['reject', 'lock', 'expiry', 'network'] as const) test(`account selection ${boundary} cannot perform a later switch`, async () => {
+for (const boundary of ['reject', 'lock', 'expiry', 'network'] as const) test(`account selection ${boundary} cannot perform a later switch`, async (t) => {
+  if (boundary === 'expiry') t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true });
   try {
     const review = await accountChangeRequest(f, [], boundary === 'expiry' ? Date.now() + 30 : undefined); assert(review);
     f.view.selectConnectionAccount(review.id, 'hd:60:1', review.revision);
     if (boundary === 'reject') await f.view.rejectAccountChange(review.id);
     if (boundary === 'lock') f.lock();
-    if (boundary === 'expiry') await new Promise(resolve => setTimeout(resolve, 40));
+    if (boundary === 'expiry') t.mock.timers.tick(30);
     if (boundary === 'network') f.selectChain(10);
     await settle();
     await assert.rejects(f.view.approveAccountChange(review.id, f.view.getSnapshot().revision));
@@ -4440,7 +4664,8 @@ test('an old connection without the new method never gains account-switch author
   } finally { await f.controller.dispose(); }
 });
 
-for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) test(`account switch ${stage} cannot retain either account grant`, async () => {
+for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) test(`account switch ${stage} cannot retain either account grant`, async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true, walletReads: true }), held = Promise.withResolvers<void>();
   try {
     const review = await accountChangeRequest(f, [], Date.now() + 80); assert(review);
@@ -4456,7 +4681,7 @@ for (const stage of ['ack-cancel', 'write-expiry', 'response-expiry'] as const) 
       f.event({ type: 'request', request: { freshness: 'fresh', id: 918, session, method: 'wallet_getBalance', chainId: 'eip155:1', params: [], expiresAt: Date.now() + 60000, verification: UNKNOWN } });
       await settle(); assert.equal(f.walletReadRequests.length, 0, 'The changing topic cannot perform wallet reads');
       f.lock();
-    } else await new Promise(resolve => setTimeout(resolve, 95));
+    } else t.mock.timers.tick(80);
     held.resolve(); await rejected; await settle();
     assert.equal(f.view.getSnapshot().sessions.length, 0);
     assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN], undefined);
@@ -4504,14 +4729,18 @@ test('failed account-switch cleanup quarantines retry until the controller is re
 });
 
 
-test('an unresponsive account-change response cannot keep the request drain alive after expiry', { timeout: 2000 }, async () => {
+test('an unresponsive account-change response cannot keep the request drain alive after expiry', { timeout: 2000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const f = await connectedFixture({ accountSwitch: true, secondAccount: true });
   try {
     const review = await accountChangeRequest(f, [], Date.now() + 60); assert(review);
     f.view.selectConnectionAccount(review.id, 'hd:60:1', review.revision);
     const chosen = f.view.getSnapshot().accountChangeReview!;
     f.setResponseWait(new Promise<void>(() => {}));
-    await assert.rejects(f.view.approveAccountChange(chosen.id, chosen.revision));
+    const rejected = assert.rejects(f.view.approveAccountChange(chosen.id, chosen.revision));
+    await settle();
+    t.mock.timers.tick(60);
+    await rejected;
     assert.equal(f.view.getSnapshot().sessions.length, 0);
     assert.equal((await f.repository).permissions(f.session.binding).read().dapps[ORIGIN], undefined);
     await f.controller.dispose();
@@ -4857,6 +5086,27 @@ test('a dapp transaction cannot choose a different signer or chain', async () =>
   } finally { await f.controller.dispose(); }
 });
 
+for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4'] as const) {
+  test(`${method} requires exact bytes4 before opening a mobile review`, async () => {
+    const f = await connectedFixture({ registered: 'ethereum' });
+    const payload = (tag: string) => ({
+      ...typedMessage,
+      types: { ...typedMessage.types, Note: [{ name: 'tag', type: 'bytes4' }] },
+      message: { tag },
+    });
+    try {
+      for (const [id, tag] of ['0x1234', '0X12345678'].entries()) {
+        const invalid = await messageRequest(f, method, [ADDRESS, JSON.stringify(payload(tag))], id + 10);
+        assert.equal(invalid, null);
+        assert.deepEqual(f.responses.at(-1), { id: id + 10, result: { error: { code: -32602, message: 'Invalid signing request' } } });
+      }
+      const valid = await messageRequest(f, method, [ADDRESS, payload('0xaBcD1234')], 12);
+      assert.ok(valid?.kind === 'message');
+      assert.equal(valid.method, method);
+      assert.equal(f.signatures.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+}
 
 for (const method of ['personal_sign', 'eth_signTypedData_v4'] as const) {
   test(`a connected Ethereum site needs a fresh review for ${method}`, async () => {
@@ -4886,3 +5136,127 @@ test('a retired Smart Account has no Ethereum signing methods even on the regist
     assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
   } finally { await f.controller.dispose(); }
 });
+
+for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
+  test(registered + ' binds the reviewed Frame sender to the WalletConnect namespace before allowing one call', async () => {
+    const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+    const Controller = await frameSiteController();
+    const sender = '0x' + '63'.repeat(20);
+    const hash = '0x' + '72'.repeat(32);
+    const cid = Number(getNativeNetwork(registered).chainId);
+    const chain = 'eip155:' + cid;
+    const opened:string[] = [], signed:string[] = [];
+    const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+      supportsMessages:true, supportsBridge:false,
+      available: origin => origin === ORIGIN,
+      async prepare({ request, origin, approval, onBroadcast, authentication, checkDocument }) {
+        privateAuthentication.assertNativePrivateAuthentication(authentication);
+        assert.equal(origin,ORIGIN);
+        approval.assertCurrent();
+        await checkDocument();
+        opened.push(request.method);
+        if ('sender' in request) assert.equal(request.sender, sender);
+        return {
+          view:{ title:'Review', description:'Frame', rows:[{label:'Sender',value:sender}], button:'Approve' },
+          close() {},
+          async confirm() {
+            await checkDocument();
+            approval.assertCurrent();
+            if (request.method === 'eth_requestAccounts') return sender;
+            signed.push(request.method);
+            if(request.method==='eth_sendTransaction') onBroadcast(hash);
+            return hash;
+          },
+        };
+      },
+    };
+    const f = fixture({ Controller, registered, nevmFrame, capabilities:true, batch:true });
+    try {
+      await settle();
+      await f.view.pair('wc:fixture');
+      f.event({ type:'proposal', proposal:{...f.proposal,verification:verifiedBridge} });
+      const choose = () => f.view.approve(3,'hd:60:0',registered,f.view.getSnapshot().revision);
+      const projection = () => f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!;
+      assert.equal(projection().frameSender,null);
+      assert(projection().methods.includes('eth_sendTransaction'));
+      assert(projection().methods.includes('personal_sign'));
+      assert(!projection().methods.includes('eth_sign'));
+      assert(!projection().methods.includes('wallet_sendCalls'));
+      await choose();
+      assert.equal(projection().frameSender,sender);
+      assert.equal(f.approved(),0);
+      await choose();
+      assert.equal(f.approved(),1);
+      assert.deepEqual(f.session.namespaces.eip155!.accounts,[chain+':'+sender]);
+      assert.equal(f.view.getSnapshot().sessions[0]!.address,sender);
+      await messageRequest(f,'eth_accounts',[],50,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:50,result:{result:[sender]}});
+      const chainId = '0x'+cid.toString(16);
+      await messageRequest(f,'wallet_getCapabilities',[sender,[chainId]],51,verifiedBridge);
+      assert.deepEqual(f.responses.at(-1),{id:51,result:{result:{[chainId]:{paliFrame:{type:'0x6',supported:true}}}}});
+      const tx = {from:sender,to:frameTarget,value:'0x2',chainId};
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[{...tx,from:ADDRESS}],52,verifiedBridge),null);
+      assert.equal(await messageRequest(f,'eth_sendTransaction',[tx],53,UNKNOWN),null);
+      const first = await messageRequest(f,'eth_sendTransaction',[tx],54,verifiedBridge);
+      assert(first?.kind === 'nevm-frame' && !first.frame);
+      assert.equal(first.address,sender);
+      await f.view.approveRequest(first.id, first.revision, false);
+      const ready = f.view.getSnapshot().signingReview;
+      assert(ready?.kind === 'nevm-frame' && ready.frame);
+      assert.deepEqual(signed,[]);
+      assert.deepEqual(opened,['eth_requestAccounts','eth_sendTransaction']);
+      await f.view.approveRequest(ready.id,ready.revision,false);
+      assert.deepEqual(signed,['eth_sendTransaction']);
+      assert.deepEqual(f.responses.at(-1),{id:54,result:{result:hash}});
+      const text = ['reported.example wants you to sign in with your Ethereum account:',sender,'','Sign in to my bridge.','',
+        'URI: '+ORIGIN,'Version: 1','Chain ID: '+cid,'Nonce: ABCDEFGH1234','Issued At: '+new Date().toISOString()].join('\n');
+      assert.equal(await messageRequest(f,'personal_sign',[text,ADDRESS],55,verifiedBridge),null);
+      assert.equal(await messageRequest(f,'personal_sign',[text,sender],56,UNKNOWN),null);
+      assert.equal(await messageRequest(f,'personal_sign',['not a login',sender],57,verifiedBridge),null);
+      const login=await messageRequest(f,'personal_sign',[text,sender],58,verifiedBridge);
+      assert(login?.kind==='nevm-frame' && !login.frame,JSON.stringify([login?.kind,f.responses.at(-1)]));
+      await f.view.approveRequest(login.id,login.revision,false);
+      const review=f.view.getSnapshot().signingReview;
+      assert(review?.kind==='nevm-frame' && review.frame);
+      assert.deepEqual(signed,['eth_sendTransaction']);
+      await f.view.approveRequest(review.id,review.revision,false);
+      assert.deepEqual(signed,['eth_sendTransaction','personal_sign']);
+      assert.deepEqual(f.responses.at(-1),{id:58,result:{result:hash}});
+      const genesis='0x'+(cid===5757?'23':'13').repeat(32);
+      const recipient=bridgeRecipient(ORIGIN,sender,cid,genesis);
+      const method='eth_signTypedData_v4';
+      const params=[sender,JSON.stringify(recipient)];
+      assert.equal(await messageRequest(f,method,[ADDRESS,params[1]],59,verifiedBridge),null);
+      assert.equal(await messageRequest(f,method,params,60,UNKNOWN),null);
+      const pre=await messageRequest(f,method,params,61,verifiedBridge);
+      assert(pre?.kind==='nevm-frame' && !pre.frame);
+      await f.view.approveRequest(pre.id,pre.revision,false);
+      const displayed=f.view.getSnapshot().signingReview;
+      assert(displayed?.kind==='nevm-frame' && displayed.frame);
+      await f.view.rejectRequest(displayed.id);
+      assert.deepEqual(signed,['eth_sendTransaction','personal_sign']);
+      const receipt=await messageRequest(f,method,params,62,verifiedBridge);
+      assert(receipt?.kind==='nevm-frame' && !receipt.frame);
+      await f.view.approveRequest(receipt.id,receipt.revision,false);
+      const confirmation=f.view.getSnapshot().signingReview;
+      assert(confirmation?.kind==='nevm-frame' && confirmation.frame);
+      // The transport retains the original immutable request for a redelivery.
+      f.repeatAdmission(62);
+      await settle();
+      await f.view.approveRequest(confirmation.id,confirmation.revision,false);
+      assert.deepEqual(signed,['eth_sendTransaction','personal_sign','eth_signTypedData_v4']);
+      assert.deepEqual(f.responses.at(-1),{id:62,result:{result:hash}});
+      // A new admission using an old ID cannot inherit that approval.
+      const next=await messageRequest(f,method,params,63,verifiedBridge);
+      assert(next?.kind==='nevm-frame');
+      await f.view.approveRequest(next.id,next.revision,false);
+      const pending=f.view.getSnapshot().signingReview;
+      assert(pending?.kind==='nevm-frame' && pending.frame);
+      await messageRequest(f,method,[sender,'{}'],63,verifiedBridge);
+      const active=f.view.getSnapshot().signingReview;
+      if (active) await f.view.approveRequest(active.id,active.revision,false).catch(()=>undefined);
+      assert.equal(signed.length,3);
+      assert.equal(f.signatures.length+f.preparedTransactions.length,0);
+    } finally {await f.controller.dispose();}
+  });
+}

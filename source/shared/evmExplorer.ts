@@ -15,16 +15,19 @@ export function buildAccountHistoryUrl(
   url.searchParams.set('action', action);
   url.searchParams.set('address', address);
   // Ask the zkSYS index for log-only participants in the same paginated read.
-  if (
+  const frameNetwork =
     action === 'txlist' &&
-    EVM_NETWORK_DEFINITIONS.some(
+    EVM_NETWORK_DEFINITIONS.find(
       ({ network }) =>
         (network.chainId === CHAIN_IDS.ZKSYS_MAINNET ||
           network.chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET) &&
         network.apiUrl === apiUrl
-    )
-  )
+    );
+  if (frameNetwork) {
     url.searchParams.set('frame_transfers', '1');
+    if (frameNetwork.network.chainId === CHAIN_IDS.ZKSYS_MAINNET)
+      url.searchParams.set('frame_candidates', '1');
+  }
   if (action !== 'pendingtxlist') url.searchParams.set('sort', 'desc');
   if (page !== undefined) {
     url.searchParams.set('page', String(page));

@@ -233,6 +233,7 @@ test('BLS management links the node and preserves operator authorization through
         await wallet!.ensureOnHome();
         await wallet!.gotoRoute('#/settings/sentry');
         await page.getByRole('button', { name: 'Import Sentry key' }).click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page
           .getByLabel('Key label')
           .fill('Synthetic management operator');
@@ -249,6 +250,7 @@ test('BLS management links the node and preserves operator authorization through
         ] as const) {
           await page.getByRole('button', { name: 'Import Sentry key' }).click();
           await page.getByLabel('Key role').selectOption(role);
+          await page.getByLabel('Key type').selectOption('secp256k1');
           await page.getByLabel('Key label').fill(`Synthetic ${role}`);
           await page
             .getByLabel('Sentry private key (hex or WIF)')

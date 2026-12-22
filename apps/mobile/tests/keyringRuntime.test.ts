@@ -3614,7 +3614,7 @@ for (const variant of ['exact', 'MAX', 'replacement', 'changed-replacement', 'fi
     let result: unknown;
     if (route === '/api/v2/') result = metadata(network);
     else if (route === '/api/v2/block-index/0') result = { blockHash: network.genesisHash };
-    else if (route === '/api/v2/estimatefee/1') result = { result: '0.00001024' };
+    else if (route === '/api/v2/estimatefee/1') result = { result: '0.00001000' };
     else if (route.startsWith('/api/v2/xpub/')) result = { tokens: [] };
     else if (route.startsWith('/api/v2/utxo/')) result = [{ txid: previous.getId(), vout: 0, value: '100000', address, confirmations: 10, path: "m/84'/57'/0'/0/0" }];
     else if (route === '/api/v2/tx/' + previous.getId()) result = { hex: previous.toHex() };

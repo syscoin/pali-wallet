@@ -74,6 +74,7 @@ export interface IDecodedTransaction {
     };
     txtype?: string;
   };
+  sysxConversionSatoshis?: string;
   txid?: string;
   version?: number;
   vin?: Array<{
@@ -111,6 +112,7 @@ interface ISyscoinTransactionDetailsProps {
   onReviewStateChange?: (reviewError: string | null) => void;
   psbt?: string;
   reviewOnly?: boolean;
+  showRequestedRate?: boolean;
   showTechnicalDetails?: boolean;
   showTransactionOptions?: boolean;
   transaction?: any;
@@ -244,6 +246,7 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   psbt,
   transaction,
   reviewOnly = false,
+  showRequestedRate = false,
   showTechnicalDetails = true,
   showTransactionOptions = false,
   onReviewStateChange,
@@ -412,6 +415,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
   }
 
   if (!decodedTx) return null;
+  const conversion =
+    decodedTx.sysxConversionSatoshis &&
+    formatSyscoinValue(decodedTx.sysxConversionSatoshis);
   const isToken = decodedTx?.syscoin?.allocations?.assets?.length > 0;
   // The parent check permits one verified asset per input. Use that same
   // amount in both views, independent of optional PSBT display hints.
@@ -495,7 +501,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
           {transaction.feeRate && (
             <div className="flex justify-between items-center">
               <Typography.Text className="text-brand-gray200 text-xs">
-                {t('transactions.feeRateLabel')}
+                {showRequestedRate
+                  ? t('send.requestedFeeRate')
+                  : t('transactions.feeRateLabel')}
               </Typography.Text>
               <Typography.Text className="text-white text-xs">
                 {transaction.feeRate.toFixed(8)}{' '}
@@ -557,10 +565,14 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
         {decodedTx.syscoin?.txtype && (
           <div className="flex justify-between items-center gap-2">
             <Typography.Text className="text-brand-gray200 text-xs sm:text-sm flex-shrink-0">
-              {t('components.type')}
+              {conversion
+                ? t('transactions.sysxConversion')
+                : t('components.type')}
             </Typography.Text>
             <Typography.Text className="text-white text-xs sm:text-sm font-medium text-right">
-              {decodedTx.sentry
+              {conversion
+                ? `${conversion} ${activeNetwork.currency.toUpperCase()} → ${conversion} SYSX`
+                : decodedTx.sentry
                 ? t('sentry.feeType')
                 : translateTransactionType(
                     getTransactionTypeText(decodedTx.syscoin.txtype),
@@ -849,7 +861,9 @@ const SyscoinTransactionDetailsFromPSBTComponent: React.FC<
                           >
                             <div className="flex justify-between items-center gap-3">
                               <Typography.Text className="text-brand-gray200 text-xs sm:text-sm">
-                                {row.isBurn
+                                {conversion
+                                  ? t('transactions.sysxOutputTotal')
+                                  : row.isBurn
                                   ? t('transactions.burnAmount')
                                   : t('send.amount')}
                                 :
@@ -1236,6 +1250,8 @@ export const SyscoinTransactionDetailsFromPSBT = React.memo(
     prevProps.psbt === nextProps.psbt &&
     prevProps.transaction?.psbt === nextProps.transaction?.psbt &&
     prevProps.reviewOnly === nextProps.reviewOnly &&
+    prevProps.showRequestedRate === nextProps.showRequestedRate &&
+    prevProps.transaction?.feeRate === nextProps.transaction?.feeRate &&
     prevProps.showTechnicalDetails === nextProps.showTechnicalDetails &&
     prevProps.showTransactionOptions === nextProps.showTransactionOptions &&
     prevProps.onReviewStateChange === nextProps.onReviewStateChange

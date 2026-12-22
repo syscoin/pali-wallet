@@ -142,6 +142,9 @@ const handleResponseEvent = async (
 interface IPopupRequest {
   data?: object;
   eventName: string;
+  frame?: ReturnType<
+    typeof import('../../handlers/nevmFrameApproval').captureFrameApproval
+  >;
   host: string;
   route: MethodRoute;
   sender?: chrome.runtime.MessageSender;
@@ -187,7 +190,7 @@ export const popupPromise = async (request: IPopupRequest) => {
 };
 
 const openApprovalPopup = async (
-  { data, eventName, host, route, signal, sender }: IPopupRequest,
+  { data, eventName, host, route, signal, sender, frame }: IPopupRequest,
   messageSignApproval?: ReturnType<typeof captureDappAccountApproval>,
   encryptionSdk?: DappEncryptionSdk
 ) => {
@@ -253,7 +256,7 @@ const openApprovalPopup = async (
       ? executionMethods
       : undefined;
   const tracksTransactionDocument = Boolean(
-    evmContext || utxoReview || smartMethods
+    evmContext || utxoReview || smartMethods || frame
   );
 
   const wallet = getController().wallet;
@@ -270,6 +273,7 @@ const openApprovalPopup = async (
   let approvalClientId: string | null = null;
   let approvalDocumentId: string | null = null;
   let approvalTabId: number | undefined;
+  let frameDocument: TransactionApprovalDocument | undefined;
   let submissionStarted = false;
   let stopWatchingSubmission: (() => void) | undefined;
   let unbindApprovalDocument: (() => void) | undefined;
@@ -329,7 +333,7 @@ const openApprovalPopup = async (
         source: { id: approvalDocumentId, url: url.href },
         reply,
       });
-      // Ready is synchronous. Only decline waits for the originating page check.
+      // Ready is synchronous. Decline and Frame reviews wait for a reply.
       return message.waitForReply === true;
     }
     if (
@@ -462,6 +466,7 @@ const openApprovalPopup = async (
           (route === MethodRoute.SendEthTx ||
             route === MethodRoute.SendCalls ||
             route === MethodRoute.SignTx ||
+            frame ||
             utxoReview) &&
           approvalDocumentId &&
           !stopWatchingSubmission
@@ -489,36 +494,38 @@ const openApprovalPopup = async (
                 throw transactionApprovalExpired();
             },
           };
-          stopWatchingSubmission = watchApprovalSubmission(
-            approvalDocumentId,
-            (possible) => {
-              submissionStarted = possible;
-            },
-            evmContext
-              ? {
-                  ...document,
-                  context: evmContext,
-                  batch: evmBatch,
-                  ...(route === MethodRoute.SendEthTx
-                    ? {
-                        originalNonce: (data as { tx?: { nonce?: unknown } }).tx
-                          ?.nonce,
-                      }
-                    : {}),
-                }
-              : undefined,
-            utxoReview ? { ...document, ...utxoReview } : undefined,
-            smartMethods
-              ? {
-                  ...document,
-                  methods: smartMethods,
-                  ...(evmContext?.account?.type ===
-                  KeyringAccountType.SmartAccount
-                    ? { allowInlinePayerBudget: true }
-                    : {}),
-                }
-              : undefined
-          );
+          if (frame) frameDocument = document;
+          else
+            stopWatchingSubmission = watchApprovalSubmission(
+              approvalDocumentId,
+              (possible) => {
+                submissionStarted = possible;
+              },
+              evmContext
+                ? {
+                    ...document,
+                    context: evmContext,
+                    batch: evmBatch,
+                    ...(route === MethodRoute.SendEthTx
+                      ? {
+                          originalNonce: (data as { tx?: { nonce?: unknown } })
+                            .tx?.nonce,
+                        }
+                      : {}),
+                  }
+                : undefined,
+              utxoReview ? { ...document, ...utxoReview } : undefined,
+              smartMethods
+                ? {
+                    ...document,
+                    methods: smartMethods,
+                    ...(evmContext?.account?.type ===
+                    KeyringAccountType.SmartAccount
+                      ? { allowInlinePayerBudget: true }
+                      : {}),
+                  }
+                : undefined
+            );
         }
         onClientBound?.();
       }
@@ -643,6 +650,52 @@ const openApprovalPopup = async (
         processingResponse
       )
         return;
+      // Only the bound popup can unlock and confirm. Neither a popup result
+      // nor page-supplied fields can substitute a hash for the worker's send.
+      if (route === MethodRoute.NevmFrame) {
+        const source = swEvent.source;
+        const url = readApprovalUrl(source?.url, approvalId);
+        const respond = approvalReply(swEvent);
+        if (
+          !frame ||
+          !frameDocument ||
+          !approvalClientId ||
+          !respond ||
+          source?.id !== approvalClientId ||
+          !url ||
+          !isApprovalRoute(url, route) ||
+          swEvent.data?.eventName !== eventName + '.' + host ||
+          swEvent.data?.approvalId !== approvalId
+        )
+          return;
+        void frame
+          .command(swEvent.data.command, frameDocument, () => {
+            submissionStarted = true;
+          })
+          .then((result) => {
+            if (resolved) return;
+            if ('view' in result) respond({ view: result.view });
+            else {
+              settle(result.value);
+              respond({ approved: true });
+            }
+          })
+          .catch(() => {
+            if (resolved) return;
+            settle(
+              undefined,
+              submissionStarted
+                ? cancellationError()
+                : cleanErrorStack(
+                    ethErrors.rpc.internal(
+                      'Frame review failed. Reopen the request.'
+                    )
+                  )
+            );
+            respond({ failed: true, uncertain: submissionStarted });
+          });
+        return;
+      }
       handleResponseEvent(
         swEvent,
         eventName,
