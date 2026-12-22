@@ -14,21 +14,27 @@ https://syscoin-test-dapp.vercel.app/
 
 ## Local test dapp
 
-If you need to test unpublished changes:
+Use Yarn 1.22.22 with the Node.js version in each repository’s `.nvmrc`. These examples use nvm. The test dapp needs `yarn setup` to run its required install scripts.
 
 ```bash
 git clone https://github.com/syscoin/test-dapp.git
 cd test-dapp
-yarn install
+nvm use
+yarn setup
 yarn start
 ```
 
+Leave the server running and open `http://localhost:9011`.
+
 ## Local Pali extension
+
+In a separate terminal, run the following commands.
 
 ```bash
 git clone https://github.com/syscoin/pali-wallet.git
-cd pali_wallet
-yarn install
+cd pali-wallet
+nvm use
+yarn install --frozen-lockfile
 yarn dev:chrome
 ```
 
