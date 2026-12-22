@@ -3,7 +3,7 @@ import { Wallet } from 'ethers';
 import { guardianWallets } from '../guardianWallet';
 import { APPROVAL_CLIENT_READY, APPROVAL_REGISTER } from 'utils/approvalClient';
 
-import { EthMethodHandler, WalletMethodHandler } from './method-handlers';
+import { EthMethodHandler } from './method-handlers';
 import { getMethodConfig } from './method-registry';
 
 const mockState = jest.fn(),
@@ -19,7 +19,8 @@ jest.mock('scripts/Background', () => ({
 jest.mock('scripts/Provider/EthProvider', () => ({ EthProvider: jest.fn() }));
 jest.mock('scripts/Provider/SysProvider', () => ({ SysProvider: jest.fn() }));
 jest.mock('../nevmFrame', () => ({
-  prepareFrame: (...args) => mockPrepare(...args),
+  prepareSite: (...args) => mockPrepare(...args),
+  prepareMessage: (...args) => mockPrepare(...args),
 }));
 jest.mock('./request-pipeline', () => ({
   requestCoordinator: { coordinatePopupRequest: (_context, open) => open() },
@@ -40,7 +41,7 @@ jest.mock('../../../../shared/guardianNetworkConfig', () => ({
   }),
 }));
 const host = 'https://bridge.invalid';
-const sendMethod = 'pali_sendFrameTransaction';
+const sendMethod = 'eth_sendTransaction';
 const hash = '0x' + '91'.repeat(32);
 const site = {
   tab: { id: 5 },
@@ -49,7 +50,9 @@ const site = {
   url: host + '/start',
   origin: host,
 };
-const params = [{ data: 'reviewed' }];
+const params = [
+  { from: '0x' + 'ba'.repeat(20), to: '0x' + 'cc'.repeat(20), data: '0xcafe' },
+];
 
 function setup(method = sendMethod, siteParams: unknown[] = params) {
   (crypto as any).randomUUID = jest
@@ -94,10 +97,7 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
     wallet,
     dapp: {
       get: () => grant,
-      getAccount: () =>
-        method === sendMethod
-          ? account
-          : { ...account, address: '0x' + 'ba'.repeat(20) },
+      getAccount: () => ({ ...account, address: '0x' + 'ba'.repeat(20) }),
     },
   });
   const close = jest.fn(),
@@ -131,10 +131,7 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
   };
   (self as any).removeEventListener = jest.fn();
   const open = (sender = site) =>
-    (method === 'personal_sign' || method === 'eth_signTypedData_v4'
-      ? new EthMethodHandler()
-      : new WalletMethodHandler()
-    ).handle({
+    new EthMethodHandler().handle({
       originalRequest: {
         host,
         method,
@@ -213,13 +210,15 @@ beforeEach(() => jest.clearAllMocks());
 it('only the registered popup can ask for a view and then submit its worker-held request', async () => {
   const f = setup();
   const { pending, send } = await f.begin();
-  expect(JSON.stringify(f.createPopup.mock.calls)).not.toContain('reviewed');
+  expect(JSON.stringify(f.createPopup.mock.calls)).not.toContain('0xcafe');
   const unlock = { kind: 'unlock', password: 'synthetic' };
   expect(await send(unlock, 'different-client')).toBeUndefined();
   expect(f.getSeed).not.toHaveBeenCalled();
   expect(await send(unlock)).toEqual({ view: { title: 'Frame review' } });
   expect(mockPrepare).toHaveBeenCalledWith(
-    expect.objectContaining({ params, method: sendMethod, origin: host })
+    expect.anything(),
+    expect.objectContaining({ origin: host }),
+    expect.objectContaining({ params, sender: params[0].from })
   );
   expect(f.confirm).not.toHaveBeenCalled();
   expect(await send({ kind: 'approve' })).toEqual({ approved: true });

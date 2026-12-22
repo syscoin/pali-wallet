@@ -2,6 +2,7 @@ import {
   AbiCoder,
   TypedDataEncoder,
   hashMessage,
+  formatUnits,
   keccak256,
   ZeroAddress,
   ZeroHash,
@@ -17,8 +18,13 @@ import { frameSiteNetwork, frameSiteOrigin } from '../shared/frameSite.ts';
 import {
   readFrameWeb3Message,
   receiverFields,
+  transferFields,
   type FrameWeb3Message,
 } from '../shared/frameWeb3.ts';
+import {
+  nevmFrameNetwork,
+  type NevmFrameNetwork,
+} from '../shared/nevmFrameNetwork.ts';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
 import { pairPrivateGuardianFrameRpc } from './eip8141PrivateRpc.mjs';
@@ -28,9 +34,9 @@ import { guardianDeployment } from './guardianDeployment.mjs';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import { guardianVerifier } from './guardianVerifier.ts';
 import { pairNevmWalletRpc } from './nevmFrame.mjs';
+import { checkBridgeRegistration } from './nevmFrameBridge.mjs';
 import type { NevmFrameReview } from './nevmFrameService.ts';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
-import type { NevmFrameNetwork } from '../shared/nevmFrameNetwork.ts';
 
 type Options = {
   address: string;
@@ -75,6 +81,12 @@ export function messageAuthorization(
 
 function typedDigest(input: FrameWeb3Message, origin: string) {
   if (input.purpose === 'siwe') return hashMessage(input.message);
+  if (input.purpose === 'transfer')
+    return TypedDataEncoder.hash(
+      { name: 'Syscoin Bridge', version: '1', chainId: input.chainId },
+      { BridgeTransfer: [...transferFields] },
+      input.fields
+    );
   return TypedDataEncoder.hash(
     { name: 'zkSYS Bridge', version: '1', chainId: input.chainId },
     { BridgeRecipient: receiverFields },
@@ -96,6 +108,43 @@ function web3Review(
   origin: string,
   state: Snapshot
 ): NevmFrameReview {
+  if (input.purpose === 'transfer') {
+    const f = input.fields;
+    const outbound = f.direction === 'sys-to-nevm';
+    return {
+      title: 'Create bridge transfer',
+      button: 'Sign request',
+      description:
+        'Register this transfer with Syscoin Bridge. No gas is charged. Sending funds requires separate approval.',
+      rows: [
+        { label: 'Requesting site', value: origin },
+        {
+          label: 'Network',
+          value:
+            input.chainId === 57
+              ? 'Syscoin NEVM · 57'
+              : 'Tanenbaum NEVM · 5700',
+        },
+        {
+          label: 'Direction',
+          value: outbound ? 'Syscoin → NEVM' : 'NEVM → Syscoin',
+        },
+        {
+          label: 'Amount',
+          value: formatUnits(f.amountBaseUnits, 8) + ' ' + f.sourceAsset,
+        },
+        { label: 'From', value: outbound ? f.utxoAddress : state.address },
+        { label: 'To', value: outbound ? state.address : f.utxoAddress },
+        { label: 'Transfer ID', value: f.transferId },
+        {
+          label: 'Expires',
+          value: new Date(Number(f.expiresAtMs)).toISOString(),
+        },
+        { label: 'Vault', value: f.vault },
+        { label: 'Relay', value: f.relay },
+      ],
+    };
+  }
   const signIn = input.purpose === 'siwe';
   return {
     title: signIn
@@ -148,6 +197,16 @@ export async function openWeb3FrameMessage(
     options.sender,
     target.genesis
   );
+  if (input.purpose === 'transfer') {
+    const bridge = nevmFrameNetwork(options.network, options.origin);
+    if (
+      !bridge ||
+      bridge.pins.chainId !== target.chainId ||
+      bridge.url !== target.url
+    )
+      throw Error('This bridge is unavailable on the selected network.');
+    checkBridgeRegistration(input.fields, bridge.pins);
+  }
   const review = await prepareMessage(options, input, target);
   return {
     ...review,

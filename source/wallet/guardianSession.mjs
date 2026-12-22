@@ -15,6 +15,7 @@ import { prepareGuardianDevice } from './guardianDevice.mjs';
 import { matchGuardianRequest, prepareGuardianRequest, guardianReleaseRecord } from './guardianRequest.mjs';
 import { encodeGuardianQr, createGuardianQrReader } from './guardianQr.mjs';
 import { pairGuardianRecovery, recoveryFor } from './guardianRecovery.mjs';
+import { recoveryOptions } from './guardianRecoveryState.mjs';
 import { packGuardian, unpackGuardian } from './guardianCustody.mjs';
 
 export { guardianToken };
@@ -664,8 +665,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       if (fresh.nonce !== state.nonce || fresh.commitment !== state.commitment ||
           fresh.recoveryState?.proposal !== state.recoveryState?.proposal ||
           Object.keys(state.guardian).some(key => fresh.guardian?.[key] !== state.guardian[key]) ||
-          details.newRotation !== fresh.rotation + 2n ||
-          (details.nextApproval !== ZeroHash && details.approvalRotation !== fresh.guardian.approvalRotation + 2n) ||
+          !recoveryOptions(fresh, details).draft ||
           (choice.id === 'paired' && (choice.stamp !== replacementState(summary, fresh) ||
             choice.pair.value.commitment !== details.nextApproval)))
         throw Error('Recovery changed. Review the new keys again.');

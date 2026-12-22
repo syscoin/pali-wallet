@@ -6,11 +6,6 @@ import {
 } from '../../../shared/frameSite';
 import { isFrameWeb3Message } from '../../../shared/frameWeb3';
 import {
-  hasNevmFrameNetwork,
-  isNevmFrameMethod,
-  nevmFrameNetwork,
-} from '../../../shared/nevmFrameNetwork';
-import {
   createDappSigningApproval,
   dappSigningApprovalExpired,
 } from '../../../wallet/dappSigningApproval';
@@ -27,7 +22,7 @@ import type { IEnhancedRequestContext } from '../controllers/message-handler/typ
 
 // Classic extension workers need to discover their packaged chunks at startup.
 const signer =
-  (hasFrameSiteNetworks || hasNevmFrameNetwork) &&
+  hasFrameSiteNetworks &&
   import(
     /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
   ).catch(() => undefined);
@@ -56,10 +51,8 @@ export function captureFrameApproval({
     !sender.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
     ((method === 'eth_sendTransaction' || web3) && !projected) ||
-    !(site || web3
-      ? frameSiteOrigin(vault.activeNetwork, host)
-      : isNevmFrameMethod(method) &&
-        nevmFrameNetwork(vault.activeNetwork, host)) ||
+    (!site && !web3) ||
+    !frameSiteOrigin(vault.activeNetwork, host) ||
     type !== 'HDAccount' ||
     !isLegacyEvmWalletKey(type, account) ||
     account.id !== id
@@ -105,7 +98,7 @@ export function captureFrameApproval({
   }
   let session:
     | Awaited<
-        ReturnType<typeof import('../controllers/nevmFrame').prepareFrame>
+        ReturnType<typeof import('../controllers/nevmFrame').prepareMessage>
       >
     | Awaited<ReturnType<typeof import('../controllers/nevmFrame').prepareSite>>
     | undefined;
@@ -164,18 +157,17 @@ export function captureFrameApproval({
           };
           session = site
             ? await api.prepareSite(
+                access,
                 request,
                 projected
                   ? { params, sender: projected, onBroadcast }
                   : undefined
               )
-            : await api.prepareFrame({
+            : await api.prepareMessage({
                 ...request,
-                ...(web3 && { sender: projected }),
-                access,
+                sender: projected!,
                 method,
                 params,
-                onBroadcast,
               });
           await checkDocument();
           return { view: session.view };

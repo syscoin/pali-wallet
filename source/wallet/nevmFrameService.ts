@@ -1,17 +1,13 @@
 import { ZeroHash, formatEther, formatUnits, hexlify, keccak256 } from 'ethers';
 
-import { isFrameWeb3Message } from '../shared/frameWeb3.ts';
 import {
-  isNevmFrameMethod,
   nevmFrameNetwork,
   nevmWalletNetwork,
   type NevmFrameNetwork,
 } from '../shared/nevmFrameNetwork.ts';
 import { parseNevmPayment, type NevmPayment } from '../shared/nevmPayment.ts';
-import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
-import { openWeb3FrameMessage } from './frameMessageService.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
 import { frameSiteJournal, previousFrameTerms } from './frameSiteJournal.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
@@ -58,19 +54,12 @@ type OwnerOptions = {
   slotsFor?: ReturnType<typeof frameOwnerSlots>;
 };
 
-type Options = OwnerOptions & {
-  method: string;
-  origin: string;
-  params: readonly unknown[];
-  sender?: string;
-};
-
 type Session =
   | {
       kind: 'bridge';
       origin: string;
       registered: NonNullable<ReturnType<typeof nevmFrameNetwork>>;
-      transaction?: object;
+      transaction: object;
     }
   | {
       journal: NevmHistoryJournal;
@@ -93,7 +82,7 @@ const networkName = (chain: string | number) =>
 function frameReview(
   origin: string | null,
   account: PublicAccount,
-  review?: ReviewedFrame,
+  review: ReviewedFrame,
   previous?: { id: string; maxFee: bigint; signingHash: string }
 ): NevmFrameReview {
   const rows = [
@@ -107,14 +96,6 @@ function frameReview(
       ? [row('Vault', account.vault), row('Relay', account.relay)]
       : []),
   ];
-  if (!review)
-    return {
-      title: 'Share NEVM Frame account',
-      description:
-        'The Bridge can see this public address and its activity. You will review each transaction separately.',
-      button: 'Share Frame address',
-      rows: [...rows, ...identity],
-    };
   const { action } = review;
   const symbol = origin ? 'SYS' : walletSymbol(account.chainId);
   const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
@@ -129,33 +110,6 @@ function frameReview(
       row('Recipient', action.target),
       row('Amount', sys(action.value))
     );
-  } else if (action.kind === 'authorize') {
-    title = 'Authorize Bridge transfer';
-    description =
-      'This zero-value transaction publishes the transfer digest on NEVM. It costs a separate fee and rotates your SHRINCS key. Moving funds requires another approval.';
-    button = 'Pay fee and authorize';
-    rows.push(
-      row(
-        'Direction',
-        action.direction === 'sys-to-nevm' ? 'Syscoin → NEVM' : 'NEVM → Syscoin'
-      ),
-      row(
-        'Transfer amount',
-        formatUnits(action.satoshis, 8) + ' ' + action.asset
-      ),
-      row(
-        action.direction === 'sys-to-nevm' ? 'P2MR source' : 'P2MR recipient',
-        action.address
-      ),
-      row('Transfer ID', action.transferId),
-      row('First step', action.step),
-      row('Expires', new Date(action.expires).toISOString()),
-      row('Authorization digest', action.data),
-      row('Credential commitment', action.credentialCommitment),
-      row('Challenge nonce', action.nonce)
-    );
-    if (action.commitment !== '-')
-      rows.push(row('Payment commitment', action.commitment));
   } else if (action.kind === 'deposit') {
     title = 'Deposit SYS to the Bridge';
     description =
@@ -214,32 +168,20 @@ function frameReview(
   return { title, description, button, rows };
 }
 
-export async function openNevmFrameReview(options: Options) {
-  const { network, origin, method } = options;
-  options.current();
-  if (isFrameWeb3Message(method)) {
-    if (!options.sender) throw Error('Connect your Frame account first.');
-    return openWeb3FrameMessage({ ...options, sender: options.sender });
-  }
-  const registered = nevmFrameNetwork(network, origin);
-  if (!registered || !isNevmFrameMethod(method))
-    throw Error(
-      'NEVM Frame bridging is unavailable for this site and network.'
-    );
-  const sharing = method === 'pali_getFrameAccount';
-  assertJsonWorkBudget(options.params);
-  if (
-    !Array.isArray(options.params) ||
-    options.params.length !== (sharing ? 0 : 1)
-  )
-    throw Error('Invalid Frame request.');
-  const transaction = sharing
-    ? undefined
-    : Object.freeze({ ...(options.params[0] as object) });
+export function openNevmBridgeReview(
+  options: OwnerOptions & { origin: string },
+  registered: NonNullable<ReturnType<typeof nevmFrameNetwork>>,
+  transaction: Readonly<{
+    data: string;
+    from: string;
+    to: string;
+    value: string;
+  }>
+) {
   return openOwner(options, {
     kind: 'bridge',
     registered,
-    origin,
+    origin: options.origin,
     transaction,
   });
 }
@@ -259,10 +201,6 @@ export async function openNevmWalletReview(
     registered,
     payment,
   });
-  if (session.sharing) {
-    session.close();
-    throw Error('Expected a SYS payment.');
-  }
   return session;
 }
 
@@ -340,7 +278,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
   let closed = false,
     claimed = false;
   let dispatch: { id: string; raw: string; sender: string } | undefined;
-  let expires = Date.now() + 300_000;
+  const expires = Date.now() + 300_000;
   const close = () => {
     closed = true;
     dispatch = undefined;
@@ -392,26 +330,6 @@ async function openOwner(options: OwnerOptions, session: Session) {
     const initialOwner = await opening(BigInt(0));
     const birth = { initialOwner, userSalt: ZeroHash };
     check();
-    if (session.kind === 'bridge' && !session.transaction) {
-      root.fill(0);
-      const account = await client.account(birth);
-      await live();
-      return {
-        sharing: true as const,
-        view: frameReview(origin, account),
-        close,
-        async confirm() {
-          if (claimed) throw Error('Frame request already handled.');
-          claimed = true;
-          try {
-            await live();
-            return account;
-          } finally {
-            close();
-          }
-        },
-      };
-    }
     const journal = options.journal;
     if (!journal) throw Error('Frame submission history is unavailable.');
     const { account, rotation, nonce } = await client.pairedOwner(birth);
@@ -460,11 +378,6 @@ async function openOwner(options: OwnerOptions, session: Session) {
       review,
       check
     );
-    if (review.action.kind === 'authorize') {
-      if (review.action.origin !== origin)
-        throw Error('Bridge origin changed.');
-      expires = Math.min(expires, review.action.expires);
-    }
     await live();
     return {
       sharing: false as const,

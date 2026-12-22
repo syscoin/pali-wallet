@@ -41,7 +41,8 @@ test('a real stateless signature proves first enrollment only for the exact revi
   const raw = enrollmentChallenge(user, state, plan.action, challenge);
   const independent = await fixture({ approval: ZeroHash, requireKey: false }).pair.client.readAccount(user.address);
   const result = readEnrollmentChallenge(user, independent, { current: key, rotation: independent.nonce }, getBytes(raw));
-  assert.equal(result.digest, '0x412a32782918db4aad32bd139018e9ae555284999b593b67b5abdc3e741e916d');
+  // Both CREATE2 addresses and the account init code hash bind this vector to the pinned proxy.
+  assert.equal(result.digest, '0x09df4171b09d72d7f0d81d21bb58552415a381f729f8a93c72d83f7ec0dfdc76');
   assert.notEqual(result.digest, plan.expectedSigningHash);
   assert.deepEqual(result.action, plan.action);
   assert.equal(result.summary.requireSpendingKey, true);

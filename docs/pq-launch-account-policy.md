@@ -50,7 +50,7 @@ Receiving approval proves control of a key. A freeze, custom validator,
 spending approval commitment or installed recovery module prevents Pali
 from submitting zkSYS website transactions, including withdrawals.
 
-Site transactions use a stateless SHRINCS signature. The wallet encrypts the last signed submission for this account and network and reads it back before asking the node to publish it. If the reply is lost, check the original transaction first. Choose **Resubmit** to send the original signed bytes again. Pali keeps the original cap when the same wallet-priced call at the same nonce still fits it, even if the base fee changed. An explicit NEVM gas quote must still be current. If the call changes or the cap no longer covers the base fee, check the new amount and fee before choosing **Replace**. Either transaction could execute. A local record does not transfer to another device with the wallet phrase.
+Ordinary site transactions use a stateless SHRINCS signature. Transactions through the registered native bridge follow the NEVM signing rules below. The wallet encrypts the last signed submission for this account and network and reads it back before asking the node to publish it. If the reply is lost, check the original transaction first. Choose **Resubmit** to send the original signed bytes again. Pali keeps the original cap when the same wallet-priced call at the same nonce still fits it, even if the base fee changed. An explicit NEVM gas quote must still be current. If the call changes or the cap no longer covers the base fee, check the new amount and fee before choosing **Replace**. Either transaction could execute. A local record does not transfer to another device with the wallet phrase.
 
 ## NEVM
 

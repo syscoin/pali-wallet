@@ -12,9 +12,22 @@ On the destination chain, request `eth_signTypedData_v4` with the destination ac
 
 The message identifies the origin, source chain and account, destination chain and genesis, receiving account, random nonzero 32-byte challenge and expiry in whole Unix seconds. Allow at most five minutes. The destination account must be granted for this session. The site must check that the signed request still matches the transfer before using it. Review the subsequent transfer separately.
 
+## Register a native bridge transfer
+
+On NEVM, the registered Syscoin Bridge requests `eth_signTypedData_v4` with
+the `BridgeTransfer` type. Check the network, route, amount and destination.
+The signature authorizes creating that transfer record. It costs no gas.
+The transfer ID, credential commitment, challenge and deadline bind this
+approval to the requested record. The deadline is in Unix milliseconds.
+
+A deposit or relay requires a separate `eth_sendTransaction` approval. Pali
+constructs the Frames and checks the registered vault or relay. An account
+with no code and a zero nonce can include setup in its first transaction.
+Signing a message never deploys the account.
+
 ## Verify the signature
 
-Treat the result as opaque bytes. For sign-in, hash the original message with the [personal message prefix](https://eips.ethereum.org/EIPS/eip-191). For address confirmation, hash the typed data. Use a contract-aware verifier on the signed chain.
+Treat the result as opaque bytes. For sign-in, hash the original message with the [personal message prefix](https://eips.ethereum.org/EIPS/eip-191). For either bridge approval, hash the typed data. Use a contract-aware verifier on the signed chain.
 
 - For a deployed account, call [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) `isValidSignature(digest, signature)` and check for `0x1626ba7e`.
 - Check for an [ERC-6492](https://eips.ethereum.org/EIPS/eip-6492) wrapper first. Before deployment, simulate the approved factory call and signature check in one read-only invocation. Never submit a deployment to verify a signature.

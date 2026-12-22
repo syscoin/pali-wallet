@@ -37,14 +37,10 @@ const hook = registerHooks({
     if (url !== config.href) return next(url, context);
     const source = readFileSync(config, 'utf8');
     const declaration = 'const deployments: readonly Deployment[] = [];';
-    // The public SDK cannot yet produce a SHRINCS receiving address. Simulate
-    // an eligible deployment in this one test and check the exact 0xc4 address below.
-    const payments = 'const hasShrincsPayments = supportsFramePayments();';
-    assert(source.includes(declaration) && source.includes(payments));
+    assert(source.includes(declaration));
     return { shortCircuit: true, format: 'module-typescript',
       source: source.replace(declaration, 'const deployments = [' + JSON.stringify(pins) + '];')
-        .replace('const walletDeployments: readonly WalletDeployment[] = [];', 'const walletDeployments = [' + JSON.stringify({ chainId:57, genesisHash, enabled:true }) + '];')
-        .replace(payments, 'const hasShrincsPayments = true;') };
+        .replace('const walletDeployments: readonly WalletDeployment[] = [];', 'const walletDeployments = [' + JSON.stringify({ chainId:57, genesisHash, enabled:true }) + '];') };
   },
 });
 const { createKeyringRuntimeFactory } = await import('../src/custody/keyringRuntime.ts');
@@ -126,8 +122,8 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     const selected = host.context().accounts.find(a => a.id === accountId)!;
     const frame = host.nevmFrame;
     assert(frame);
-    assert(!frame.available('https://unapproved.invalid'));
-    assert(frame.available(origin));
+    assert(!frame.available('http://unapproved.invalid','eth_sendTransaction'));
+    assert(frame.available(origin,'eth_sendTransaction'));
     const grant: DappGrant = { accountId: selected.index, accountType: selected.type as DappGrant['accountType'],
       chain: 'ethereum' as DappGrant['chain'], chainId: 57, date: 1, host: origin };
     function prepare(method: NevmFrameMethod, params: unknown[], sender?: string) {
@@ -137,14 +133,14 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
         subscribe: changed => owner.subscribe(changed),
       });
       t.after(() => approval.dispose());
-      const request = method === 'eth_sendTransaction' || method === 'personal_sign' || method === 'eth_signTypedData_v4' ? { method, params, sender: sender! } as const :
-        method === 'eth_requestAccounts' ? { method, params: [] as [] } as const : { method, params };
+      const request = method === 'eth_requestAccounts' ? { method, params: [] as [] } as const :
+        { method, params, sender: sender! } as const;
       return frame!.prepare({ request, origin, accountId: accountId!, networkId, approval,
         authentication: createTestPrivateAuthentication(approval.assertCurrent),
         checkDocument: async () => approval.assertCurrent(), onBroadcast(hash) { sentHash = hash; } });
     }
-    const share = await prepare('pali_getFrameAccount', []);
-    const account = await share.confirm() as { sender: string; chainId: string };
+    const share = await prepare('eth_requestAccounts', []);
+    const account = {sender: await share.confirm() as string, chainId:'0x39'};
     assert.notEqual(account.sender, selected.address);
     assert.deepEqual(jobs, ['deriveRegtestShrincsPayment', 'deriveRegtestShrincsPayment']);
     assert.equal(sent.length, 0);
@@ -160,8 +156,8 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     const value = 10n ** 18n;
     const data = new Interface(['function freezeBurnP2MR(uint256,address,uint256,bytes32)'])
       .encodeFunctionData('freezeBurnP2MR', [value, ZeroAddress, 0n, '0x' + '92'.repeat(32)]);
-    const tx = { action: 'deposit', chainId: account.chainId, genesisHash, from: account.sender, to: vault, data, value: toQuantity(value) };
-    const pending = await prepare('pali_sendFrameTransaction', [tx]);
+    const tx = { chainId: account.chainId, from: account.sender, to: vault, data, value: toQuantity(value) };
+    const pending = await prepare('eth_sendTransaction', [tx], account.sender);
     assert.equal(sent.length, 0);
     assert.equal(pending.view.rows.find(row => row.label === 'Call value')?.value, '1.0 SYS');
     // Independent 0xc4 payment vector. An earlier 0xc2 leaf also has a valid sys1z prefix.
@@ -175,7 +171,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     const signatures = () => jobs.filter(job => job === 'signRegtestShrincsPayment').length;
     const signed = signatures();
     header = { number: '0x2', hash: '0x' + '67'.repeat(32), baseFeePerGas: toQuantity(1_100_000_000) };
-    const retry = await prepare('pali_sendFrameTransaction', [tx]);
+    const retry = await prepare('eth_sendTransaction', [tx], account.sender);
     assert.equal(retry.view.button, 'Resubmit');
     assert.deepEqual(retry.view.rows.find(row => row.label === 'Maximum network fee'),
       pending.view.rows.find(row => row.label === 'Maximum network fee'));
@@ -210,7 +206,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert.equal(signatures(), before + 1);
     assert.equal(sent[2], sent[3]);
     assert(sent[2]!.startsWith('0x06'));
-    const stale = await prepare('pali_sendFrameTransaction', [tx]);
+    const stale = await prepare('eth_sendTransaction', [tx], account.sender);
     await owner.lock();
     await assert.rejects(stale.confirm());
     stale.close();

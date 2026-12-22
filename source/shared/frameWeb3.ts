@@ -13,7 +13,7 @@ export const isFrameWeb3Message = (
 
 const invalid = (): never => {
   throw new Error(
-    'Review a fresh sign-in or receiving request for the connected account.'
+    'Review a fresh sign-in, receiving address or bridge request for the connected account.'
   );
 };
 
@@ -37,12 +37,35 @@ export const receiverFields = [
   { name: 'challenge', type: 'bytes32' },
   { name: 'expiresAt', type: 'uint64' },
 ];
+export const transferFields = [
+  { name: 'origin', type: 'string' },
+  { name: 'genesisHash', type: 'bytes32' },
+  { name: 'vault', type: 'address' },
+  { name: 'relay', type: 'address' },
+  { name: 'transferId', type: 'string' },
+  { name: 'direction', type: 'string' },
+  { name: 'sender', type: 'address' },
+  { name: 'utxoAddress', type: 'string' },
+  { name: 'paymentCommitment', type: 'bytes32' },
+  { name: 'amountBaseUnits', type: 'uint64' },
+  { name: 'sourceAsset', type: 'string' },
+  { name: 'initialStep', type: 'string' },
+  { name: 'credentialCommitment', type: 'bytes32' },
+  { name: 'nonce', type: 'bytes32' },
+  { name: 'expiresAtMs', type: 'uint64' },
+] as const;
+type BridgeFields = Readonly<
+  Record<(typeof transferFields)[number]['name'], string>
+>;
 const domainFields = [
   { name: 'name', type: 'string' },
   { name: 'version', type: 'string' },
   { name: 'chainId', type: 'uint256' },
 ];
-function sameFields(given: unknown, declared: typeof receiverFields) {
+function sameFields(
+  given: unknown,
+  declared: readonly { name: string; type: string }[]
+) {
   return (
     Array.isArray(given) &&
     given.length === declared.length &&
@@ -140,13 +163,56 @@ export function readFrameWeb3Message(
   }
   if (
     !exact(data, ['domain', 'types', 'primaryType', 'message']) ||
-    data.primaryType !== 'BridgeRecipient' ||
     !exact(data.domain, ['name', 'version', 'chainId']) ||
-    data.domain.name !== 'zkSYS Bridge' ||
     data.domain.version !== '1' ||
     (data.domain.chainId !== chainId &&
       data.domain.chainId !== String(chainId) &&
-      data.domain.chainId !== '0x' + chainId.toString(16)) ||
+      data.domain.chainId !== '0x' + chainId.toString(16))
+  )
+    return invalid();
+  if (data.primaryType === 'BridgeTransfer') {
+    if (
+      (chainId !== 57 && chainId !== 5700) ||
+      data.domain.name !== 'Syscoin Bridge' ||
+      !exact(data.types, ['EIP712Domain', 'BridgeTransfer']) ||
+      !sameFields(data.types.EIP712Domain, domainFields) ||
+      !sameFields(data.types.BridgeTransfer, transferFields) ||
+      !exact(
+        data.message,
+        transferFields.map((f) => f.name)
+      ) ||
+      !Object.values(data.message).every((v) => typeof v === 'string')
+    )
+      return invalid();
+    const fields = Object.freeze({ ...data.message }) as BridgeFields;
+    const expires = Number(fields.expiresAtMs);
+    if (
+      fields.origin !== origin ||
+      fields.genesisHash !== genesis.toLowerCase() ||
+      fields.sender !== sender.toLowerCase() ||
+      !/^[0-9]{13}$/.test(fields.expiresAtMs) ||
+      expires <= now ||
+      expires > now + 300000 ||
+      !/^[1-9][0-9]{0,17}$/.test(fields.amountBaseUnits) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        fields.transferId
+      ) ||
+      !/^0x[0-9a-f]{64}$/.test(fields.paymentCommitment) ||
+      !/^0x[0-9a-f]{64}$/.test(fields.credentialCommitment) ||
+      !/^0x[0-9a-f]{64}$/.test(fields.nonce)
+    )
+      return invalid();
+    return Object.freeze({
+      purpose: 'transfer' as const,
+      chainId,
+      sender,
+      fields,
+      expiresAt: expires / 1000,
+    });
+  }
+  if (
+    data.primaryType !== 'BridgeRecipient' ||
+    data.domain.name !== 'zkSYS Bridge' ||
     !exact(data.types, ['EIP712Domain', 'BridgeRecipient']) ||
     !sameFields(data.types.EIP712Domain, domainFields) ||
     !sameFields(data.types.BridgeRecipient, receiverFields) ||

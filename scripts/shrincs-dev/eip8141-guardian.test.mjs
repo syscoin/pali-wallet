@@ -28,7 +28,7 @@ import {
 import { framePaymentTerms, frameReplacementFees } from '../../source/wallet/privateFrameReplacement.mjs';
 import { block, genesis, header, privateRpc } from './eip8141-rpc-fixture.mjs';
 
-import { fixture, config, implementationCode, pins, proxy } from './eip8141-guardian-recovery-fixture.mjs';
+import { fixture, config, details, implementationCode, pins, proxy } from './eip8141-guardian-recovery-fixture.mjs';
 import { createFixtureSigner } from './development-signer.mjs';
 import { ownerCommitment } from './payment-frame.mjs';
 
@@ -575,6 +575,10 @@ test('a guardian RPC checks CREATE2, proxy, module and all policy reads at one c
 test('recovery decisions verify the installed module and reread the unfrozen proposal', async () => {
   const { client, state, discovery } = rpcFixture();
   state.moduleState.ready = 500n;
+  state.moduleState.current = {
+    ...details, epoch: state.moduleState.epoch,
+    newRotation: base.state.rotation + 2n, approvalRotation: active.approvalRotation + 2n,
+  };
   const { guardian, recoveryState: current } = await client.readAccount(sender);
   assert.equal(guardian.frozen, false);
   const action = {

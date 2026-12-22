@@ -178,6 +178,12 @@ use no fee or compact slot. The Guardian and the contract do not verify them.
    same approved proposal on-chain, but cannot change the replacement keys.
    Expiry requires a fresh proposal. No deadline moves funds automatically.
 
+Using the account during the wait can advance the signing keys. Pali checks
+which key can still approve without reaching a proposed replacement. If it
+offers only one key, use that device. If neither can approve, let the request
+expire and prepare new keys from the latest account state. Rejection remains
+available under the existing rules and removes the Guardian.
+
 Recovery keeps the same address. Protected keeps its two-key spending rules
 and Guardian. A used freeze stays spent. Regular removes the Guardian on
 success. **Open saved recovery** opens the latest card. For a different

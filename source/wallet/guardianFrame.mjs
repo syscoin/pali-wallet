@@ -7,7 +7,7 @@ import {
   isHexString,
 } from 'ethers';
 
-import { guardianProposalArgs, recoveryProgress } from './guardianRecoveryState.mjs';
+import { guardianProposalArgs, recoveryOptions, recoveryProgress } from './guardianRecoveryState.mjs';
 
 export const guardianAccount = new Interface([
   'function setGuardianPolicy(address recovery,bool requireSpendingKey,bytes32 approvalCommitment,uint64 approvalRotation,uint48 delay,uint128 maxSingleFee)',
@@ -151,7 +151,7 @@ export function checkRecoveryDecision(action, state) {
       : !details || !expected || guardianProposalArgs(details).some((v, i) => v !== expected[i])) ||
     (approve
       ? !progress.approvalOpen ||
-        !(signer === 'owner' || (signer === 'approver' && g.approvalCommitment !== ZeroHash))
+        !((signer === 'owner' || signer === 'approver') && recoveryOptions(state)[signer])
       : !progress.retirementOpen || signer !== undefined)
   ) throw Error('Guardian decision no longer available. Review the account again.');
 }

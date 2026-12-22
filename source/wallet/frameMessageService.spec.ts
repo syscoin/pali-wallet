@@ -1,8 +1,8 @@
 import * as guardian from '../shared/guardianNetworkConfig';
 
+import { openWeb3FrameMessage } from './frameMessageService';
 import { fixture, network, origin } from './frameRpc.fixture';
 import { openFrameSite } from './frameSiteService';
-import { openNevmFrameReview } from './nevmFrameService';
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -35,10 +35,10 @@ it.each([57, 5700, 5757] as const)(
   async (chainId) => {
     const { args, rotate, state, jobs } = await login(chainId);
     await rotate();
-    const session = await openNevmFrameReview(args);
+    const session = await openWeb3FrameMessage(args);
     state.approved = true;
     await expect(session.confirm()).rejects.toThrow();
-    await expect(openNevmFrameReview(args)).rejects.toThrow();
+    await expect(openWeb3FrameMessage(args)).rejects.toThrow();
     expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(0);
   },
   30000
@@ -48,13 +48,13 @@ it.each([57, 5700, 5757] as const)(
   'requires a fresh review if the owner changes or the page closes on %d',
   async (chainId) => {
     const { args, jobs, rotate } = await login(chainId);
-    const a = await openNevmFrameReview(args);
+    const a = await openWeb3FrameMessage(args);
     await rotate();
     await expect(a.confirm()).rejects.toThrow(/owner changed/);
-    const b = await openNevmFrameReview(args);
+    const b = await openWeb3FrameMessage(args);
     b.close();
     await expect(b.confirm()).rejects.toThrow();
-    const c = await openNevmFrameReview(args);
+    const c = await openWeb3FrameMessage(args);
     args.checkDocument.mockRejectedValueOnce(Error('Site closed'));
     await expect(c.confirm()).rejects.toThrow('Site closed');
     expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(0);
@@ -74,8 +74,8 @@ it('requires the selected account, registered destination and a standard signer 
     { params: ['plain text', args.sender] },
     { origin: 'https://other.invalid' },
   ])
-    await expect(openNevmFrameReview({ ...args, ...patch })).rejects.toThrow();
+    await expect(openWeb3FrameMessage({ ...args, ...patch })).rejects.toThrow();
   jest.spyOn(guardian, 'guardianNetworkConfig').mockReturnValue(undefined);
-  await expect(openNevmFrameReview(args)).rejects.toThrow();
+  await expect(openWeb3FrameMessage(args)).rejects.toThrow();
   expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(0);
 });

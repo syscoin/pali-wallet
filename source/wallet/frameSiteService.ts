@@ -29,6 +29,7 @@ import {
   quoteFrameFunding,
 } from './nativeFrameFunding.mjs';
 import { pairNevmSiteRpc } from './nevmFrame.mjs';
+import { openNevmBridgeReview } from './nevmFrameService.ts';
 import type {
   NevmFrameReview,
   NevmHistoryJournal,
@@ -51,6 +52,7 @@ type Submission = {
   onBroadcast?(hash: string): void;
   params: readonly unknown[];
   sender: string;
+  slotsFor?: Parameters<typeof openNevmBridgeReview>[0]['slotsFor'];
 };
 type Request = (method: string, params: unknown[]) => Promise<unknown>;
 type Keys = ReturnType<typeof frameOwnerKeys>;
@@ -227,7 +229,27 @@ export async function openFrameSite(
   if (transaction) assertJsonWorkBudget(transaction.params);
   const call =
     transaction &&
-    frameSiteCall(transaction.params, target.chainId, transaction.sender);
+    frameSiteCall(transaction.params, target.chainId, transaction.sender, {
+      network,
+      origin,
+    });
+  if (transaction && call?.bridge) {
+    if (
+      target.genesis !== call.bridge.pins.genesisHash ||
+      target.url !== call.bridge.url
+    )
+      throw Error('Bridge profile does not match the selected NEVM network.');
+    return openNevmBridgeReview(
+      {
+        ...options,
+        journal: transaction.journal,
+        onBroadcast: transaction.onBroadcast,
+        slotsFor: transaction.slotsFor,
+      },
+      call.bridge,
+      call.request
+    );
+  }
   const root = frameHdRoot(
     options.phrase,
     options.index,

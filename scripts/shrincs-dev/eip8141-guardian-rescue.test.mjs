@@ -232,6 +232,30 @@ test('one typed recovery handoff preserves the exact request without granting au
   assert.ok(!s.requests.includes('eth_sendRawTransaction'));
 });
 
+test('typed handoffs block stale votes and completion but can veto the exact stale request', async () => {
+  const { pair, s } = fixture();
+  const details = await prepareGuardianRescue(pair, replacement());
+  const encode = async (kind, request = details) => encodeGuardianHandoff(
+    pair.client, { info: user, config, details: request }, kind, await pair.client.readAccount(user.address)
+  )[0];
+  const original = await encode('vote');
+  Object.assign(s, { rotation: 1n, approvalRotation: 1n });
+  await assert.rejects(read(pair.client, original, true), /handoff/);
+  await assert.rejects(encode('vote'), /handoff/);
+  Object.assign(s, { current: details, ready: s.now });
+  await assert.rejects(encode('approve'), /handoff/);
+  s.requireKey = false;
+  await encode('execute');
+  s.approvalRotation++;
+  await assert.rejects(encode('execute'), /handoff/);
+  for (const current of [details, { ...details, newRotation: 0n, approvalRotation: 1n }]) {
+    s.current = current;
+    const veto = await read(pair.client, await encode('retire', current), true);
+    assert.deepEqual(veto.details, current);
+    assert.equal(veto.handoff.kind, 'retire');
+  }
+});
+
 test('emergency handoffs bind the current queue and freeze-only deadline without a proposal', async () => {
   const { pair, s } = fixture({ delay: 60n, queuedHash: bytes(86), readyAt: 1050n });
   const encode = async kind => encodeGuardianHandoff(pair.client, { info: user, config }, kind,

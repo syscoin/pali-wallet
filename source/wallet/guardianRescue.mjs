@@ -22,7 +22,7 @@ import { NATIVE_ACCOUNT_FACTORY, PRIVATE_SHRINCS_VERIFIER, prepareNativeAccountD
 import { guardianProfileFor } from './eip8141PrivateRpc.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianProposal, guardianRecoveryDetails, guardianRecoveryProfile } from './guardianRecovery.mjs';
-import { recoveryProgress } from './guardianRecoveryState.mjs';
+import { recoveryOptions, recoveryProgress } from './guardianRecoveryState.mjs';
 
 const chainId = guardianDeployment.chainId;
 const limit = (1n << 64n) - 1n;
@@ -30,8 +30,10 @@ function invalid() {
   throw Error('Invalid Guardian rescue card');
 }
 
-function replacement(input) {
+function replacement(input, handoff) {
   const d = guardianRecoveryDetails(input);
+  // A veto must name even a request that could never install valid keys.
+  if (handoff?.kind === 'retire') return d;
   if (d.newRotation < 2n || (d.nextApproval !== ZeroHash && d.approvalRotation < 2n)) invalid();
   return d;
 }
@@ -65,7 +67,8 @@ function handoffHash(summary, kind, state) {
   const allowed = progress && (
     (kind === 'receive' && !named && dual && (c.proposal === ZeroHash || progress.expired)) ||
     (kind === 'freeze' && !named && !g.freezeUntil && dual) ||
-    (kind === 'vote' && named && !active && (c.proposal === ZeroHash || progress.expired)) ||
+    (kind === 'vote' && named && !active && (c.proposal === ZeroHash || progress.expired) &&
+      recoveryOptions(state, summary).available) ||
     (kind === 'retire' && active && progress.retirementOpen) ||
     (kind === 'approve' && active && progress.approvalOpen) ||
     (kind === 'execute' && active && progress.completionOpen)
@@ -101,7 +104,7 @@ function card(client, info, config, input, handoff) {
     ...config,
     account: birth.sender,
   });
-  const d = input === undefined ? undefined : replacement(input);
+  const d = input === undefined ? undefined : replacement(input, handoff);
   const type = handoff ? 'handoff' : 'rescue';
   const summary = {
     sender: birth.sender,
@@ -215,7 +218,7 @@ export function readRescueCard(client, text, allowHandoff) {
           approvalRotation: BigInt(approvalRotation),
           epoch: BigInt(epoch),
           salt: nonce,
-        })
+        }, handoff)
       : undefined;
   const rebuilt = card(client, info, config, details, handoff);
   if (rebuilt.text !== text) invalid();

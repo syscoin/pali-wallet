@@ -96,11 +96,6 @@ function checkFunding(state, action, review) {
   return priced > review.maxFee ? review.maxFee : priced;
 }
 
-function checkFresh(action) {
-  if (action.kind === 'authorize' && action.expires <= Date.now())
-    throw new Error('NEVM bridge authorization expired');
-}
-
 async function checkCode(request, at, address, hash) {
   const code = await request('eth_getCode', [address, at]);
   if (code === '0x' || keccak256(code) !== word(hash))
@@ -439,7 +434,6 @@ async function pairOwner(request, pins, bridge, site = false) {
       const fresh = checkFunding(current, action, review);
       if (price !== undefined && fresh !== reservation)
         throw new Error('The NEVM gas quote changed.');
-      checkFresh(action);
       return current;
     }
     return Object.freeze({

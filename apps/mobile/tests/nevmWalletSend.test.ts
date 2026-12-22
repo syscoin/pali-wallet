@@ -132,11 +132,10 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     // A registered owner can confirm its address on either NEVM network.
     // The Bridge's separate address and transaction interfaces remain closed.
     const frame = host.nevmFrame;
-    assert(frame && frame.supportsMessages && !frame.supportsBridge);
+    assert(frame && frame.supportsMessages);
     const origin = 'https://bridge.invalid';
     assert(frame.available(origin, 'eth_signTypedData_v4'));
-    assert(!frame.available(origin, 'pali_getFrameAccount'));
-    assert(!frame.available(origin, 'pali_sendFrameTransaction'));
+    assert(frame.available(origin, 'eth_sendTransaction'));
     assert(!('openNevmWallet' in host) && !('readNevmWalletHistory' in host));
     const { networkId, accountId } = owner.getCatalogue()!.active;
     const address = owner.getSnapshot().account!.address;

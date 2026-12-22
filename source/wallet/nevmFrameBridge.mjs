@@ -13,7 +13,6 @@ import {
   ZeroHash,
   getAddress,
   hexlify,
-  id,
   isHexString,
 } from 'ethers';
 import {
@@ -31,7 +30,6 @@ const abi = new Interface([
   'function freezeBurnP2MR(uint256,address,uint256,bytes32)',
   'function relayTx(uint64,bytes,uint256,uint256[],bytes,bytes,uint256[])',
 ]);
-const identity = '0x0000000000000000000000000000000000000004';
 const hash = /^[0-9a-f]{64}$/;
 const maxSatoshis = 999999999999999999n;
 const required = (condition) => {
@@ -60,85 +58,25 @@ function paymentAddress(network, commitment) {
   return bitcoinAddress.toBech32(branch, 2, network.encoding.bech32Hrp);
 }
 
-// A zero-value identity call publicly commits to *one* canonical creation
-// intent. Never turn this into a site-supplied opaque 32-byte signing API.
-function authorization(message, account, network) {
-  required(
-    typeof message === 'string' &&
-      message.length <= 2048 &&
-      /^[ -~\n]+$/.test(message)
-  );
-  const lines = message.split('\n');
-  const read = (label) => {
-    const line = lines.shift();
-    required(line?.startsWith(label + ': '));
-    return line.slice(label.length + 2);
-  };
-  required(lines.shift() === 'Syscoin Bridge Frame transfer creation v1');
-  const origin = read('Origin');
-  required(origin.startsWith('https://') && new URL(origin).origin === origin);
-  required(read('NEVM chain ID') === String(network.chainId));
-  required(read('Genesis') === account.genesisHash.toLowerCase());
-  required(read('Vault') === account.vault.toLowerCase());
-  required(read('Relay') === account.relay.toLowerCase());
-  const transferId = read('Transfer ID');
-  required(
-    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(
-      transferId
-    )
-  );
-  const direction = read('Direction');
-  required(read('Frame sender') === account.sender.toLowerCase());
-  const address = read('P2MR address');
+// A registration authorizes only this transfer record. Validate the payment
+// leaf just as strictly as the later vault transaction.
+export function checkBridgeRegistration(fields, pins) {
+  const network = SENTRY_NETWORKS[canonicalSentryNetwork(pins.chainId)];
+  required(network && network.chainId === pins.chainId && fields.origin === pins.origin &&
+    fields.genesisHash === pins.genesisHash.toLowerCase() &&
+    fields.vault === pins.vault.toLowerCase() && fields.relay === pins.relay.toLowerCase());
+  const address = fields.utxoAddress;
   const { prefix, words } = bech32m.decode(address);
-  required(
-    address === address.toLowerCase() &&
-      prefix === network.encoding.bech32Hrp &&
-      words[0] === 2 &&
-      bech32m.fromWords(words.slice(1)).length === 32
-  );
-  const commitment = read('Payment commitment');
-  const amount = read('Amount in base units');
-  required(/^[1-9]\d{0,17}$/.test(amount));
-  const asset = read('Source asset');
-  const step = read('Initial step');
-  if (direction === 'nevm-to-sys') {
-    required(
-      asset === 'SYS' &&
-        step === 'freeze-burn-sys' &&
-        paymentAddress(network, commitment) === address
-    );
+  required(address === address.toLowerCase() && prefix === network.encoding.bech32Hrp &&
+    words[0] === 2 && bech32m.fromWords(words.slice(1)).length === 32);
+  if (fields.direction === 'nevm-to-sys') {
+    required(fields.sourceAsset === 'SYS' && fields.initialStep === 'freeze-burn-sys' &&
+      paymentAddress(network, fields.paymentCommitment.slice(2)) === address);
   } else {
-    required(
-      direction === 'sys-to-nevm' &&
-        commitment === '-' &&
-        ((asset === 'SYSX' && step === 'burn-sysx') ||
-          (asset === 'SYS' && step === 'burn-sys'))
-    );
+    required(fields.direction === 'sys-to-nevm' && fields.paymentCommitment === ZeroHash &&
+      ((fields.sourceAsset === 'SYSX' && fields.initialStep === 'burn-sysx') ||
+       (fields.sourceAsset === 'SYS' && fields.initialStep === 'burn-sys')));
   }
-  const credentialCommitment = read('Transfer credential commitment');
-  const nonce = read('Nonce');
-  const expiry = read('Expires');
-  required(
-    hash.test(credentialCommitment) &&
-      hash.test(nonce) &&
-      /^\d{13}$/.test(expiry) &&
-      Number(expiry) > Date.now() &&
-      lines.length === 0
-  );
-  return {
-    origin,
-    transferId,
-    direction,
-    address,
-    commitment,
-    satoshis: BigInt(amount),
-    asset,
-    step,
-    credentialCommitment,
-    nonce,
-    expires: Number(expiry),
-  };
 }
 
 function decode(name, data) {
@@ -203,17 +141,8 @@ export function parseBridgeRequest(transaction, account) {
   const network =
     SENTRY_NETWORKS[canonicalSentryNetwork(Number(account.chainId))];
   required(network && account.chainId === '0x' + network.chainId.toString(16));
-  const { chainId, genesisHash, from, to, data, action } = transaction;
-  const keys = [
-    'chainId',
-    'genesisHash',
-    'from',
-    'to',
-    'value',
-    'data',
-    'action',
-  ];
-  if (action === 'authorize') keys.push('message');
+  const { from, to, data } = transaction;
+  const keys = ['from', 'to', 'value', 'data'];
   required(
     Object.keys(transaction).length === keys.length &&
       keys.every(
@@ -223,9 +152,7 @@ export function parseBridgeRequest(transaction, account) {
   );
   const sender = getAddress(account.sender);
   required(
-    chainId === account.chainId &&
-      genesisHash === account.genesisHash &&
-      getAddress(from) === sender &&
+    getAddress(from) === sender &&
       isHexString(data, true) &&
       data.length <= 262146 &&
       /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/.test(transaction.value)
@@ -233,20 +160,7 @@ export function parseBridgeRequest(transaction, account) {
   const value = BigInt(transaction.value);
   const target = getAddress(to);
   const call = { target, value, data: data.toLowerCase() };
-  if (action === 'authorize') {
-    required(
-      value === 0n &&
-        target === identity &&
-        call.data === id(transaction.message)
-    );
-    return Object.freeze({
-      kind: 'authorize',
-      ...call,
-      ...authorization(transaction.message, account, network),
-    });
-  }
-  if (action === 'deposit') {
-    required(target === getAddress(account.vault));
+  if (target === getAddress(account.vault)) {
     const [amount, asset, tokenId, key] = decode('freezeBurnP2MR', call.data);
     required(
       value > 0n &&
@@ -265,7 +179,7 @@ export function parseBridgeRequest(transaction, account) {
     });
   }
   required(
-    action === 'relay' && target === getAddress(account.relay) && value === 0n
+    target === getAddress(account.relay) && value === 0n
   );
   const [block, raw, index, siblings, header, coinbase, branch] = decode(
     'relayTx',

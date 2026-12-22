@@ -162,8 +162,6 @@ export class WalletMethodHandler implements IMethodHandler {
     // Validate active account if required
     validateActiveAccount(context, account);
 
-    if (methodConfig.popupRoute === MethodRoute.NevmFrame)
-      return reviewFrame(context);
     // Handle network switching methods
     if (methodName === 'switchEthereumChain') {
       if (!params?.[0]?.chainId) {

@@ -5,6 +5,10 @@ import { testP2mrPayments } from './p2mr-payment.test.mjs';
 import { readFileSync } from 'node:fs';
 import { testFramePayments, testOrdinaryContractPayments, testOwnerPayments } from './payment-frame.test.mjs';
 
+const args = process.argv.slice(3);
+if (args[0] === '--private-block-vectors') {
+  throw new Error('Archived dev1 replay roots do not apply to v1 payments. Use --frame-vectors for signed v1 payments without state roots.');
+}
 const module = await WebAssembly.compile(readFileSync(process.argv[2]));
 const sha256 = (value) => createHash('sha256').update(value).digest();
 
@@ -43,15 +47,13 @@ checkFallback(interrupted, 'Pali SHRINCS dev 3', afterBudget);
 checkFallback(interrupted, 'Pali SHRINCS recovered', afterRecovery);
 console.log('Matched stateful and stateless reference signatures across exhaustion and recovery.');
 
-const args = process.argv.slice(3);
 const printFrames = args[0] === '--frame-vectors';
-const exportPrivate = args[0] === '--private-block-vectors';
 await testFramePayments(session, printFrames);
 await testOrdinaryContractPayments(session);
 await testOwnerPayments(session, printFrames);
-await testOwnerPayments(session, printFrames, true, exportPrivate);
+await testOwnerPayments(session, printFrames, true);
 await testP2mrPayments(module, await createDevelopmentSigners(module));
-const digests = printFrames || exportPrivate ? args.slice(1) : args;
+const digests = printFrames ? args.slice(1) : args;
 if (digests.some((digest) => !/^[0-9a-f]{64}$/i.test(digest))) {
   throw new Error('Expected 32-byte hexadecimal digests');
 }

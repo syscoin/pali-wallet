@@ -2,13 +2,10 @@ import type { NevmFrameReview } from '../../../../source/wallet/nevmFrameService
 import type { createDappSigningApproval } from '../../../../source/wallet/dappSigningApproval.ts';
 import type { NativePrivateAuthentication } from '../custody/privateAuthentication.ts';
 
-export const NEVM_FRAME_METHODS = ['pali_getFrameAccount', 'pali_sendFrameTransaction'] as const;
-type BridgeMethod = typeof NEVM_FRAME_METHODS[number];
 type FrameSigning = 'personal_sign' | 'eth_signTypedData_v4';
-export type NevmFrameMethod = BridgeMethod | FrameSigning | 'eth_sendTransaction' | 'eth_requestAccounts';
+export type NevmFrameMethod = FrameSigning | 'eth_sendTransaction' | 'eth_requestAccounts';
 
 export type NevmFrameRequest =
-  | Readonly<{ method: BridgeMethod; params: unknown[] }>
   | Readonly<{ method: FrameSigning; sender: string; params: unknown[] }>
   | Readonly<{ method: 'eth_sendTransaction'; sender: string; params: unknown[] }>;
 export type NativeFrameApproval = Readonly<{
@@ -19,7 +16,6 @@ export type NativeFrameApproval = Readonly<{
 
 /** The HD index stays local. A registered chain can expose a reviewed Frame sender. */
 export type NativeFrameHost = Readonly<{
-  supportsBridge: boolean;
   supportsMessages: boolean;
   available(origin: string, method?: NevmFrameMethod): boolean;
   prepare(input: Readonly<{

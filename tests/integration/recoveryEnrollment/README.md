@@ -15,7 +15,7 @@ funds or external email service are needed.
 
 Use Node 26.15.1, Anvil 1.7.1, and install Pali's locked dependencies. Separately
 check out `syscoin/sysnode-backend` at
-`47aab836f81e74a2ddb019b523b026da2882c07c` and run `npm ci` there with the same Node
+`bff9b02f55a77b42db92e3fed2607239454023c3` and run `npm ci` there with the same Node
 version. Then run from Pali:
 
 ```sh
