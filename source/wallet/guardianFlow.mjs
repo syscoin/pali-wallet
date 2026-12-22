@@ -388,7 +388,7 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     return receipt(sender, decision.id);
   }
-  async function receipt(sender, submittedId, fromHome = false, handoff = false) {
+  async function receipt(sender, submittedId, fromHome = false, handoff = false, resendFailed = false) {
     const owner = sender.info.address;
     let saved;
     try {
@@ -410,6 +410,7 @@ export async function createGuardianFlow(access, storage, transport) {
       back: backHome,
       rows: [row('Action', actionName(summary), true), ...(id ? [row('Hash', id)] : []), ...requestRows(summary, result)],
       notice: !result && saved.handoff ? 'Waiting for a verified receipt. Check the approval device for the submission status.' :
+        !result && resendFailed ? 'Pali couldn’t confirm the resend. Check again for a receipt before retrying.' :
         !result ? 'Resending uses exactly the signed bytes. It does not sign again.' :
         skipped ? 'The action was skipped. Fees and signing key rotations can still apply.' :
         !success ? 'The action failed. Fees and signing key rotations can still apply. Refresh before trying again.' :
@@ -419,7 +420,13 @@ export async function createGuardianFlow(access, storage, transport) {
           ' Return to Guardian after the delay to approve it.' : undefined,
       actions: [action('Check again', again), ...(!result && !saved.handoff ? [
         action('Resend signed transaction', async () => {
-          await sender.retry(id);
+          try {
+            await sender.retry(id);
+          } catch {
+            check();
+            // Inclusion can win the race with resend. Recheck this hash, even if a newer attempt exists.
+            return receipt(sender, id, false, false, true);
+          }
           sent(id, sender);
         }),
       ] : [])],
