@@ -163,7 +163,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
   const [busy, setBusy] = useState(true);
   const [active, setActive] = useState(false);
   const [role, setRole] = useState<Role>('operator');
-  const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [scheme, setScheme] = useState<SentryAuthorityScheme>('shrincs-sha256');
   const [ownerMaster, setOwnerMaster] = useState(false);
   const [label, setLabel] = useState('');
   const [privateKey, setPrivateKey] = useState('');
@@ -336,7 +336,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
     setNotice(undefined);
     setOwnerMaster(false);
     setRole('operator');
-    setScheme('bls-basic');
+    setScheme('shrincs-sha256');
     navigate(owner, { kind: 'draft', multiple });
   };
   const preview = () => {
@@ -651,12 +651,7 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                   setOwnerMaster(false);
                   setRole(value);
                   setPrivateKey('');
-                  if (!isAllowedSentryKeyRoleScheme(value, scheme))
-                    setScheme(
-                      schemes.find((item) =>
-                        isAllowedSentryKeyRoleScheme(value, item)
-                      )!
-                    );
+                  setScheme('shrincs-sha256');
                 }}
               />
               <Choices
@@ -722,11 +717,11 @@ export function NativeSentryKeys({ networkLabel, open, onBack }: Props) {
                     />
                   </View>
                   <BackupPasswordField
-                    label={t("mobile.sentryViews.privateKey")}
+                    label={role === 'collateral' && scheme === 'shrincs-sha256' ? t('sentry.coldBackup') : t("mobile.sentryViews.privateKey")}
                     value={privateKey}
                     onChange={(value) => {
                       if (!editable()) return;
-                      if (value.length > (ownerMaster ? CORE_OWNER_BACKUP_MAX : 130)) {
+                      if (value.length > (ownerMaster || (scheme === 'shrincs-sha256' && (role === 'collateral' || role === 'voting')) ? CORE_OWNER_BACKUP_MAX : 130)) {
                         setPrivateKey('');
                         setNotice({
                           text: t("mobile.sentryViews.enterOneCompletePrivateKey"),

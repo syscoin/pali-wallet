@@ -116,6 +116,7 @@ for (const viewport of [
         await page
           .getByRole('button', { name: 'Import Sentry key', exact: true })
           .click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page
           .getByLabel('Key label', { exact: true })
           .fill('Public loading control');

@@ -45,6 +45,7 @@ for (const refresh of ['healthy', 'refused once'] as const) {
         await page
           .getByRole('button', { name: 'Import Sentry key', exact: true })
           .click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await expect(page.getByRole('checkbox')).not.toBeChecked();
         await expect(page.getByLabel('Key label', { exact: true })).toHaveValue(
           ''

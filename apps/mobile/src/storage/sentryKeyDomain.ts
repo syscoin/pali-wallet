@@ -63,6 +63,7 @@ export function readSentrySlot(
           'role',
           'scheme',
           ...(entry.summary.ownerMaster === true ? ['ownerMaster'] : []),
+          ...(entry.summary.bootstrapOwnerRoot ? ['bootstrapOwnerRoot'] : []),
         ]) ||
         !isAllowedSentryKeyRoleScheme(
           entry.summary.role,

@@ -1577,6 +1577,7 @@
     "legacyBLSBasic": "BLS（Basic方式）",
     "legacySecp256k1": "従来型secp256k1",
     "keyLabel": "キーのラベル",
+    "coldBackup": "Core の担保バックアップまたはコールドキー",
     "sentryPrivateKeyHex": "Sentry秘密キー（hex）",
     "iHaveASeparateBackupImportedSentryKeys": "別途バックアップを保管しています。インポートしたSentryキーは、ウォレットのリカバリーフレーズだけでは再生成できません。",
     "thisServiceReportsRegisteredNodeStateAndActivation": "このサービスは、登録済みノードの状態と有効化ルールを報告します。信頼できる運営者を選んでください。秘密キー、ウォレットのパスワード、リカバリーフレーズを受け取ることはありません。",

@@ -98,7 +98,7 @@ it('requires explicit backup acknowledgement and local reauthentication for a ke
     target: { value: 'Local operator' },
   });
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '11'.repeat(32) },
+    target: { value: '11'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-password' },
@@ -116,9 +116,9 @@ it('requires explicit backup acknowledgement and local reauthentication for a ke
       [
         {
           role: 'operator',
-          scheme: 'bls-basic',
+          scheme: 'shrincs-sha256',
           label: 'Local operator',
-          secretKey: '11'.repeat(32),
+          secretKey: '11'.repeat(48),
           password: 'synthetic-password',
         },
       ],
@@ -128,7 +128,7 @@ it('requires explicit backup acknowledgement and local reauthentication for a ke
   );
   await screen.findByText('Operator key imported securely.');
   expect(screen.queryByDisplayValue('synthetic-password')).toBeNull();
-  expect(screen.queryByDisplayValue('11'.repeat(32))).toBeNull();
+  expect(screen.queryByDisplayValue('11'.repeat(48))).toBeNull();
 });
 
 it('imports one reviewed batch with optional labels and one explicit backup acknowledgement', async () => {
@@ -137,8 +137,8 @@ it('imports one reviewed batch with optional labels and one explicit backup ackn
     await screen.findByRole('button', { name: 'Import Sentry key' })
   );
   fireEvent.click(screen.getByRole('button', { name: 'Batch import' }));
-  const text = `First node | ${'11'.repeat(32)}\nSecond node | ${'22'.repeat(
-    32
+  const text = `First node | ${'11'.repeat(48)}\nSecond node | ${'22'.repeat(
+    48
   )}`;
   fireEvent.change(screen.getByLabelText('Sentry keys (one per line)'), {
     target: { value: text },
@@ -158,11 +158,11 @@ it('imports one reviewed batch with optional labels and one explicit backup ackn
       [
         {
           role: 'operator',
-          scheme: 'bls-basic',
+          scheme: 'shrincs-sha256',
           password: 'synthetic-password',
           entries: [
-            { label: 'First node', secretKey: '11'.repeat(32) },
-            { label: 'Second node', secretKey: '22'.repeat(32) },
+            { label: 'First node', secretKey: '11'.repeat(48) },
+            { label: 'Second node', secretKey: '22'.repeat(48) },
           ],
         },
       ],
@@ -181,11 +181,11 @@ it('invalidates the whole-batch acknowledgement on edits and never submits inval
   );
   fireEvent.click(screen.getByRole('button', { name: 'Batch import' }));
   const input = screen.getByLabelText('Sentry keys (one per line)');
-  fireEvent.change(input, { target: { value: '11'.repeat(32) } });
+  fireEvent.change(input, { target: { value: '11'.repeat(48) } });
   fireEvent.click(screen.getByRole('checkbox'));
   expect(screen.getByRole('checkbox')).toBeChecked();
   fireEvent.change(input, {
-    target: { value: `${'11'.repeat(32)}\nBad | invalid-secret` },
+    target: { value: `${'11'.repeat(48)}\nBad | invalid-secret` },
   });
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   expect(screen.getByRole('alert')).toHaveTextContent('enter a complete key');
@@ -214,7 +214,7 @@ it('keeps an uncommitted batch editable after a rejected key and requires fresh 
     await screen.findByRole('button', { name: 'Import Sentry key' })
   );
   fireEvent.click(screen.getByRole('button', { name: 'Batch import' }));
-  const text = `First | ${'11'.repeat(32)}\nSecond | ${'00'.repeat(32)}`;
+  const text = `First | ${'11'.repeat(48)}\nSecond | ${'00'.repeat(48)}`;
   const input = screen.getByLabelText('Sentry keys (one per line)');
   fireEvent.change(input, { target: { value: text } });
   fireEvent.click(screen.getByRole('button', { name: 'Show private keys' }));
@@ -231,7 +231,7 @@ it('keeps an uncommitted batch editable after a rejected key and requires fresh 
     screen.getByRole('button', { name: 'Show private keys' })
   ).toBeVisible();
   fireEvent.change(input, {
-    target: { value: text.replace('00'.repeat(32), '22'.repeat(32)) },
+    target: { value: text.replace('00'.repeat(48), '22'.repeat(48)) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'pw' },
@@ -258,7 +258,7 @@ it('clears a committed batch even when the following settings refresh fails', as
   );
   fireEvent.click(screen.getByRole('button', { name: 'Batch import' }));
   fireEvent.change(screen.getByLabelText('Sentry keys (one per line)'), {
-    target: { value: '11'.repeat(32) },
+    target: { value: '11'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'pw' },
@@ -299,8 +299,8 @@ it.each(['same-row', 'cross-row'])(
       await screen.findByRole('button', { name: 'Import Sentry key' })
     );
     fireEvent.click(screen.getByRole('button', { name: 'Batch import' }));
-    const first = '11'.repeat(32);
-    const second = '22'.repeat(32);
+    const first = '11'.repeat(48);
+    const second = '22'.repeat(48);
     const input = screen.getByLabelText('Sentry keys (one per line)');
     fireEvent.change(input, {
       target: {
@@ -349,7 +349,7 @@ it('requires a fresh backup acknowledgement for each consecutive import', async 
     target: { value: 'First operator' },
   });
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '11'.repeat(32) },
+    target: { value: '11'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-password' },
@@ -366,7 +366,7 @@ it('requires a fresh backup acknowledgement for each consecutive import', async 
     target: { value: 'Second operator' },
   });
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '22'.repeat(32) },
+    target: { value: '22'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-password' },
@@ -392,11 +392,11 @@ it('invalidates backup acknowledgement when the private key changes', async () =
     await screen.findByRole('button', { name: 'Import Sentry key' })
   );
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '11'.repeat(32) },
+    target: { value: '11'.repeat(48) },
   });
   fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '22'.repeat(32) },
+    target: { value: '22'.repeat(48) },
   });
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(
     false
@@ -408,7 +408,7 @@ it('does not leak or reuse secret draft when wallet account/network scope change
     await screen.findByRole('button', { name: 'Import Sentry key' })
   );
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '22'.repeat(32) },
+    target: { value: '22'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'synthetic-secret' },
@@ -430,7 +430,7 @@ it('clears secret drafts when replacing a wallet with the same account id and ne
     await screen.findByRole('button', { name: 'Import Sentry key' })
   );
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '22'.repeat(32) },
+    target: { value: '22'.repeat(48) },
   });
   mockState.vault.accounts.HDAccount[0].xpub = 'second-vault';
   view.rerender(<SentryKeys />);
@@ -546,7 +546,7 @@ it('retires a pending old-account import without disabling the new account form'
     target: { value: 'Old node' },
   });
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '11'.repeat(32) },
+    target: { value: '11'.repeat(48) },
   });
   fireEvent.change(screen.getByLabelText('Wallet password'), {
     target: { value: 'old-password' },
@@ -567,7 +567,7 @@ it('retires a pending old-account import without disabling the new account form'
     (screen.getByLabelText('Wallet password') as HTMLInputElement).disabled
   ).toBe(false);
   fireEvent.change(screen.getByLabelText('Sentry private key (hex)'), {
-    target: { value: '22'.repeat(32) },
+    target: { value: '22'.repeat(48) },
   });
   fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => finishOld());
@@ -579,7 +579,7 @@ it('retires a pending old-account import without disabling the new account form'
   expect(
     (screen.getByLabelText('Sentry private key (hex)') as HTMLInputElement)
       .value
-  ).toBe('22'.repeat(32));
+  ).toBe('22'.repeat(48));
 });
 
 it('keeps owner and operator key schemes distinct', async () => {
@@ -591,7 +591,7 @@ it('keeps owner and operator key schemes distinct', async () => {
     target: { value: 'owner' },
   });
   expect((screen.getByLabelText('Key type') as HTMLSelectElement).value).toBe(
-    'secp256k1'
+    'shrincs-sha256'
   );
   expect(
     screen.queryByRole('option', { name: 'BLS (Basic scheme)' })
@@ -600,8 +600,52 @@ it('keeps owner and operator key schemes distinct', async () => {
     target: { value: 'operator' },
   });
   expect((screen.getByLabelText('Key type') as HTMLSelectElement).value).toBe(
-    'bls-basic'
+    'shrincs-sha256'
   );
+  expect(
+    screen.getByRole('option', { name: 'BLS (Basic scheme)' })
+  ).toBeVisible();
+});
+
+it('imports the complete owner-bound Core collateral backup without exposing it in the review', async () => {
+  render(<SentryKeys />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Import Sentry key' })
+  );
+  fireEvent.change(screen.getByLabelText('Key role'), {
+    target: { value: 'collateral' },
+  });
+  expect(screen.getByLabelText('Key type')).toHaveValue('shrincs-sha256');
+  const backup = 'syspqkey2:5350514b020204' + 'ac'.repeat(148);
+  const field = screen.getByLabelText(mockEnglish.sentry.coldBackup);
+  expect(field).toHaveAttribute('type', 'password');
+  expect((field as HTMLInputElement).maxLength).toBeGreaterThan(backup.length);
+  fireEvent.change(field, { target: { value: backup } });
+  fireEvent.change(screen.getByLabelText('Key label'), {
+    target: { value: 'Cold' },
+  });
+  fireEvent.change(screen.getByLabelText('Wallet password'), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('button', { name: 'buttons.import' }));
+  await waitFor(() =>
+    expect(mockEmitter).toHaveBeenCalledWith(
+      ['wallet', 'importSentryKey'],
+      [
+        {
+          role: 'collateral',
+          scheme: 'shrincs-sha256',
+          secretKey: backup,
+          password: 'fixture',
+          label: 'Cold',
+        },
+      ],
+      180000,
+      false
+    )
+  );
+  expect(screen.queryByText(backup)).toBeNull();
 });
 
 it('requires explicit stop-node acknowledgement and password before releasing only selected collateral', async () => {

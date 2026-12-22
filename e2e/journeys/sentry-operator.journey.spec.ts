@@ -138,6 +138,7 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
       'import a public synthetic BLS operator through the trusted wallet UI',
       async () => {
         await page.getByRole('button', { name: 'Import Sentry key' }).click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page.getByLabel('Key label').fill('Offline synthetic node');
         await page.getByLabel('Sentry private key (hex)').fill(OPERATOR_SECRET);
         await page.getByLabel('Wallet password').fill(E2E_CONFIG.password);

@@ -52,6 +52,7 @@ test('Sentry batch import validates and stores all keys atomically in a short wi
       await page
         .getByRole('button', { name: 'Import Sentry key', exact: true })
         .click();
+      await page.getByLabel('Key type').selectOption('bls-basic');
       await page
         .getByRole('button', { name: 'Batch import', exact: true })
         .click();

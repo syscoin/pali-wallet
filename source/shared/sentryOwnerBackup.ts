@@ -28,6 +28,13 @@ export const isCoreShrincsVotingBackup = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^syspqkey2:5350514b020201[0-9a-f]{232}$/.test(value);
 
+// The optional 32-byte field is the original registration owner root.
+export const isCoreShrincsCollateralBackup = (
+  value: unknown
+): value is string =>
+  typeof value === 'string' &&
+  /^syspqkey2:5350514b020204[0-9a-f]{232}(?:[0-9a-f]{64})?$/.test(value);
+
 export function ownerBackupChecksum(payload: string) {
   const bytes = Uint8Array.from(payload.match(/../g)!, (pair) =>
     parseInt(pair, 16)

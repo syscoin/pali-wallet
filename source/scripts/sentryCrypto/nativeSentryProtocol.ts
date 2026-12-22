@@ -3,6 +3,7 @@ import { PQ_FUNDING_VOTE_BYTES } from '@sidhujag/sysweb3-sentry/p2mr';
 import { assertJsonTextBudget } from '../../shared/jsonTextBudget.ts';
 import {
   isCoreShrincsVotingBackup,
+  isCoreShrincsCollateralBackup,
   isCoreShrincsOwnerBackup,
 } from '../../shared/sentryOwnerBackup.ts';
 import {
@@ -146,7 +147,10 @@ export function captureNativeSentryInput(json: string): SentryCryptoJob {
         ? !hex(job.genesisHash, 32) ||
           (!hex(job.secretKey, 48) &&
             !(
-              job.role === 'voting' && isCoreShrincsVotingBackup(job.secretKey)
+              (job.role === 'voting' &&
+                isCoreShrincsVotingBackup(job.secretKey)) ||
+              (job.role === 'collateral' &&
+                isCoreShrincsCollateralBackup(job.secretKey))
             ))
         : job.genesisHash !== undefined || !hex(job.secretKey, 32)))
   )
@@ -311,9 +315,21 @@ function assertResult(
     return;
   }
   if (job.type === 'import') {
+    const binding =
+      isCoreShrincsCollateralBackup(job.secretKey) &&
+      job.secretKey.length === 320
+        ? job.secretKey.slice(-72, -8)
+        : undefined;
     if (
-      !exact(result, ['publicKey', 'role', 'scheme', 'secretKey']) ||
+      !exact(result, [
+        'publicKey',
+        'role',
+        'scheme',
+        'secretKey',
+        ...(binding ? ['bootstrapOwnerRoot'] : []),
+      ]) ||
       !isSentryAuthorityKey(result) ||
+      result.bootstrapOwnerRoot !== binding ||
       result.role !== job.role ||
       result.scheme !== job.scheme
     )

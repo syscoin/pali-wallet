@@ -67,7 +67,7 @@ const SentryKeys = () => {
     | 'release'
   >('list');
   const [role, setRole] = useState<SentryAuthorityRole>('operator');
-  const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
+  const [scheme, setScheme] = useState<SentryAuthorityScheme>('shrincs-sha256');
   const [ownerMaster, setOwnerMaster] = useState(false);
   const ownerImport =
     ownerMaster && role === 'owner' && scheme === 'shrincs-sha256'
@@ -598,6 +598,9 @@ const SentryKeys = () => {
               type="button"
               onClick={() => {
                 setMode('import');
+                setRole('operator');
+                setOwnerMaster(false);
+                setScheme('shrincs-sha256');
                 setBackup(false);
                 setLabel('');
                 setSecret('');
@@ -758,7 +761,7 @@ const SentryKeys = () => {
                 const next = e.target.value as SentryAuthorityRole;
                 setRole(next);
                 setOwnerMaster(false);
-                setScheme(next === 'operator' ? 'bls-basic' : 'secp256k1');
+                setScheme('shrincs-sha256');
                 setSecret('');
                 setBatchText('');
                 setBackup(false);
@@ -884,7 +887,9 @@ const SentryKeys = () => {
           {isSingleImport &&
             inputField(
               t(
-                ownerMaster
+                role === 'collateral' && scheme === 'shrincs-sha256'
+                  ? 'sentry.coldBackup'
+                  : ownerMaster
                   ? 'sentry.ownerMaster'
                   : scheme === 'secp256k1'
                   ? 'sentry.sentryPrivateKeyHexOrWif'
@@ -902,7 +907,8 @@ const SentryKeys = () => {
                 // Leave room for one extra character so an oversized paste is rejected in full.
                 maxLength:
                   ownerMaster ||
-                  (scheme === 'shrincs-sha256' && role === 'voting')
+                  (scheme === 'shrincs-sha256' &&
+                    (role === 'voting' || role === 'collateral'))
                     ? CORE_OWNER_BACKUP_MAX + 1
                     : 130,
               }

@@ -431,3 +431,69 @@ test('a Core voting backup imports only the role seed for its selected network',
   await assert.rejects(execute({ ...job, secretKey, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash }));
   await assert.rejects(execute({ ...job, secretKey: secretKey.slice(0, -8) + '00000000' }));
 });
+
+test('Core cold backup stays network-bound and encrypted after a mobile Sentry restart', async () => {
+  const { sentryKeyPublicIdentity } = await import('../../../source/shared/sentryKeyIdentity.ts');
+  const { shrincsCollateralOpening, sentryP2MRAddress } = await import('@sidhujag/sysweb3-sentry/p2mr');
+  const seed = 'synthetic cold test wallet';
+  const vaultId = 'ac'.repeat(32);
+  const network = 'testnet';
+  const assertCurrent = () => {};
+  const genesisHash = SENTRY_NETWORKS[network].genesisHash;
+  const genesis = Buffer.from(genesisHash, 'hex').reverse();
+  const master = Buffer.alloc(32, 0x27);
+  const secret = createHmac('sha512', master).update('SYS_WALLET_SHRINCS_COLD_V1').update(genesis).digest().subarray(0, 48).toString('hex');
+  const job = { type: 'import', role: 'collateral', scheme: 'shrincs-sha256', genesisHash } as const;
+  const raw = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({ ...job, secretKey: secret });
+  for (const binding of [undefined, '37'.repeat(32)]) {
+    const secretKey = withChecksum('5350514b020204' + raw.publicKey + master.toString('hex') + genesis.toString('hex') + (binding || ''));
+    const imported = await execute<import('../../../source/wallet/sentryKeyVault.ts').SentryAuthorityKey>({ ...job, secretKey });
+    assert.equal(imported.bootstrapOwnerRoot, binding);
+    assert.equal(imported.secretKey, secret);
+    await assert.rejects(execute({ ...job, secretKey, role: 'voting' }));
+    await assert.rejects(execute({ ...job, secretKey, genesisHash: SENTRY_NETWORKS.mainnet.genesisHash }));
+    await assert.rejects(execute({ ...job, secretKey: secretKey.slice(0, -8) + '00000000' }));
+    let slot: string | undefined;
+    const read = () => slot === undefined ? undefined : readSentrySlot(slot, network, vaultId);
+    const host: ISentryKeyVaultHost = {
+      crypto: () => webcrypto as unknown as Crypto,
+      read: async () => read(),
+      write: async (_key, expected, value, check) => {
+        check();
+        assert.deepEqual(read(), expected);
+        slot = JSON.stringify(value);
+      },
+    };
+    const openManager = () => createNativeSentryKeyManagement({
+      assertCurrent, async authenticate() {}, derivePublicKey: async () => assert.fail('wrong signer'),
+      lifetime: new AbortController().signal, network, readSeed: async () => seed,
+      run: async operation => operation(), runCrypto: async (job, check) => { check(); return execute(job); },
+      vaultHost: host, vaultId, readSettings: async () => undefined, writeSettings: async () => {},
+    });
+
+    const manager = openManager();
+    const preview = await manager.prepareImport('Sentry | ' + secretKey, job.role, job.scheme);
+    const root = shrincsCollateralOpening(genesisHash, raw.publicKey, binding).root;
+    assert.equal(sentryKeyPublicIdentity({ ...preview.keys[0]!, network }), sentryP2MRAddress(root, 'tsys'));
+    assert(!JSON.stringify(preview).includes(secret));
+    assert.equal(slot, undefined);
+    await manager.confirmImport(preview);
+    manager.dispose();
+    assert(!String(slot).includes(secret));
+    assert(!String(slot).includes(master.toString('hex')));
+    const reopened = openManager();
+    try {
+      const [summary] = await reopened.list();
+      assert.equal(summary!.bootstrapOwnerRoot, binding);
+      assert.equal(sentryKeyPublicIdentity(summary!), sentryP2MRAddress(root, 'tsys'));
+      const load = () => createSentryKeyVault(host).loadSentryKey({ id: summary!.id, vaultId, network, seed, assertCurrent });
+      assert.deepEqual(await load(), imported);
+      const altered = JSON.parse(String(slot));
+      altered.keys[0].summary.bootstrapOwnerRoot = 'c5'.repeat(32);
+      slot = JSON.stringify(altered);
+      await assert.rejects(load());
+    } finally {
+      reopened.dispose();
+    }
+  }
+});

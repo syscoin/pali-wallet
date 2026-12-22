@@ -1577,6 +1577,7 @@
     "legacyBLSBasic": "BLS（Basic 方案）",
     "legacySecp256k1": "传统 secp256k1",
     "keyLabel": "密钥标签",
+    "coldBackup": "Core 抵押备份或冷密钥",
     "sentryPrivateKeyHex": "Sentry 私钥（hex）",
     "iHaveASeparateBackupImportedSentryKeys": "我已单独备份。仅凭钱包恢复短语无法重新生成导入的 Sentry 密钥。",
     "thisServiceReportsRegisteredNodeStateAndActivation": "此服务报告已注册节点的状态和激活规则。请选择您信任的服务运营者。它绝不会接收您的私钥、钱包密码或恢复短语。",

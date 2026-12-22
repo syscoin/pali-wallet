@@ -1577,6 +1577,7 @@
     "legacyBLSBasic": "BLS (Basic scheme)",
     "legacySecp256k1": "Legacy secp256k1",
     "keyLabel": "Key label",
+    "coldBackup": "Core collateral backup or cold key",
     "sentryPrivateKeyHex": "Sentry private key (hex)",
     "iHaveASeparateBackupImportedSentryKeys": "I have a separate backup. Imported Sentry keys cannot be recreated from my wallet recovery phrase alone.",
     "thisServiceReportsRegisteredNodeStateAndActivation": "This service reports registered node state and activation rules. Choose an operator you trust. It never receives your private key, wallet password or recovery phrase.",

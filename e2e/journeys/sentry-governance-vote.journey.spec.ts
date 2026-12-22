@@ -124,6 +124,7 @@ test('Pali reviews and signs exact legacy governance votes without disclosing ke
         await page
           .getByLabel('Key role', { exact: true })
           .selectOption('voting');
+        await page.getByLabel('Key type').selectOption('secp256k1');
         await page
           .getByLabel('Key label', { exact: true })
           .fill('Private governance key');

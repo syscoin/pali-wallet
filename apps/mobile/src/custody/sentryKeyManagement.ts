@@ -376,6 +376,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             check(approval);
             let publicKey: unknown;
             let signingSecret = secret;
+            let bootstrapOwnerRoot: string | undefined;
             let owner: PreparedKey['owner'];
             try {
               if (ownerMaster) {
@@ -396,9 +397,10 @@ export function createNativeSentryKeyManagement(ports: Ports) {
                 try {
                   check(approval);
                   publicKey = key.publicKey;
-                  // A portable voting backup contains the master. Keep only its role-specific seed.
+                  bootstrapOwnerRoot = key.bootstrapOwnerRoot;
+                  // A portable backup contains the master. Keep only its role-specific seed.
                   if (portable) {
-                    if (role !== 'voting' || !/^[0-9a-f]{96}$/.test(key.secretKey)) throw invalid();
+                    if ((role !== 'voting' && role !== 'collateral') || !/^[0-9a-f]{96}$/.test(key.secretKey)) throw invalid();
                     signingSecret = new Uint8Array(48);
                     approval.secrets.push(signingSecret);
                     for (let i = 0; i < signingSecret.length; i++)
@@ -418,7 +420,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
             check(approval);
             if (!isSentryAuthorityPublicKey(scheme, publicKey))
               throw invalid([{ line, reason: 'key' }]);
-            const key = { role, scheme, publicKey, ...(ownerMaster && { ownerMaster: true as const }) };
+            const key = { role, scheme, publicKey, ...(bootstrapOwnerRoot && { bootstrapOwnerRoot }), ...(ownerMaster && { ownerMaster: true as const }) };
             const identity = keyIdentity(key);
             const existing = known.get(identity);
             if (seen.has(identity) || (existing && !(existing.ownerMaster && owner?.ownerBackupPath)))
@@ -511,6 +513,7 @@ export function createNativeSentryKeyManagement(ports: Ports) {
           if (
             !fresh ||
             keyIdentity(fresh) !== keyIdentity(key) ||
+            fresh.bootstrapOwnerRoot !== key.bootstrapOwnerRoot ||
             fresh.label !== key.label
           )
             throw changed();

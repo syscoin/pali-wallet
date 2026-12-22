@@ -17,6 +17,7 @@ import {
 import {
   deriveSentryOwnerKey,
   importSentryVotingBackup,
+  importSentryCollateralBackup,
   SENTRY_SHRINCS_OWNER_SUITE,
   sentryP2MRRoot,
 } from '@sidhujag/sysweb3-sentry/p2mr';
@@ -30,6 +31,7 @@ import {
   isCoreShrincsOwnerBackup,
   CORE_OWNER_PATH_BYTES,
   isCoreShrincsVotingBackup,
+  isCoreShrincsCollateralBackup,
 } from '../shared/sentryOwnerBackup.ts';
 
 import { runShrincsPaymentJob } from './regtestShrincsPayment.ts';
@@ -180,6 +182,17 @@ export async function executeSentryCryptoJob<T extends SentryCryptoResult>(
       (job.key.role !== 'operator' || job.key.scheme === 'secp256k1')
     )
       throw new Error('Service updates require the registered operator');
+    if (job.type === 'import' && isCoreShrincsCollateralBackup(job.secretKey)) {
+      if (
+        job.role !== 'collateral' ||
+        job.scheme !== 'shrincs-sha256' ||
+        !job.genesisHash
+      )
+        throw new Error('Invalid collateral key');
+      return complete(
+        await importSentryCollateralBackup(job.secretKey, job.genesisHash)
+      );
+    }
     if (job.type === 'import' && isCoreShrincsVotingBackup(job.secretKey)) {
       if (
         job.role !== 'voting' ||

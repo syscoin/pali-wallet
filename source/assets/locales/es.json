@@ -1577,6 +1577,7 @@
     "legacyBLSBasic": "BLS (esquema Basic)",
     "legacySecp256k1": "Clásica secp256k1",
     "keyLabel": "Etiqueta de la clave",
+    "coldBackup": "Copia de garantía de Core o clave fría",
     "sentryPrivateKeyHex": "Clave privada Sentry (hex)",
     "iHaveASeparateBackupImportedSentryKeys": "Tengo una copia de seguridad independiente. Las claves Sentry importadas no pueden recrearse solo con la frase de recuperación de mi cartera.",
     "thisServiceReportsRegisteredNodeStateAndActivation": "Este servicio informa del estado de los nodos registrados y las reglas de activación. Elige un operador de confianza. Nunca recibe tu clave privada, contraseña de la cartera ni frase de recuperación.",

@@ -6,6 +6,7 @@ import {
   CORE_SHRINCS_OWNER_PREFIX,
   isCoreShrincsOwnerBackup,
   isCoreShrincsVotingBackup,
+  isCoreShrincsCollateralBackup,
 } from '../../shared/sentryOwnerBackup.ts';
 
 import type { SentryAuthorityScheme } from '../../wallet/sentryKeyVault.ts';
@@ -26,7 +27,7 @@ export const containsSentryPrivateKey = (label: string) =>
   /[0-9a-fA-F]{64}|[5KL9c][1-9A-HJ-NP-Za-km-z]{50,51}/.test(label);
 
 export const sentryImportTextLimit = (ownerMaster: boolean) =>
-  ownerMaster ? 20 * (CORE_OWNER_BACKUP_MAX + 80 + 5) : 6000;
+  20 * ((ownerMaster ? CORE_OWNER_BACKUP_MAX : 320) + 80 + 5);
 
 /** The hosts supply only their registered network's WIF decoder. */
 export function normalizeSentryKeyImportEntries(
@@ -86,7 +87,8 @@ export function normalizeSentryKeyImportEntries(
       scheme === 'shrincs-sha256' &&
       (ownerMaster
         ? isCoreShrincsOwnerBackup(secretKey)
-        : isCoreShrincsVotingBackup(secretKey))
+        : isCoreShrincsVotingBackup(secretKey) ||
+          isCoreShrincsCollateralBackup(secretKey))
     )
       return { label: entry.label.trim(), secretKey };
     if (typeof secretKey !== 'string' || !hex.test(secretKey))
@@ -158,7 +160,8 @@ export const parseSentryKeyBatch = (
       scheme === 'shrincs-sha256' &&
       (ownerMaster
         ? isCoreShrincsOwnerBackup(secretKey)
-        : isCoreShrincsVotingBackup(secretKey));
+        : isCoreShrincsVotingBackup(secretKey) ||
+          isCoreShrincsCollateralBackup(secretKey));
     if (!isHex && !isWif && !isBackup) {
       issues.push({ line, reason: 'key' });
       continue;

@@ -1577,6 +1577,7 @@
     "legacyBLSBasic": "BLS (Basic-Schema)",
     "legacySecp256k1": "Klassisches secp256k1",
     "keyLabel": "Schlüsselbezeichnung",
+    "coldBackup": "Core-Backup der Sicherheit oder Cold Key",
     "sentryPrivateKeyHex": "Privater Sentry-Schlüssel (hex)",
     "iHaveASeparateBackupImportedSentryKeys": "Ich habe eine separate Sicherung. Importierte Sentry-Schlüssel lassen sich nicht allein aus der Wiederherstellungsphrase meiner Wallet wiederherstellen.",
     "thisServiceReportsRegisteredNodeStateAndActivation": "Dieser Dienst meldet den Zustand registrierter Knoten und die Aktivierungsregeln. Wählen Sie einen Betreiber Ihres Vertrauens. Er erhält niemals Ihren privaten Schlüssel, Ihr Wallet-Passwort oder Ihre Wiederherstellungsphrase.",

@@ -9,6 +9,7 @@ const schemes = ['bls-basic', 'shrincs-sha256', 'secp256k1'] as const;
 /** The stored key representation produced by the Sentry SDK. */
 export type SentryAuthorityKey = {
   /** Import-only metadata from a checked Core owner backup. */
+  bootstrapOwnerRoot?: string;
   initialOwnerOpened?: true;
   ownerBackupPath?: string;
   ownerMaster?: true;
@@ -54,12 +55,22 @@ export function isSentryAuthorityPublicKey(
   );
 }
 
+const validColdBinding = (
+  key: Pick<SentryAuthorityKey, 'role' | 'scheme' | 'bootstrapOwnerRoot'>
+) =>
+  key.bootstrapOwnerRoot === undefined ||
+  (key.role === 'collateral' &&
+    key.scheme === 'shrincs-sha256' &&
+    typeof key.bootstrapOwnerRoot === 'string' &&
+    /^(?!0+$)[a-f0-9]{64}$/.test(key.bootstrapOwnerRoot));
+
 export function isSentryAuthorityKey(
   value: unknown
 ): value is SentryAuthorityKey {
   const key = value as SentryAuthorityKey | null;
   return (
     !!key &&
+    validColdBinding(key) &&
     (key.initialOwnerOpened === undefined ||
       (key.initialOwnerOpened === true && key.ownerMaster === true)) &&
     (key.ownerBackupPath === undefined ||
@@ -221,6 +232,9 @@ const aad = (vaultId: string, summary: SentryKeySummary) =>
       role: summary.role,
       scheme: summary.scheme,
       publicKey: summary.publicKey,
+      ...(summary.bootstrapOwnerRoot && {
+        bootstrapOwnerRoot: summary.bootstrapOwnerRoot,
+      }),
       ...(summary.ownerMaster && { ownerMaster: true as const }),
     })
   );
@@ -258,6 +272,7 @@ export function assertSentryKeyStore(
       (entry: ISentryKeyEnvelope) =>
         !entry?.summary ||
         entry.summary.network !== network ||
+        !validColdBinding(entry.summary) ||
         (entry.summary.ownerMaster !== undefined &&
           (entry.summary.ownerMaster !== true ||
             entry.summary.role !== 'owner' ||
@@ -344,6 +359,9 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
       role: summary.role,
       scheme: summary.scheme,
       publicKey: summary.publicKey,
+      ...(summary.bootstrapOwnerRoot && {
+        bootstrapOwnerRoot: summary.bootstrapOwnerRoot,
+      }),
       ...(summary.ownerMaster && { ownerMaster: true as const }),
     }));
 
@@ -367,7 +385,8 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
     );
     try {
       assertCurrent();
-      const { role, scheme, publicKey, ownerMaster } = envelope.summary;
+      const { role, scheme, publicKey, ownerMaster, bootstrapOwnerRoot } =
+        envelope.summary;
       // The authenticated summary binds identity. Store only the master and
       // optional Core derivation so even retired keys fit the native slot.
       const key: SentryAuthorityKey =
@@ -385,10 +404,19 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
                 ownerBackupPath: hex(plaintext.subarray(64)),
               }),
             }
+          : bootstrapOwnerRoot && plaintext.length === 48
+          ? {
+              role,
+              scheme,
+              publicKey,
+              bootstrapOwnerRoot,
+              secretKey: hex(plaintext),
+            }
           : JSON.parse(new TextDecoder().decode(plaintext));
       if (
         !isSentryAuthorityKey(key) ||
         key.ownerMaster !== envelope.summary.ownerMaster ||
+        key.bootstrapOwnerRoot !== bootstrapOwnerRoot ||
         key.role !== envelope.summary.role ||
         key.scheme !== envelope.summary.scheme ||
         key.publicKey !== envelope.summary.publicKey
@@ -498,12 +526,17 @@ export function createSentryKeyVault(host: ISentryKeyVaultHost) {
         role: key.role,
         scheme: key.scheme,
         publicKey: key.publicKey,
+        ...(key.bootstrapOwnerRoot && {
+          bootstrapOwnerRoot: key.bootstrapOwnerRoot,
+        }),
         ...(key.ownerMaster && { ownerMaster: true as const }),
       };
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const plaintext =
         key.ownerMaster && key.scheme === 'shrincs-sha256'
           ? unhex(key.secretKey + (key.ownerBackupPath ?? ''))
+          : key.bootstrapOwnerRoot
+          ? unhex(key.secretKey)
           : utf8.encode(
               JSON.stringify({
                 role: key.role,
