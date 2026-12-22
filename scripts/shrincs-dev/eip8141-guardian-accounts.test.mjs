@@ -1106,9 +1106,11 @@ for (const hd of [false, true]) {
       rewind(before, id);
       if (hd) {
         const stale = shift !== 0n && await (await reopen()).pending();
-        rewind(start, before.accepted);
+        rewind(start, id);
         s.now += shift;
         const queue = await reopen();
+        assert.equal((await queue.lookup(id)).currentAttempt, false);
+        s.accepted = before.accepted;
         assert.equal((await queue.lookup()).id, before.accepted);
         await assert.rejects(queue.retry(id), /review/i);
         assert.equal(await queue.retry(before.accepted), before.accepted);
@@ -1127,7 +1129,7 @@ for (const hd of [false, true]) {
         if (stale) await assert.rejects(stale.authorize(), /review changed/);
       }
       const release = await reopen();
-      assert.deepEqual(await release.lookup(), { id, result: null, summary: saved.summary });
+      assert.deepEqual(await release.lookup(), { id, result: null, summary: saved.summary, currentAttempt: true });
       for (const key of hd ? ['approval', 'commitment', 'queuedHash'] : ['approval', 'commitment']) {
         s[key] = bytes(88);
         await assert.rejects(release.retry(id), /state changed/i);
@@ -1976,7 +1978,9 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   Object.assign(slots.get(original.address), before);
   Object.assign(s, prior, { receipt: null, transactions: [other] });
   const count = surviving.signatures();
-  flow = await start(await unlock(0));
+  const reopened = await unlock(0);
+  const journal = await own.panel({ ...reopened, current: () => true, vault: reopened.vault(surviving.journal) });
+  flow = await start(reopened);
   await click('Recent transaction');
   assert.equal(row('Hash'), other);
   await flow.act({ rev: flow.view().rev, op: 'back' });
@@ -1991,6 +1995,29 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   }
   ownerOffline = false;
   assert.equal((await click('Check again')).title, 'No receipt yet');
+
+  // The current attempt can change while a decision receipt is open.
+  // A refresh must keep the old hash without offering an impossible retry.
+  await journal.save(attempt, other);
+  assert.equal((await click('Resend signed transaction')).title, 'Receipt unavailable');
+  const olderReceipt = async () => {
+    const page = await click('Check again');
+    assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
+    assert.equal(row('Account'), original.address);
+    assert.equal(row('Hash'), id);
+    assert.match(page.notice, /no longer the current attempt/);
+  };
+  await olderReceipt();
+  await olderReceipt();
+  // Without a nonce-specific entry, the owner's latest receipt is authoritative.
+  await journal.save('receipt/' + original.address, other);
+  await journal.save(attempt, null);
+  await olderReceipt();
+  // A rewind can select this exact attempt again despite a later saved receipt.
+  await journal.save(attempt, id);
+  const pending = await click('Check again');
+  assert.equal(pending.title, 'No receipt yet');
+  assert.deepEqual(pending.actions.map(a => a.label), ['Check again', 'Resend signed transaction']);
   assert.equal(sent.length, 1);
   assert.equal(surviving.signatures(), count);
   assert.deepEqual(positions, afterSign);

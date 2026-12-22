@@ -491,8 +491,11 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     // After a rewind, first offer the exact attempt at the restored nonce.
     // A later attempt must not destroy the preceding authorization.
+    async function currentReceiptId() {
+      return await read(entry('attempt', state.nonce)) ?? await read('receipt/' + address);
+    }
     async function receipt(submittedId) {
-      const id = submittedId ?? await read(entry('attempt', state.nonce)) ?? await read('receipt/' + address);
+      const id = submittedId ?? await currentReceiptId();
       if (typeof id !== 'string') return;
       const saved = await read(entry('signed', id));
       const { ref, raw, review, summary } = saved;
@@ -560,6 +563,10 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       const { ref, raw, review, summary } = saved;
       try {
         const result = await client.lookupSaved(ref, review, raw);
+        // The displayed hash stays pinned, but retry selects the current attempt.
+        // Read the journal after the RPC in case another submission replaced it.
+        if (result === null)
+          return { id: ref.id, result, summary, currentAttempt: ref.id === await currentReceiptId() };
         return { id: ref.id, result, summary };
       } catch (error) {
         if (error instanceof UnverifiedFrameInclusion && error.inclusion.id === ref.id)
