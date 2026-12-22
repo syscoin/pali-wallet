@@ -1840,9 +1840,12 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   const local = await wallet.open();
   const other = (await (await local.prepare(transfer)).authorize()).id;
   const sent = [];
+  let ownerOffline = false;
   async function rpc(method, params) {
     const to = method === 'eth_call' ? params[0].to : params[0];
     if (to === first.primary.address || to === other) return own.request(method, params);
+    if (ownerOffline && method === 'eth_getBalance' && to === original.address)
+      throw Error('Owner account unavailable');
     const reply = await request(method, params);
     if (method === 'eth_sendRawTransaction') {
       const tx = decodeFrameTransaction(params[0]);
@@ -1929,7 +1932,19 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   assert.equal(row('Hash'), other);
   await flow.act({ rev: flow.view().rev, op: 'back' });
   await click('Recovery');
-  assert.equal((await click('Recovery decision receipt')).title, 'No receipt yet');
+  ownerOffline = true;
+  for (const label of ['Recovery decision receipt', 'Check again']) {
+    const page = await click(label);
+    assert.equal(page.title, 'Receipt unavailable');
+    assert.equal(row('Owner account'), original.address);
+    assert.equal(row('Hash'), id);
+    assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
+  }
+  ownerOffline = false;
+  assert.equal((await click('Check again')).title, 'No receipt yet');
+  assert.equal(sent.length, 1);
+  assert.equal(surviving.signatures(), count);
+  assert.deepEqual(positions, afterSign);
   assert.equal(row('Hash'), id);
   assert.equal(row('Estimated fee source'), 'SYS');
   assert.equal(row('Fee paid'), undefined);
