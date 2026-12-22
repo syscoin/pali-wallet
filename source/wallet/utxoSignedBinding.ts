@@ -21,6 +21,7 @@ import {
   createUtxoFeeReview,
   getSyscoinPsbtValueSummary,
   getVerifiedSyscoinPsbtValueSummary,
+  type RawTransactionBatchFetcher,
   isPositiveSptAmount,
 } from '../utils/syscoinPsbtValues.ts';
 import { utxoInputOutpoints } from '../utils/utxoAcknowledgedInputs.ts';
@@ -344,6 +345,7 @@ export async function prepareUtxoSignedBinding(
     assertCurrent: () => void;
     assertP2MRPaymentActive?: (genesisHash: string) => Promise<void>;
     fetchPreviousTransaction: (txid: string) => Promise<unknown>;
+    fetchPreviousTransactions?: RawTransactionBatchFetcher;
     onFundingProgress?: (completed: number, total: number) => void;
     ownsPaymentScript?: (script: Uint8Array, change?: boolean) => boolean;
     successor?: UtxoCompactOutput;
@@ -460,7 +462,8 @@ export async function prepareUtxoSignedBinding(
     undefined,
     (verified) => {
       parents = verified;
-    }
+    },
+    ports.fetchPreviousTransactions
   );
   check();
   const paymentChain = p2mrPaymentNetwork(scope.network);

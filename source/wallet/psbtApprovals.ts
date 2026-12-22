@@ -47,6 +47,7 @@ import {
   assertUtxoFeeReview,
   isPositiveSptAmount,
   getVerifiedSyscoinPsbtValueSummary,
+  type RawTransactionBatchFetcher,
   type UtxoFeeReview,
 } from '../utils/syscoinPsbtValues.ts';
 
@@ -81,6 +82,7 @@ export type PsbtNetwork = Readonly<{
 }>;
 export type PsbtOwnedRead = Parameters<ISyscoinTransactions['signPSBT']>[1] & {
   assertP2MRPaymentActive?(genesisHash: string): Promise<void>;
+  fetchPreviousTransactions?: RawTransactionBatchFetcher;
 };
 export type PsbtApprovalReview = Readonly<{
   burnDestination?: string;
@@ -294,7 +296,8 @@ export async function verifyPsbtEnvelope(
     reviewedParents,
     (parents) => {
       verifiedParents = parents;
-    }
+    },
+    read.fetchPreviousTransactions
   );
   check();
   const usesP2MRInput = summary.inputScripts.some(isP2MRScript);
@@ -392,11 +395,12 @@ export function reviewSysxTransfer(
   if (
     decoded &&
     (decoded.syscoin?.txtype !== getSyscoinTxType(version) ||
-      outputs.some(({ script }, i) => {
+      outputs.some(({ script: outputScript }, i) => {
         const output = decoded.vout?.[i];
         return (
           output?.n !== i ||
-          output.scriptPubKey?.hex !== Buffer.from(script).toString('hex') ||
+          output.scriptPubKey?.hex !==
+            Buffer.from(outputScript).toString('hex') ||
           (i === data
             ? output.scriptPubKey.type !== 'nulldata'
             : getCanonicalOutputRecipient(output, network) !== address)
