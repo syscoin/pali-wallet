@@ -37,7 +37,7 @@ test('isolated regtest SHRINCS accepts the fixed stateless profile', async () =>
   const { signature } = await execute<{ signature: string }>(job);
   assert.equal(signature.length, 5777 * 2);
   assert.equal(createHash('sha256').update(Buffer.from(signature, 'hex')).digest('hex'),
-    '0ae7921f2b372e192921b480008f0f9ccee598ec82b279856be16c4ca222ec27');
+    '3ef096a87043e7abd848e8f530bf3f8ba86d78c7923a4f5b8bdd94faaf586e0b');
   const verify = { type: 'verifyRegtestShrincsPayment', publicKey, digest: job.digest, signature } as const;
   assert.deepEqual(await execute(verify), { verified: true });
   assert.deepEqual(await execute({ ...verify, domain:'private-zksys' }), { verified: false });

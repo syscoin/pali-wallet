@@ -8,7 +8,7 @@ import { paymentOpening, signP2mrPayment } from './p2mr-payment.mjs';
 const core = JSON.parse(readFileSync(new URL('./p2mr-vectors.json', import.meta.url)));
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const genesis = Buffer.from('01' + '00'.repeat(31), 'hex');
-const digestHex = 'a0897581a56cee419315f4431e2d94777c3921f9f0c3be90fe436b66e71b9912';
+const digestHex = 'e5b4b9c501575f44c679b9657461c23afac7479e0af8cdc89d8fbaacf4644beb';
 
 export async function testP2mrPayments(module, disposable) {
   // Published depth-six UXMSS test seed from the pinned draft's gen_test_vectors.py.

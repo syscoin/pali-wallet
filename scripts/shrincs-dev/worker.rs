@@ -1,7 +1,7 @@
 use shrincs::{keygen, params::SL_SIGNATURE_SIZE, sign, verify, Structure};
 use std::cell::RefCell;
 
-const CONTEXT: &[u8] = b"SYS_P2MR_SHRINCS_DEV";
+const CONTEXT: &[u8] = b"SYS_P2MR_SHRINCS_PAYMENT_SPEND_V1";
 const OWNER_CONTEXT: &[u8] = b"SYS_SENTRY_SHRINCS_OWNER_V1";
 
 fn signature_context(domain: u32) -> Option<&'static [u8]> {

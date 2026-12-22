@@ -29,7 +29,7 @@ pub extern "C" fn initialize(fresh: u32, domain: u32, depth: u8) -> bool {
         }
         let context: &[u8] = match domain {
             0 => b"",
-            1 => b"SYS_P2MR_SHRINCS_DEV",
+            1 => b"SYS_P2MR_SHRINCS_PAYMENT_SPEND_V1",
             _ => return false,
         };
         if !matches!(depth, 6 | 8) {

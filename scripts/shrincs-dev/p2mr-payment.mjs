@@ -15,7 +15,7 @@ function leafHash(version, script) {
 
 export function paymentOpening(genesisLE, publicKey) {
   if (genesisLE.length !== 32 || publicKey.length !== 48) throw new Error('Invalid payment opening');
-  const commitment = tagged('Syscoin/P2MR/SHRINCS/PaymentKey/dev', genesisLE, publicKey);
+  const commitment = tagged('Syscoin/P2MR/SHRINCS/PaymentKey/v1', genesisLE, publicKey);
   const script = bytes(Buffer.from([0x53, 32]), genesisLE, Buffer.from([32]), commitment, Buffer.from([0xac]));
   const tapleaf = leafHash(0xc4, script);
   const sibling = leafHash(0xc0, Buffer.from([0x6a]));
