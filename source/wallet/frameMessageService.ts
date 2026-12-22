@@ -1,5 +1,8 @@
 import {
   AbiCoder,
+  TypedDataEncoder,
+  hashMessage,
+  keccak256,
   ZeroAddress,
   ZeroHash,
   concat,
@@ -10,11 +13,12 @@ import {
 } from 'ethers';
 
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
+import { frameSiteNetwork, frameSiteOrigin } from '../shared/frameSite.ts';
 import {
-  frameMessageTarget,
-  parseFrameMessage,
-  type FrameMessage,
-} from '../shared/frameMessage.ts';
+  readFrameWeb3Message,
+  receiverFields,
+  type FrameWeb3Message,
+} from '../shared/frameWeb3.ts';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
 import { pairPrivateGuardianFrameRpc } from './eip8141PrivateRpc.mjs';
@@ -44,57 +48,63 @@ type Options = {
 type Snapshot = {
   address: string;
   commitment: string | null;
+  deployment?: { data: string; factory: string };
   rotation: bigint;
 };
 const zero = BigInt(0);
 
-export function frameMessageDigest(
-  input: FrameMessage,
-  origin: string,
-  genesis: string,
-  state: Snapshot
+export function messageAuthorization(
+  digest: string,
+  chainId: number,
+  account: string,
+  rotation: bigint
 ) {
-  const receive = input.purpose === 'receive';
-  return sha256(
+  return keccak256(
     AbiCoder.defaultAbiCoder().encode(
+      ['bytes32', 'uint256', 'address', 'uint64', 'bytes32'],
       [
-        'bytes32',
-        'uint256',
-        'bytes32',
-        'address',
-        'uint64',
-        'bytes32',
-        'bytes32',
-        'uint64',
-        'bytes32',
-      ],
-      [
-        id(receive ? 'Pali/Frame/Receive/v1' : 'Pali/Frame/Message/v1'),
-        input.chainId,
-        genesis,
-        state.address,
-        state.rotation,
-        id(origin),
-        input.challenge,
-        input.expiresAt,
-        receive ? ZeroHash : id(input.message),
+        id('Syscoin/Frame/SHRINCS/Message/v1'),
+        chainId,
+        account,
+        rotation,
+        digest,
       ]
     )
   );
 }
 
-function review(
-  input: FrameMessage,
+function typedDigest(input: FrameWeb3Message, origin: string) {
+  if (input.purpose === 'siwe') return hashMessage(input.message);
+  return TypedDataEncoder.hash(
+    { name: 'zkSYS Bridge', version: '1', chainId: input.chainId },
+    { BridgeRecipient: receiverFields },
+    {
+      origin,
+      sourceChainId: input.sourceChainId,
+      sourceAccount: input.sourceAccount,
+      destinationChainId: input.chainId,
+      destinationGenesis: input.destinationGenesis,
+      recipient: input.sender,
+      challenge: input.challenge,
+      expiresAt: input.expiresAt,
+    }
+  );
+}
+
+function web3Review(
+  input: FrameWeb3Message,
   origin: string,
-  genesis: string,
   state: Snapshot
 ): NevmFrameReview {
-  const receive = input.purpose === 'receive';
+  const signIn = input.purpose === 'siwe';
   return {
-    title: receive ? 'Confirm your receiving address' : 'Sign a Frame message',
-    description:
-      'This shares your current public key, salt and a signature with the site. No transaction, fee or key rotation is involved.',
-    button: receive ? 'Confirm address' : 'Sign message',
+    title: signIn
+      ? 'Sign in with your Frame account'
+      : 'Confirm your receiving address',
+    button: signIn ? 'Sign in' : 'Confirm address',
+    description: signIn
+      ? 'Sign the message below to sign in. No funds move and no payment key is used.'
+      : 'Confirm control of this receiving address. This does not send or approve a transfer.',
     rows: [
       { label: 'Requesting site', value: origin },
       {
@@ -102,42 +112,73 @@ function review(
         value:
           input.chainId === 5757
             ? 'zkSYS · 5757'
-            : input.chainId === 5700
-            ? 'Tanenbaum NEVM · 5700'
-            : 'Syscoin NEVM · 57',
+            : input.chainId === 57
+            ? 'Syscoin NEVM · 57'
+            : 'Tanenbaum NEVM · 5700',
       },
       { label: 'Frame account', value: state.address },
-      ...(receive
-        ? [
+      ...(input.purpose === 'siwe'
+        ? [{ label: 'Sign-in message', value: input.message }]
+        : [
+            { label: 'Application', value: 'zkSYS Bridge' },
+            { label: 'Source chain ID', value: String(input.sourceChainId) },
+            { label: 'Sending account', value: input.sourceAccount },
+            { label: 'Destination genesis', value: input.destinationGenesis },
+            { label: 'Challenge', value: input.challenge },
             {
-              label: 'Purpose',
-              value: 'Confirm control of the receiving key only',
+              label: 'Expires',
+              value: new Date(input.expiresAt * 1000).toISOString(),
             },
-          ]
-        : [{ label: 'Message', value: input.message }]),
-      {
-        label: 'Signing key changes',
-        value:
-          state.rotation === BigInt(0)
-            ? '0 (original key)'
-            : String(state.rotation),
-      },
-      {
-        label: 'Expires',
-        value: new Date(input.expiresAt * 1000).toISOString(),
-      },
-      { label: 'Challenge', value: input.challenge },
-      { label: 'Genesis', value: genesis },
+          ]),
     ],
   };
 }
 
-export async function openFrameMessage(options: Options) {
-  const { origin, network, current, run, checkDocument } = options;
+export async function openWeb3FrameMessage(
+  options: Options & { method: string; sender: string }
+) {
+  const target = frameSiteNetwork(options.network);
+  if (!target || !frameSiteOrigin(options.network, options.origin))
+    throw Error('Frame signing unavailable.');
+  const input = readFrameWeb3Message(
+    options.method,
+    options.params,
+    target.chainId,
+    options.origin,
+    options.sender,
+    target.genesis
+  );
+  const review = await prepareMessage(options, input, target);
+  return {
+    ...review,
+    async confirm(): Promise<string> {
+      const signed = await review.confirm();
+      const inner = concat([
+        signed.paymentHash,
+        signed.publicKey,
+        signed.signature,
+      ]);
+      if (!signed.deployment) return inner;
+      // ERC-6492 lets a verifier simulate CREATE2, without funding or sending
+      // a transaction. The factory and exact init code come from the local profile.
+      return concat([
+        AbiCoder.defaultAbiCoder().encode(
+          ['address', 'bytes', 'bytes'],
+          [signed.deployment.factory, signed.deployment.data, inner]
+        ),
+        '0x' + '6492'.repeat(16),
+      ]);
+    },
+  };
+}
+
+async function prepareMessage(
+  options: Options,
+  input: FrameWeb3Message,
+  target: NonNullable<ReturnType<typeof frameSiteNetwork>>
+) {
+  const { origin, current, run, checkDocument } = options;
   current();
-  const input = parseFrameMessage(options.params, network, origin);
-  const target = frameMessageTarget(input.chainId);
-  if (!target) throw Error('Unregistered Frame network.');
   const { genesis, url } = target;
   const root = frameHdRoot(
     options.phrase,
@@ -163,7 +204,7 @@ export async function openFrameMessage(options: Options) {
     check();
   }
   const chain = BigInt(input.chainId);
-  const { opening, key } = frameOwnerKeys(root, chain, run, check);
+  const { opening, key, credential } = frameOwnerKeys(root, chain, run, check);
   try {
     await live();
     const initialOwner = await opening(zero);
@@ -188,28 +229,41 @@ export async function openFrameMessage(options: Options) {
       )
         throw Error('A finalized Frame block is required.');
       let address: string;
+      let deployment: { data: string; factory: string };
       let stable, tip;
       if (client) {
-        address = prepareNativeAccountDeployment(
+        const account = prepareNativeAccountDeployment(
           guardianDeployment,
           ZeroHash,
           initialOwner,
           chain
-        ).sender;
+        );
+        address = account.sender;
+        deployment = account;
         [stable, tip] = await Promise.all([
           client.readAccount(address, header.hash),
           client.readAccount(address),
         ]);
         for (const state of [stable, tip]) {
-          if (state.validator !== ZeroAddress || state.guardian.frozen)
+          if (
+            state.validator !== ZeroAddress ||
+            state.guardian.frozen ||
+            state.guardian.approvalCommitment !== ZeroHash ||
+            state.guardian.recovery !== ZeroAddress
+          )
             throw Error('The Frame owner is unavailable.');
         }
       } else {
         if (target?.chainId !== 57 && target?.chainId !== 5700)
           throw Error('Unregistered Frame network.');
         const nevm = await pairNevmWalletRpc(request, target.pins);
-        tip = await nevm.state({ initialOwner, userSalt: ZeroHash });
+        const keys = { initialOwner, userSalt: ZeroHash };
+        tip = await nevm.state(keys);
         address = tip.account.sender;
+        const account = nevm.deployment(keys);
+        if (account.sender !== address)
+          throw Error('The NEVM account profile changed.');
+        deployment = account;
         stable = await nevm.finalizedOwner(address, header.hash);
       }
       const again = (await request('eth_getBlockByNumber', [
@@ -227,6 +281,9 @@ export async function openFrameMessage(options: Options) {
       await live();
       return Object.freeze({
         address,
+        deployment: stable.deployed
+          ? undefined
+          : { factory: deployment.factory, data: deployment.data },
         rotation: stable.rotation,
         commitment: stable.commitment,
       });
@@ -234,19 +291,32 @@ export async function openFrameMessage(options: Options) {
     const state = await read();
     const owner =
       state.rotation === zero ? initialOwner : await opening(state.rotation);
-    const { publicKey, salt } = owner;
+    if (input.sender.toLowerCase() !== state.address.toLowerCase())
+      throw Error('Reconnect the current Frame account.');
+    const { publicKey: paymentKey, salt } = owner;
+    const publicKey = await credential(state.rotation);
+    if (sha256(publicKey) !== salt || paymentKey === publicKey)
+      throw Error('Frame message key unavailable.');
+    const paymentHash = sha256(paymentKey);
     if (
       state.commitment !== null &&
       state.commitment !==
-        ownerCommitment(chain, state.rotation, salt, publicKey)
+        ownerCommitment(chain, state.rotation, salt, paymentKey)
     )
       throw Error('This wallet does not control the current Frame owner.');
-    const digest = frameMessageDigest(input, origin, genesis, state);
+    const payload = typedDigest(input, origin);
+    const digest = messageAuthorization(
+      payload,
+      input.chainId,
+      state.address,
+      state.rotation
+    );
     async function unchanged() {
       const fresh = await read();
       if (
         state.address !== fresh.address ||
         state.rotation !== fresh.rotation ||
+        !!state.deployment !== !!fresh.deployment ||
         state.commitment !== fresh.commitment
       )
         throw Error('The Frame owner changed. Review the message again.');
@@ -254,14 +324,14 @@ export async function openFrameMessage(options: Options) {
     await live();
     return {
       sharing: true as const,
-      view: review(input, origin, genesis, state),
+      view: web3Review(input, origin, state),
       close,
       async confirm() {
         if (claimed) throw Error('Frame message already handled.');
         claimed = true;
         try {
           await unchanged();
-          const secret = key(state.rotation, 'key');
+          const secret = key(state.rotation, 'message');
           let signature: string;
           try {
             const signed = await run<{ signature: string }>(
@@ -289,17 +359,12 @@ export async function openFrameMessage(options: Options) {
             throw Error('Invalid Frame message signature.');
           await unchanged();
           await live();
-          return Object.freeze({
-            ...input,
-            origin,
-            genesis,
-            address: state.address,
-            rotation: String(state.rotation),
+          return {
+            paymentHash,
+            deployment: state.deployment,
             publicKey,
-            salt,
-            digest,
             signature,
-          });
+          };
         } finally {
           close();
         }

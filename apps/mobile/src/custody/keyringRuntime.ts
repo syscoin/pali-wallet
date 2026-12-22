@@ -1,5 +1,5 @@
+import {isFrameWeb3Message} from '../../../../source/shared/frameWeb3.ts';
 import { frameSiteOrigin, hasFrameSiteNetworks } from '../../../../source/shared/frameSite.ts';
-import { allowsFrameMessages, frameMessageMethod, hasFrameMessages } from '../../../../source/shared/frameMessage.ts';
 import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
 import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
 import { hasNevmFrameNetwork, nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
@@ -5505,9 +5505,9 @@ export function createKeyringRuntimeFactory(
               check();
               return { snapshot, selected, account, network, approval, check, binding };
             };
-            const nevmFrame: NativeFrameHost | undefined = (hasFrameSiteNetworks || hasNevmFrameNetwork || hasFrameMessages()) && credentialVault && dependencies.runSentryCrypto ? {
+            const nevmFrame: NativeFrameHost | undefined = (hasFrameSiteNetworks || hasNevmFrameNetwork) && credentialVault && dependencies.runSentryCrypto ? {
               supportsBridge: hasNevmFrameNetwork,
-              supportsMessages: hasFrameMessages(),
+              supportsMessages: hasFrameSiteNetworks,
               available(origin, method) {
                 if (!catalogueSnapshot || !connectionNetwork || connectionNetwork.kind !== sdk.INetworkType.Ethereum ||
                     connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
@@ -5515,8 +5515,8 @@ export function createKeyringRuntimeFactory(
                 return !!network && !!findKnownNativeNetwork(network.id, network) &&
                   (method === 'eth_sendTransaction' || method === 'eth_requestAccounts'
                     ? !!dependencies.nevmHistory && !!walletCrypto && frameSiteOrigin(connectionNetwork, origin) && frameSiteOrigin(network, origin)
-                    : method === frameMessageMethod
-                    ? allowsFrameMessages(connectionNetwork, origin) && allowsFrameMessages(network, origin)
+                    : method && isFrameWeb3Message(method)
+                    ? frameSiteOrigin(connectionNetwork,origin) && frameSiteOrigin(network,origin)
                     : !!nevmFrameNetwork(connectionNetwork, origin) && !!nevmFrameNetwork(network, origin));
               },
               prepare(input) {
@@ -5571,6 +5571,7 @@ export function createKeyringRuntimeFactory(
                         if (submitting && (!store || !walletCrypto || walletCrypto !== globalThis.crypto))
                           throw new KeyringRuntimeError('NOT_READY');
                         review = await openNevmFrameReview({ ...owner, onBroadcast, method: request.method, params: request.params,
+                          ...('sender' in request && {sender:request.sender}),
                           ...(submitting && store && walletCrypto && {
                             journal: { ...store, crypto: walletCrypto },
                             slotsFor: frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check),

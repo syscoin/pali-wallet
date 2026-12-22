@@ -1,13 +1,14 @@
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha256';
 import { mnemonicToSeedSync } from 'bip39';
-import { HDNodeWallet, ZeroHash, getAddress, hexlify, id, isHexString } from 'ethers';
+import { HDNodeWallet, ZeroHash, getAddress, hexlify, id, isHexString, sha256 as hashMessageKey } from 'ethers';
 
 import { prepareNativeAccountDeployment } from './eip8141NativeAccount.mjs';
 import { zksysHdRoot, zksysHdScope as scope } from './frameHdRoot.ts';
 import { frameJournalCipher } from './frameJournalCipher.ts';
 import { checkedGuardianJob, guardianCustody } from './guardianCustody.mjs';
 import { guardianDeployment } from './guardianDeployment.mjs';
+import { messagePublicKey } from './frameCredential.ts';
 import { guardianRolePath } from './guardianRole.mjs';
 import { guardianVerifier, signHdFrame } from './guardianVerifier.ts';
 
@@ -35,7 +36,9 @@ function hdKeys(root, run, check, slots) {
     if (!isHexString('0x' + publicKey, 48)) throw Error('Invalid Frame opening.');
     return {
       publicKey: '0x' + publicKey,
-      salt: hexlify(hkdf(sha256, root, 'shrincs-private-v1', label.salt, 32)),
+      salt: key.role === 'owner'
+        ? hashMessageKey(await messagePublicKey(root, label.key, run, check))
+        : hexlify(hkdf(sha256, root, 'shrincs-private-v1', label.salt, 32)),
     };
   });
 

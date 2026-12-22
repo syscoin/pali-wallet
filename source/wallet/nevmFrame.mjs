@@ -471,6 +471,12 @@ async function pairOwner(request, pins, bridge, site = false) {
     // A receive confirmation must also match the owner at finality. It may
     // not advertise an address based on an unfinalized owner rotation.
     finalizedOwner,
+    // A public account reply only includes the sender. Build ERC-6492
+    // calldata locally from the same admitted profile when needed.
+    deployment(keys) {
+      const { initialOwner, userSalt } = identity(keys);
+      return prepareNativeAccountDeployment(paired, userSalt, initialOwner, paired.chainId);
+    },
     async state(keys) {
       const { account, state } = await snapshot(identity(keys));
       return Object.freeze({ ...state, account });

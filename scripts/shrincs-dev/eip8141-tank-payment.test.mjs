@@ -183,7 +183,7 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
     return prepared.review.nextOwner;
   };
   const commitment = await sign(signer, 1455705n,
-    '0xc8f98c8c8a4c08936a81d51c6a4cbbc530b8928a21cfcb4973d249a53c9ae3cd');
+    '0x0b963537bf3cba912c4b38ed2cb26fd4a1b9a07611baf2358103dc8ebb8136e1');
   Object.assign(state, { deployed: true, code: proxy, nonce: '0x2', rotation: 1n, commitment });
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
@@ -194,7 +194,7 @@ test('5757 defaults reproduce both signed payments at 100 native per gas', async
   await assert.rejects(client.prepare(review), /fee cap does not fit/);
   review.fees.maxFee = reviewedFeeCap;
   await sign(successor, 959624n,
-    '0xa5ed687e8be39b3f7725afc6b9297de5c63fc426d4726eed8ba74ab2c0629353');
+    '0x0cdca0c47216c208f6eae5702d85f3a76d43237ebb2cfb87225020d2ed5f1b60');
 });
 
 test('5757 rejects explicit proof gas below the selected signature cost', async () => {

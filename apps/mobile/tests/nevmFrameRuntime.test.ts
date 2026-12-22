@@ -1,3 +1,4 @@
+import { bridgeLogin } from './fixtures/frameMessages.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -136,7 +137,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
         subscribe: changed => owner.subscribe(changed),
       });
       t.after(() => approval.dispose());
-      const request = method === 'eth_sendTransaction' ? { method, params, sender: sender! } as const :
+      const request = method === 'eth_sendTransaction' || method === 'personal_sign' || method === 'eth_signTypedData_v4' ? { method, params, sender: sender! } as const :
         method === 'eth_requestAccounts' ? { method, params: [] as [] } as const : { method, params };
       return frame!.prepare({ request, origin, accountId: accountId!, networkId, approval,
         authentication: createTestPrivateAuthentication(approval.assertCurrent),
@@ -145,17 +146,14 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     const share = await prepare('pali_getFrameAccount', []);
     const account = await share.confirm() as { sender: string; chainId: string };
     assert.notEqual(account.sender, selected.address);
-    assert.deepEqual(jobs, ['deriveRegtestShrincsPayment']);
+    assert.deepEqual(jobs, ['deriveRegtestShrincsPayment', 'deriveRegtestShrincsPayment']);
     assert.equal(sent.length, 0);
-    assert(frame.supportsMessages && frame.available(origin, 'pali_signFrameMessage'));
-    const message = await prepare('pali_signFrameMessage', [{ chainId: 57, purpose: 'receive',
-      challenge: id('mobile receive'), expiresAt: Math.floor(Date.now()/1000) + 180 }]);
+    assert(frame.supportsMessages && frame.available(origin, 'personal_sign'));
+    const message = await prepare('personal_sign',[bridgeLogin(origin,account.sender,57),account.sender],account.sender);
     assert.equal(message.view.rows.find(row => row.label === 'Frame account')?.value, account.sender);
     assert(!jobs.includes('signRegtestShrincsPayment'));
-    const proof = await message.confirm() as { address: string; signature: string; origin: string };
-    assert.equal(proof.address, account.sender);
-    assert.equal(proof.origin, origin);
-    assert.equal(proof.signature.length, 2 + 5777 * 2);
+    const proof=await message.confirm();
+    assert(typeof proof==='string' && proof.endsWith('6492'.repeat(16)) && proof.length===12674);
     assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
     assert.equal(sent.length, 0);
     await assert.rejects(message.confirm());

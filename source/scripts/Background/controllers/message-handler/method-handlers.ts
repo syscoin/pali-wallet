@@ -17,6 +17,7 @@ import {
   projectWalletTokens,
 } from '../../../../shared/dappWalletReads';
 import { frameSiteNetwork } from '../../../../shared/frameSite';
+import { isFrameWeb3Message } from '../../../../shared/frameWeb3';
 import { assertSupportedSyscoinNetwork } from '../../../../shared/syscoinNetworkPolicy';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
 import { captureFrameApproval } from '../../handlers/nevmFrameApproval';
@@ -712,7 +713,10 @@ export class EthMethodHandler implements IMethodHandler {
       });
     }
 
-    if (method === 'eth_sendTransaction' && frameGrant(host))
+    if (
+      (method === 'eth_sendTransaction' || isFrameWeb3Message(method)) &&
+      frameGrant(host)
+    )
       return reviewFrame(context);
     // Handle requestAccounts - connection middleware ensures we're connected
     if (methodName === 'requestAccounts') {

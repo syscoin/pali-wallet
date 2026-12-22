@@ -3,7 +3,7 @@ import { Wallet } from 'ethers';
 import { guardianWallets } from '../guardianWallet';
 import { APPROVAL_CLIENT_READY, APPROVAL_REGISTER } from 'utils/approvalClient';
 
-import { WalletMethodHandler } from './method-handlers';
+import { EthMethodHandler, WalletMethodHandler } from './method-handlers';
 import { getMethodConfig } from './method-registry';
 
 const mockState = jest.fn(),
@@ -28,6 +28,9 @@ jest.mock('../../../../shared/nevmFrameNetwork', () => ({
   ...jest.requireActual('../../../../shared/nevmFrameNetwork'),
   hasNevmFrameNetwork: true,
   nevmFrameNetwork: () => ({}),
+  nevmWalletNetwork: () => ({
+    pins: { chainId: 57, genesisHash: '0x' + '34'.repeat(32) },
+  }),
 }));
 
 jest.mock('../../../../shared/guardianNetworkConfig', () => ({
@@ -89,7 +92,13 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
   mockController.mockReturnValue({
     createPopup,
     wallet,
-    dapp: { getAccount: () => account },
+    dapp: {
+      get: () => grant,
+      getAccount: () =>
+        method === sendMethod
+          ? account
+          : { ...account, address: '0x' + 'ba'.repeat(20) },
+    },
   });
   const close = jest.fn(),
     confirm = jest.fn(async () => hash);
@@ -122,7 +131,10 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
   };
   (self as any).removeEventListener = jest.fn();
   const open = (sender = site) =>
-    new WalletMethodHandler().handle({
+    (method === 'personal_sign' || method === 'eth_signTypedData_v4'
+      ? new EthMethodHandler()
+      : new WalletMethodHandler()
+    ).handle({
       originalRequest: {
         host,
         method,
@@ -252,31 +264,29 @@ it('refuses an unattested site or an approval without a prior review', async () 
   expect(f.getSeed).not.toHaveBeenCalled();
 });
 
-it('delivers the separate Frame message result only after the bound site and popup approve it', async () => {
-  const method = 'pali_signFrameMessage';
-  const request = [
-    {
-      purpose: 'receive',
-      chainId: 5757,
-      challenge: hash,
-      expiresAt: Math.floor(Date.now() / 1000) + 180,
-    },
-  ];
-  const f = setup(method, request);
-  const reply = {
-    address: '0x' + '12'.repeat(20),
-    signature: '0xff' + '34'.repeat(5776),
-  };
-  f.confirm.mockResolvedValueOnce(reply as never);
-  const { pending, send } = await f.begin();
-  expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
-    view: { title: 'Frame review' },
-  });
-  expect(mockPrepare).toHaveBeenCalledWith(
-    expect.objectContaining({ method, params: request, origin: host })
-  );
-  expect(f.confirm).not.toHaveBeenCalled();
-  expect(await send({ kind: 'approve' })).toEqual({ approved: true });
-  expect(await pending).toEqual(reply);
-  expect(f.close).toHaveBeenCalled();
+it('keeps the retired wallet-specific message method out of the RPC registry', () => {
+  expect(getMethodConfig('pali_signFrameMessage')).toBeUndefined();
 });
+
+it.each(['personal_sign', 'eth_signTypedData_v4'])(
+  'routes %s only to the popup for the approved Frame address',
+  async (method) => {
+    const sender = '0x' + 'ba'.repeat(20);
+    const request =
+      method === 'personal_sign' ? ['0x6869', sender] : [sender, '{}'];
+    const f = setup(method, request);
+    const result = '0x' + '13'.repeat(5857);
+    f.confirm.mockResolvedValueOnce(result as never);
+    const { pending, send } = await f.begin();
+    expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+      view: { title: 'Frame review' },
+    });
+    expect(mockPrepare).toHaveBeenCalledWith(
+      expect.objectContaining({ method, sender, origin: host, params: request })
+    );
+    expect(f.confirm).not.toHaveBeenCalled();
+    expect(await send({ kind: 'approve' })).toEqual({ approved: true });
+    expect(await pending).toBe(result);
+    expect(f.close).toHaveBeenCalled();
+  }
+);

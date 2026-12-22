@@ -1,6 +1,7 @@
 import { frameSiteCall, frameSiteNetwork } from '../../../../source/shared/frameSite.ts';
 import { FrameProposals, frameSessionAddress } from './frameSession.ts';
-import { frameMessageMethod, isFrameDappMethod, readFrameMessageParams } from '../../../../source/shared/frameMessage.ts';
+import { isFrameWeb3Message, readFrameWeb3Message } from '../../../../source/shared/frameWeb3.ts';
+import { isNevmFrameMethod } from '../../../../source/shared/nevmFrameNetwork.ts';
 import { NEVM_FRAME_METHODS, type NativeFrameApproval, type NevmFrameRequest } from './nevmFrames.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
@@ -152,7 +153,7 @@ type CallsRequest = Readonly<{
 }>;
 type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
 function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
-  return isFrameDappMethod(request.method) || request.method === 'eth_sendTransaction' && 'sender' in request;
+  return isNevmFrameMethod(request.method) || (isFrameWeb3Message(request.method) || request.method === 'eth_sendTransaction') && 'sender' in request;
 }
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
@@ -657,20 +658,18 @@ export class NativeConnectionsController {
   private transportMethods(): readonly string[] {
     const frame = this.host?.nevmFrame;
     if (!frame) return METHODS;
-    // A qualified owner key can sign without any vault or bridge deployment.
-    return [...METHODS, ...(frame.supportsBridge ? NEVM_FRAME_METHODS : []),
-      ...(frame.supportsMessages ? [frameMessageMethod] : [])];
+    return frame.supportsBridge ? [...METHODS, ...NEVM_FRAME_METHODS] : METHODS;
   }
   private supportedMethods(accountType?: string, verifiedOrigin?: string | null): readonly string[] {
     const context = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.host.context() : undefined;
     const scope = context && this.chainScope(context);
     return this.transportMethods().filter((method) => {
-      if (isFrameDappMethod(method))
+      if (isNevmFrameMethod(method))
         return scope?.kind === 'ethereum' && (!accountType || accountType === 'HDAccount') &&
           !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
       if (context && (!accountType || accountType === 'HDAccount') && frameSiteNetwork(context.network)) {
         if (isLegacyEvmDappSigningMethod(method))
-          return method === 'eth_sendTransaction' && !!verifiedOrigin &&
+          return (method === 'eth_sendTransaction' || (this.host?.nevmFrame?.supportsMessages && isFrameWeb3Message(method))) && !!verifiedOrigin &&
             this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
         // A different signer, HD wallet inventory or account change needs
         // a distinct namespace, never the underlying EOA of this sender.
@@ -1112,6 +1111,9 @@ export class NativeConnectionsController {
   }
   private onEvent(event: WalletConnectTransportEvent) {
     if (this.disposed) return;
+    // Redelivery is not a new user decision. Publishing here would invalidate
+    // the revision of the open review, even though queueSigningRequest deduplicates.
+    if (event.type === 'request' && [...this.requests.values()].some(pending => pending.wire === event.request)) return;
     if (event.type === 'proposal') {
       if (this.pairing && this.pairing.expiresAt <= Date.now()) this.expirePairing(this.pairing);
       if (this.connectionAdmissionBlocked || !this.connectionsEnabled || this.canceledPairings.has(event.proposal.pairingTopic) || event.proposal.expiresAt !== null && event.proposal.expiresAt <= Date.now()) {
@@ -2029,7 +2031,7 @@ export class NativeConnectionsController {
         failure('CONTEXT_CHANGED');
     };
     let responseGuard = guard;
-    const frameCall = request.method === 'eth_sendTransaction' && grant?.frameAccount &&
+    const frameCall = (request.method === 'eth_sendTransaction' || isFrameWeb3Message(request.method)) && grant?.frameAccount &&
       grant.accountType === 'HDAccount' && grant.chainId === context.network.chainId &&
       frameSiteNetwork(context.network)?.genesis === grant.frameAccount.genesis;
     if (isLegacyEvmDappSigningMethod(request.method) && !frameCall &&
@@ -2039,7 +2041,7 @@ export class NativeConnectionsController {
       }, () => this.check(), () => {});
       return;
     }
-    if (isFrameDappMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
+    if (isNevmFrameMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
       await this.queueSigningRequest(request);
       return;
     }
@@ -2510,10 +2512,11 @@ export class NativeConnectionsController {
     if (!permitted) return reject(4100, 'Method or account is not authorized');
     const site = grant.frameAccount;
     const siteSend = wire.method === 'eth_sendTransaction' && !!site;
-    if (site && (!siteSend && !isFrameDappMethod(wire.method) ||
+    const siteMessage=!!site && isFrameWeb3Message(wire.method);
+    if (site && (!siteSend && !siteMessage && !isNevmFrameMethod(wire.method) ||
         connection.engine.getAccount(origin)?.address !== site.sender))
       return reject(4100, 'Request requires the connected Frame account');
-    if (isFrameDappMethod(wire.method) || (siteSend && wire.method === 'eth_sendTransaction')) {
+    if (isNevmFrameMethod(wire.method) || (siteMessage && isFrameWeb3Message(wire.method)) || (siteSend && wire.method === 'eth_sendTransaction')) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
           !this.host!.nevmFrame?.available(origin, wire.method) || saved)
@@ -2531,19 +2534,25 @@ export class NativeConnectionsController {
       return reject(-32005, 'Too many requests');
     let request: SigningRequest | undefined;
     try {
-      if (site && wire.method === 'eth_sendTransaction') {
+      if (site && isFrameWeb3Message(wire.method)) {
+        assertProviderRequestBudget({ method:wire.method, params:wire.params });
+        if (!Array.isArray(wire.params)) throw Error('Invalid Frame signature request');
+        const target=frameSiteNetwork(context.network);
+        if (!target) throw Error('This network is unavailable for Frame signing');
+        readFrameWeb3Message(wire.method,wire.params,target.chainId,origin,site.sender,target.genesis);
+        request={method:wire.method,sender:site.sender,params:wire.params};
+      } else if (site && wire.method === 'eth_sendTransaction') {
         assertProviderRequestBudget({ method:wire.method, params:wire.params });
         if (!Array.isArray(wire.params)) throw Error('Invalid Frame transaction');
         const { request: call, gasPrice } = frameSiteCall(wire.params, Number(context.network.chainId), site.sender);
         request = { method:wire.method, sender:site.sender, params:[{...call,
           ...(gasPrice !== undefined && {gasPrice:'0x'+gasPrice.toString(16)})}] };
-      } else if (isFrameDappMethod(wire.method)) {
+      } else if (isNevmFrameMethod(wire.method)) {
         assertProviderRequestBudget({ method: wire.method, params: wire.params });
         const params = wire.params === undefined ? [] : wire.params;
         if (!Array.isArray(params) || params.length !== (wire.method === 'pali_getFrameAccount' ? 0 : 1))
           throw new Error('Invalid Frame request');
-        request = { method: wire.method, params: wire.method === frameMessageMethod
-          ? [readFrameMessageParams(params, Number(context.network.chainId))] : params };
+        request = { method: wire.method, params };
       } else if (wire.method === 'eth_sendTransaction') {
         if (!Array.isArray(wire.params) || wire.params.length !== 1)
           throw new Error('Invalid transaction parameters');
@@ -2580,7 +2589,7 @@ export class NativeConnectionsController {
     }
     if (!request) return reject(-32602, 'Invalid signing request');
     const personal =
-      request.method === 'personal_sign'
+      !isFrameRequest(request) && request.method === 'personal_sign'
         ? getPersonalSignReview(request.message, origin, account.address)
         : null;
     const error: NativeMessageReviewError | null = wire.verification.isScam

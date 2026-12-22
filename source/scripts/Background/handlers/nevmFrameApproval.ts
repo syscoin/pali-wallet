@@ -1,17 +1,13 @@
 import {
-  allowsFrameMessages,
-  frameMessageMethod,
-  hasFrameMessages,
-  isFrameDappMethod,
-} from '../../../shared/frameMessage';
-import {
   frameSiteOrigin,
   hasFrameSiteNetworks,
   isSiteConnection,
   isSiteRequest,
 } from '../../../shared/frameSite';
+import { isFrameWeb3Message } from '../../../shared/frameWeb3';
 import {
   hasNevmFrameNetwork,
+  isNevmFrameMethod,
   nevmFrameNetwork,
 } from '../../../shared/nevmFrameNetwork';
 import {
@@ -31,7 +27,7 @@ import type { IEnhancedRequestContext } from '../controllers/message-handler/typ
 
 // Classic extension workers need to discover their packaged chunks at startup.
 const signer =
-  (hasFrameSiteNetworks || hasNevmFrameNetwork || hasFrameMessages()) &&
+  (hasFrameSiteNetworks || hasNevmFrameNetwork) &&
   import(
     /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
   ).catch(() => undefined);
@@ -45,8 +41,9 @@ export function captureFrameApproval({
 }: IEnhancedRequestContext['originalRequest']) {
   const { wallet, dapp } = getController();
   const site = isSiteRequest(method);
+  const web3 = isFrameWeb3Message(method);
   const projected =
-    method === 'eth_sendTransaction'
+    method === 'eth_sendTransaction' || web3
       ? dapp.getAccount(host)?.address
       : undefined;
   const access = guardianWallets.get(wallet);
@@ -58,13 +55,11 @@ export function captureFrameApproval({
     sender.tab?.id === undefined ||
     !sender.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
-    (method === 'eth_sendTransaction' && !projected) ||
-    !(site
+    ((method === 'eth_sendTransaction' || web3) && !projected) ||
+    !(site || web3
       ? frameSiteOrigin(vault.activeNetwork, host)
-      : isFrameDappMethod(method) &&
-        (method === frameMessageMethod
-          ? allowsFrameMessages(vault.activeNetwork, host)
-          : nevmFrameNetwork(vault.activeNetwork, host))) ||
+      : isNevmFrameMethod(method) &&
+        nevmFrameNetwork(vault.activeNetwork, host)) ||
     type !== 'HDAccount' ||
     !isLegacyEvmWalletKey(type, account) ||
     account.id !== id
@@ -176,6 +171,7 @@ export function captureFrameApproval({
               )
             : await api.prepareFrame({
                 ...request,
+                ...(web3 && { sender: projected }),
                 access,
                 method,
                 params,

@@ -68,9 +68,9 @@ def owner_material(rotation, label):
     seed = hashlib.sha384(f"pali {label} fixture {rotation}".encode()).digest()
     sk, pk = shrincs.shrincs_keygen(seed, bytes([0, 8]))
     salt = hashlib.sha256(f"pali {label} salt {rotation}".encode()).digest()
-    tag = hashlib.sha256(b"zkSYS/SHRINCS/AccountKey/dev1").digest()
+    tag = hashlib.sha256(b"Syscoin/Frame/SHRINCS/AccountKey/v1").digest()
     commitment = hashlib.sha256(tag + tag + (31337).to_bytes(32, "big") +
-                                rotation.to_bytes(8, "big") + salt + pk).digest()
+                                rotation.to_bytes(8, "big") + salt + hashlib.sha256(pk).digest()).digest()
     return sk, pk, salt, commitment
 
 

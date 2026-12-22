@@ -1,5 +1,6 @@
 import { ZeroHash, formatEther, formatUnits, hexlify, keccak256 } from 'ethers';
 
+import { isFrameWeb3Message } from '../shared/frameWeb3.ts';
 import {
   isNevmFrameMethod,
   nevmFrameNetwork,
@@ -10,7 +11,7 @@ import { parseNevmPayment, type NevmPayment } from '../shared/nevmPayment.ts';
 import { assertJsonWorkBudget } from '../utils/requestPayloadBudget.ts';
 
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
-import { openFrameMessage } from './frameMessageService.ts';
+import { openWeb3FrameMessage } from './frameMessageService.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
 import { frameSiteJournal, previousFrameTerms } from './frameSiteJournal.ts';
 import { frameNetworkTransport } from './guardianNetwork.ts';
@@ -61,6 +62,7 @@ type Options = OwnerOptions & {
   method: string;
   origin: string;
   params: readonly unknown[];
+  sender?: string;
 };
 
 type Session =
@@ -215,7 +217,10 @@ function frameReview(
 export async function openNevmFrameReview(options: Options) {
   const { network, origin, method } = options;
   options.current();
-  if (method === 'pali_signFrameMessage') return openFrameMessage(options);
+  if (isFrameWeb3Message(method)) {
+    if (!options.sender) throw Error('Connect your Frame account first.');
+    return openWeb3FrameMessage({ ...options, sender: options.sender });
+  }
   const registered = nevmFrameNetwork(network, origin);
   if (!registered || !isNevmFrameMethod(method))
     throw Error(

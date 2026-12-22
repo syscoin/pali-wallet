@@ -111,14 +111,14 @@ it('leaves ambiguous submission visible and prevents a retry', async () => {
 });
 
 it('shows the exact text after unlocking and needs a separate signature click', async () => {
-  mockEventName = 'pali_signFrameMessage';
+  mockEventName = 'personal_sign';
   const message = 'My   statement 42';
   command
     .mockReset()
     .mockImplementationOnce((_message, reply) =>
       reply({
         view: {
-          title: 'Sign a Frame message',
+          title: 'Sign in with your Frame account',
           description: 'No transaction.',
           rows: [{ label: 'Message', value: message }],
           button: 'Sign message',

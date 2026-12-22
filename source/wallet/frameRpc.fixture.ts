@@ -4,6 +4,7 @@ import {
   HDNodeWallet,
   ZeroHash,
   hexlify,
+  sha256 as hashMessageKey,
   id,
   toBeHex,
   toQuantity,
@@ -13,11 +14,11 @@ import { resolve } from 'path';
 
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import { EVM_NETWORK_DEFINITIONS } from '../shared/evmNetworks';
-import { frameMessageMethod } from '../shared/frameMessage';
 import * as guardian from '../shared/guardianNetworkConfig';
 import * as nevm from '../shared/nevmFrameNetwork';
 
 import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
+import { messagePublicKey } from './frameCredential';
 import { frameHdRoot } from './frameHdRoot';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianRolePath } from './guardianRole.mjs';
@@ -52,13 +53,6 @@ const challenge = id('one-time request');
 const deploymentMarker =
   '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
 const word = (n: number) => toBeHex(n, 32);
-const input = (chainId: number) => ({
-  purpose: 'receive',
-  chainId,
-  challenge,
-  expiresAt: Math.floor(Date.now() / 1000) + 240,
-});
-
 function fixture(chainId: 57 | 5700 | 5757) {
   const genesis =
     chainId === 5757
@@ -183,9 +177,9 @@ function fixture(chainId: 57 | 5700 | 5757) {
     phrase,
     address,
     index: 0,
-    network: network(chainId === 5700 ? 5700 : chainId === 5757 ? 57 : 5757),
-    params: [input(chainId)],
-    method: frameMessageMethod,
+    network: network(chainId),
+    params: [],
+    method: 'eth_requestAccounts',
     checkDocument: jest.fn(async () => undefined),
     current: jest.fn(),
     run,
@@ -201,8 +195,13 @@ function fixture(chainId: 57 | 5700 | 5757) {
         : { key: 'owner/1/key', salt: 'owner/1/salt' };
     const root = frameHdRoot(phrase, 0, address, chainId, genesis);
     const seed = hkdf(sha256, root, 'shrincs-private-v1', key.key, 48);
-    const salt = hexlify(
-      hkdf(sha256, root, 'shrincs-private-v1', key.salt, 32)
+    const salt = hashMessageKey(
+      await messagePublicKey(
+        root,
+        key.key,
+        runShrincsPaymentJob,
+        () => undefined
+      )
     );
     const { publicKey } = await regtestShrincsPaymentInWorker(
       hexlify(seed).slice(2),
@@ -221,4 +220,4 @@ function fixture(chainId: 57 | 5700 | 5757) {
   return { options, genesis, methods, state, jobs, rotate, broadcasts };
 }
 
-export { origin, address, first, challenge, network, input, fixture };
+export { origin, address, first, challenge, network, fixture };

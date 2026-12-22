@@ -106,7 +106,8 @@ export default function NevmFrame() {
       <section className="min-w-0 rounded-xl border border-brand-blue600 bg-bkg-2 p-4">
         <h2 className="font-medium">
           {view?.title ||
-            (eventName === 'pali_signFrameMessage'
+            (eventName === 'personal_sign' ||
+            eventName === 'eth_signTypedData_v4'
               ? 'Review a Frame signature'
               : eventName === 'eth_sendTransaction'
               ? 'Review a Frame transaction'
@@ -120,7 +121,8 @@ export default function NevmFrame() {
         )}
         <p className="mt-3 text-sm">
           {view?.description ||
-            (eventName === 'pali_signFrameMessage'
+            (eventName === 'personal_sign' ||
+            eventName === 'eth_signTypedData_v4'
               ? 'Enter your Pali password to check the Frame owner. You will review the request before signing.'
               : 'Enter your Pali password to verify your Frame account. You can review the details before approving.')}
         </p>

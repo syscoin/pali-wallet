@@ -12,14 +12,14 @@ import {
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
 import {
-  frameMessageMethod,
-  parseFrameMessage,
-} from '../../../../shared/frameMessage';
-import {
   frameSiteCall,
   frameSiteNetwork,
   frameSiteOrigin,
 } from '../../../../shared/frameSite';
+import {
+  isFrameWeb3Message,
+  readFrameWeb3Message,
+} from '../../../../shared/frameWeb3';
 import {
   isNevmFrameMethod,
   nevmFrameNetwork,
@@ -1540,7 +1540,7 @@ export const frameLaunchSigningMiddleware: Middleware = async (
       const { dapp } = getController();
       const grant = dapp.get(host);
       const address = dapp.getAccount(host)?.address;
-      if (method !== 'eth_sendTransaction')
+      if (method !== 'eth_sendTransaction' && !isFrameWeb3Message(method))
         throw cleanErrorStack(
           ethErrors.provider.unsupportedMethod('Use a supported Frame request.')
         );
@@ -1564,10 +1564,23 @@ export const frameLaunchSigningMiddleware: Middleware = async (
           )
         );
       try {
-        frameSiteCall(params ?? [], profile.chainId, address);
+        if (isFrameWeb3Message(method))
+          readFrameWeb3Message(
+            method,
+            params ?? [],
+            profile.chainId,
+            host,
+            address,
+            profile.genesis
+          );
+        else frameSiteCall(params ?? [], profile.chainId, address);
       } catch {
         throw cleanErrorStack(
-          ethErrors.rpc.invalidParams('Invalid Frame transaction or sender.')
+          ethErrors.rpc.invalidParams(
+            isFrameWeb3Message(method)
+              ? 'Check the sign-in or receiving request and selected Frame account.'
+              : 'Invalid Frame transaction or sender.'
+          )
         );
       }
       return next();
@@ -1593,15 +1606,7 @@ export const frameLaunchSigningMiddleware: Middleware = async (
 
 const frameBridgePolicyMiddleware: Middleware = (context, next) => {
   const { method, host, params = [] } = context.originalRequest;
-  if (method === frameMessageMethod) {
-    try {
-      parseFrameMessage(params, store.getState().vault.activeNetwork, host);
-    } catch {
-      throw cleanErrorStack(
-        ethErrors.rpc.invalidParams('Frame message unavailable or expired.')
-      );
-    }
-  } else if (isNevmFrameMethod(method)) {
+  if (isNevmFrameMethod(method)) {
     if (!nevmFrameNetwork(store.getState().vault.activeNetwork, host))
       throw cleanErrorStack(
         ethErrors.provider.unsupportedMethod(

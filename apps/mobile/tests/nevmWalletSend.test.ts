@@ -1,3 +1,4 @@
+import { bridgeRecipient } from './fixtures/frameMessages.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -133,7 +134,7 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     const frame = host.nevmFrame;
     assert(frame && frame.supportsMessages && !frame.supportsBridge);
     const origin = 'https://bridge.invalid';
-    assert(frame.available(origin, 'pali_signFrameMessage'));
+    assert(frame.available(origin, 'eth_signTypedData_v4'));
     assert(!frame.available(origin, 'pali_getFrameAccount'));
     assert(!frame.available(origin, 'pali_sendFrameTransaction'));
     assert(!('openNevmWallet' in host) && !('readNevmWalletHistory' in host));
@@ -161,6 +162,7 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     balance = 0n;
     const short = await open(draft);
     const fundingAddress = short.view.rows.find(r => r.label === 'Frame account')?.value;
+    assert(fundingAddress);
     assert.equal(short.view.infoOnly, true);
     assert.equal(short.view.rows.find(r => r.label === 'Frame balance')?.value, '0.0 ' + symbol);
     assert(short.view.rows.find(r => r.label === 'Additional ' + symbol + ' needed')?.value.endsWith(' ' + symbol));
@@ -205,15 +207,13 @@ for (const { chainId, genesisHash } of pins) test('wallet-only NEVM SYS Send bin
     });
     try {
       const receive = await frame.prepare({ origin, accountId, networkId, approval,
-        request: { method: 'pali_signFrameMessage', params: [{ chainId, purpose: 'receive',
-          challenge: '0x' + '42'.repeat(32), expiresAt: Math.floor(Date.now() / 1000) + 180 }] },
+        request: { method:'eth_signTypedData_v4', sender:fundingAddress,
+          params:[fundingAddress,JSON.stringify(bridgeRecipient(origin,fundingAddress,chainId,genesisHash))] },
         authentication: createTestPrivateAuthentication(approval.assertCurrent),
         checkDocument: async () => approval.assertCurrent(), onBroadcast() { assert.fail('Unexpected send'); } });
       assert.equal(receive.view.rows.find(r => r.label === 'Frame account')?.value, fundingAddress);
-      const proof = await receive.confirm() as { address: string; signature: string; origin: string };
-      assert.equal(proof.address, fundingAddress);
-      assert.equal(proof.origin, origin);
-      assert.equal(proof.signature.length, 2 + 5777 * 2);
+      const proof=await receive.confirm();
+      assert(typeof proof==='string' && proof.endsWith('6492'.repeat(16)) && proof.length===12674);
       assert.equal(sent.length, 1);
     } finally {
       approval.dispose();
