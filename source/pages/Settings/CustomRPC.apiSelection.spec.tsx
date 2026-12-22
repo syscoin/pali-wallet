@@ -20,6 +20,7 @@ import { Provider } from 'react-redux';
 
 import { withBundledEvmChainSuggestions } from '../../shared/chainCatalogueData';
 import { coinGeckoNativeQuoteUrl } from '../../shared/nativeCoinQuotes';
+import { canReviewEvmDappRequest } from '../../shared/syscoinNetworkPolicy';
 import EvmAssetsController from 'scripts/Background/controllers/assets/evm';
 import MainController from 'scripts/Background/controllers/MainController';
 import { withUtxoRpcVerification } from 'scripts/Background/controllers/providers/utxoRpcVerification';
@@ -104,6 +105,9 @@ const beta = withBundledEvmChainSuggestions().find(
 const sameIdEvm = withBundledEvmChainSuggestions().find(
   (chain) => chain.chainId === 5700
 )!;
+const sepolia = withBundledEvmChainSuggestions().find(
+  (chain) => chain.chainId === 11155111
+)!;
 const ZKSYS_API = 'https://explorer-zk.syscoin.org/api';
 const ZKSYS_ALTERNATE = 'https://alternate-zksys.synthetic.invalid';
 const SYS_PRICE_URL = coinGeckoNativeQuoteUrl('syscoin', 'usd');
@@ -119,6 +123,7 @@ const chains = [
   beta,
   sameIdEvm,
   zksys,
+  sepolia,
 ];
 const BLOCKBOOK = 'https://blockbook.api-selection.synthetic.invalid';
 const API_A =
@@ -508,6 +513,29 @@ it('associates the visible explorer API label with its input', async () => {
   expect(field).toBe(apiField());
   await user.click(label);
   expect(field).toHaveFocus();
+});
+
+it('saves optional Sepolia with ordinary Ethereum review only at its bundled RPC', async () => {
+  const user = open();
+  await choose(user, 4);
+  const { saved } = await save(user, 'addCustomRpc', sepolia.chainId);
+  expect(saved).toMatchObject({
+    chainId: 11155111,
+    default: false,
+    kind: INetworkType.Ethereum,
+    url: 'https://ethereum-sepolia-rpc.publicnode.com',
+  });
+  expect(saved.coingeckoId).toBeUndefined();
+  expect(
+    canReviewEvmDappRequest('eth_sendTransaction', saved, 'HDAccount')
+  ).toBe(true);
+  expect(
+    canReviewEvmDappRequest(
+      'eth_sendTransaction',
+      { ...saved, url: 'https://other.invalid' },
+      'HDAccount'
+    )
+  ).toBe(false);
 });
 
 it.each(['absent', 'different-native', 'rejected'] as const)(

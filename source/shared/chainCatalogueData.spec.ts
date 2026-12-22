@@ -11,13 +11,20 @@ const base = {
   nativeCurrency: { name: 'Example', symbol: 'EX', decimals: 18 },
 };
 
-it('bundles Gateway for explicit addition and pins its identity over conflicting remote rows', () => {
+it('pins the optional Gateway and Sepolia suggestions over conflicting remote rows', () => {
   const local = withBundledEvmChainSuggestions();
   expect(local.map(({ chainId }) => chainId)).toEqual([
-    57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570,
+    57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570, 11155111,
   ]);
   expect(local).toEqual(
     expect.arrayContaining([
+      expect.objectContaining({
+        chainId: 11155111,
+        name: 'Ethereum Sepolia Testnet',
+        isTestnet: true,
+        nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+        rpc: [{ url: 'https://ethereum-sepolia-rpc.publicnode.com' }],
+      }),
       expect.objectContaining({
         chainId: 57570,
         coingeckoId: 'syscoin',
@@ -34,9 +41,10 @@ it('bundles Gateway for explicit addition and pins its identity over conflicting
   );
   const remote = parseEvmChainCatalogue([
     { ...base, chainId: 57570, rpc: [{ url: 'https://wrong.invalid' }] },
+    { ...base, chainId: 11155111, rpc: [{ url: 'https://wrong.invalid' }] },
     { ...base, rpc: [{ url: 'https://example.invalid' }] },
   ]);
-  expect(withBundledEvmChainSuggestions(remote)).toEqual([...local, remote[1]]);
+  expect(withBundledEvmChainSuggestions(remote)).toEqual([...local, remote[2]]);
   expect(withBundledEvmChainSuggestions()[0]).not.toBe(local[0]);
 });
 

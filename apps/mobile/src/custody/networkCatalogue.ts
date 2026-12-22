@@ -62,8 +62,8 @@ export function withBundledNativeNetworkSuggestions(chains: readonly NativeNetwo
     seen.add(chainId);
     return true;
   })];
-  return supportedOnly ? suggestions.filter(({chainId, rpc}) =>
-    isSupportedSyscoinNetwork({kind: 'evm', chainId, rpcUrl: rpc[0].url})) : suggestions;
+  return supportedOnly ? suggestions.filter(({chainId, rpc, isTestnet}) =>
+    isSupportedSyscoinNetwork({kind: 'evm', chainId, rpcUrl: rpc[0].url, testnet: isTestnet})) : suggestions;
 }
 
 /** A network view owns one lazy lookup at a time. Only Retry replaces a failure. */

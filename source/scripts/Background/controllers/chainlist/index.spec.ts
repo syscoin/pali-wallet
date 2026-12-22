@@ -27,7 +27,7 @@ it('retains all bundled suggestions when the remote catalogue is unavailable', a
     'ethereum' as never
   );
   expect(rows.map(({ chainId }) => chainId)).toEqual([
-    57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570,
+    57, 1, 8453, 42161, 570, 5757, 5700, 57057, 57570, 11155111,
   ]);
   expect(rows).toEqual(
     expect.arrayContaining([
@@ -140,7 +140,7 @@ it.each(['HTTP', 'parse', 'bounds'] as const)(
     const rows = await ChainListService.getInstance().getChainData(
       'ethereum' as never
     );
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(10);
     expect(rows.some((row) => row.chainId === 137)).toBe(false);
     expect(chromeStorage.setItem).not.toHaveBeenCalled();
     expect(retryableFetch).toHaveBeenCalledTimes(1);
