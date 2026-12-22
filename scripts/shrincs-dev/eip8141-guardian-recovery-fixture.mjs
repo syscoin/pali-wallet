@@ -32,9 +32,9 @@ const limits = {
 };
 const details = {
   nextCommitment: bytes(31),
-  newRotation: 0n,
+  newRotation: 2n,
   nextApproval: bytes(32),
-  approvalRotation: 1n,
+  approvalRotation: 2n,
   epoch: 7n,
   salt: bytes(33),
 };
@@ -167,6 +167,7 @@ function fixture(overrides = {}, options = config) {
         freezeUntil: protectedAccount ? s.freezeUntil : 0n,
       };
       for (const [name, val] of Object.entries(reads)) if (data === call(name + '()')) return word(val);
+      if (to === guardian && data === call('ownerRotation()')) return word(0n);
       if (data === '0x91ee7961') return to === account ? s.ownerCommitment ?? commit(user.initialOwner) : commit(contact.initialOwner);
     }
     return request(method, params);

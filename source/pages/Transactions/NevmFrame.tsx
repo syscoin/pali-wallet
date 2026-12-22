@@ -85,9 +85,7 @@ export default function NevmFrame() {
       }
     } catch {
       setError(
-        view &&
-          (eventName === 'pali_sendFrameTransaction' ||
-            eventName === 'eth_sendTransaction')
+        view && eventName === 'eth_sendTransaction'
           ? 'Submission status unknown. Check the Frame account before retrying.'
           : 'The review is unavailable. Close this window and request it again.'
       );

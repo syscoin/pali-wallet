@@ -21,10 +21,6 @@ import {
   readFrameWeb3Message,
 } from '../../../../shared/frameWeb3';
 import {
-  isNevmFrameMethod,
-  nevmFrameNetwork,
-} from '../../../../shared/nevmFrameNetwork';
-import {
   assertSupportedSyscoinNetwork,
   assertZksysDappPolicy,
   canReviewEvmDappRequest,
@@ -1478,10 +1474,7 @@ export const blacklistCheckingMiddleware: Middleware = async (
     }
   };
 
-  if (
-    originalRequest.method === 'eth_sendTransaction' ||
-    originalRequest.method === 'pali_sendFrameTransaction'
-  ) {
+  if (originalRequest.method === 'eth_sendTransaction') {
     const txParams = originalRequest.params?.[0];
     if (txParams) {
       const controller = getController().wallet;
@@ -1573,12 +1566,16 @@ export const frameLaunchSigningMiddleware: Middleware = async (
             address,
             profile.genesis
           );
-        else frameSiteCall(params ?? [], profile.chainId, address);
+        else
+          frameSiteCall(params ?? [], profile.chainId, address, {
+            network: activeNetwork,
+            origin: host,
+          });
       } catch {
         throw cleanErrorStack(
           ethErrors.rpc.invalidParams(
             isFrameWeb3Message(method)
-              ? 'Check the sign-in or receiving request and selected Frame account.'
+              ? 'Check the signing request and selected Frame account.'
               : 'Invalid Frame transaction or sender.'
           )
         );
@@ -1604,31 +1601,6 @@ export const frameLaunchSigningMiddleware: Middleware = async (
   return next();
 };
 
-const frameBridgePolicyMiddleware: Middleware = (context, next) => {
-  const { method, host, params = [] } = context.originalRequest;
-  if (isNevmFrameMethod(method)) {
-    if (!nevmFrameNetwork(store.getState().vault.activeNetwork, host))
-      throw cleanErrorStack(
-        ethErrors.provider.unsupportedMethod(
-          'NEVM Frames are unavailable for this site or chain.'
-        )
-      );
-    if (
-      !Array.isArray(params) ||
-      (method === 'pali_getFrameAccount'
-        ? params.length !== 0
-        : params.length !== 1 ||
-          !/^0x[0-9a-fA-F]{40}$/.test(params[0]?.to) ||
-          typeof params[0]?.data !== 'string' ||
-          params[0].data.length > 262146)
-    )
-      throw cleanErrorStack(
-        ethErrors.rpc.invalidParams('Invalid Frame request.')
-      );
-  }
-  return next();
-};
-
 // Batch signing stays disabled before any network, connection or account prompts.
 const batchSigningPolicyMiddleware: Middleware = (context, next) =>
   context.originalRequest.method === 'wallet_sendCalls'
@@ -1641,7 +1613,6 @@ export function createDefaultPipeline(): RequestPipeline {
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
     .use(batchSigningPolicyMiddleware)
-    .use(frameBridgePolicyMiddleware)
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching

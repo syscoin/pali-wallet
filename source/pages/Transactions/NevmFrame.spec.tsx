@@ -5,7 +5,7 @@ import React from 'react';
 
 import NevmFrame from './NevmFrame';
 
-let mockEventName = 'pali_sendFrameTransaction';
+let mockEventName = 'eth_sendTransaction';
 jest.mock('hooks/useQuery', () => ({
   useQueryData: () => ({
     approvalId: 'worker-request',
@@ -45,7 +45,7 @@ const review = {
 };
 const command = jest.fn();
 beforeEach(() => {
-  mockEventName = 'pali_sendFrameTransaction';
+  mockEventName = 'eth_sendTransaction';
   command
     .mockReset()
     .mockImplementationOnce((_message, reply) => reply({ view: review }));
@@ -92,7 +92,7 @@ it('the second click sends a bound confirmation with no transaction or password'
   expect(command.mock.calls[1][0]).toEqual({
     type: 'PALI_APPROVAL_EVENT',
     waitForReply: true,
-    eventName: 'pali_sendFrameTransaction.https://bridge.invalid',
+    eventName: 'eth_sendTransaction.https://bridge.invalid',
     approvalId: 'worker-request',
     command: { kind: 'approve' },
   });

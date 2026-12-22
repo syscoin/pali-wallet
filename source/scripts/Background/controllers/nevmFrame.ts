@@ -1,10 +1,11 @@
+import { nevmFrameNetwork } from '../../../shared/nevmFrameNetwork';
 import { isNevmPayment, type NevmPayment } from '../../../shared/nevmPayment';
 import { canUseNevmWallet } from '../../../shared/nevmWalletPort';
+import { openWeb3FrameMessage } from '../../../wallet/frameMessageService';
 import { openFrameSite } from '../../../wallet/frameSiteService';
 import { frameOwnerSlots } from '../../../wallet/guardianOrigin';
 import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
-  openNevmFrameReview,
   openNevmWalletReview,
   readNevmWalletHistory,
   type NevmHistoryJournal,
@@ -39,24 +40,10 @@ async function ownerSlots(
   }
 }
 
-export async function prepareFrame({
-  access,
-  ...options
-}: Omit<
-  Parameters<typeof openNevmFrameReview>[0],
-  'run' | 'slotsFor' | 'journal'
-> & {
-  access: GuardianWallet;
-}) {
-  if (options.method !== 'pali_sendFrameTransaction')
-    return openNevmFrameReview({ ...options, run: runShrincsPaymentJob });
-  const slotsFor = await ownerSlots(access, options.phrase, options.current);
-  return openNevmFrameReview({
-    ...options,
-    journal,
-    slotsFor,
-    run: runShrincsPaymentJob,
-  });
+export function prepareMessage(
+  options: Omit<Parameters<typeof openWeb3FrameMessage>[0], 'run'>
+) {
+  return openWeb3FrameMessage({ ...options, run: runShrincsPaymentJob });
 }
 
 const journal: NevmHistoryJournal = {
@@ -70,17 +57,22 @@ const journal: NevmHistoryJournal = {
     ),
 };
 
-export function prepareSite(
+export async function prepareSite(
+  access: GuardianWallet,
   options: Omit<Parameters<typeof openFrameSite>[0], 'run' | 'transaction'>,
   transaction?: Omit<
     NonNullable<Parameters<typeof openFrameSite>[0]['transaction']>,
-    'journal'
+    'journal' | 'slotsFor'
   >
 ) {
+  const slotsFor =
+    transaction && nevmFrameNetwork(options.network, options.origin)
+      ? await ownerSlots(access, options.phrase, options.current)
+      : undefined;
   return openFrameSite({
     ...options,
     run: runShrincsPaymentJob,
-    transaction: transaction && { ...transaction, journal },
+    transaction: transaction && { ...transaction, journal, slotsFor },
   });
 }
 

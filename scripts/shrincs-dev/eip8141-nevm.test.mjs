@@ -159,11 +159,8 @@ function simulated({ fixture, owners, userSalt, profile }) {
     signatureBytes: 5777,
     fees: { maxFee: 4000000000000000n, tip: 100000000n },
     transaction: {
-      chainId: status.chainId,
-      genesisHash,
       from: sender,
       to: vault,
-      action: 'deposit',
       data: transactions[2].data,
       value: toQuantity(10n ** 18n),
     },
@@ -512,71 +509,23 @@ test('NEVM computes a native aggregate cap on a counterfactual account', async (
   assert.equal(review.reservation, 2000000000n * review.maxGas);
 });
 
-test('NEVM authorizes only the digest of the displayed, unexpired bridge challenge', async () => {
-  const vector = vectors.get(57);
-  const { fixture, owners } = vector;
-  const { request, pins, options, state } = simulated(vector);
+test('NEVM never turns a bridge registration into a paid transaction', async () => {
+  const { request, pins, options, state } = simulated(vectors.get(57));
   const client = await pairNevmFrameRpc(request, pins);
-  const { review: deposit } = await client.prepare(options);
-  const message = [
-    'Syscoin Bridge Frame transfer creation v1',
-    'Origin: https://bridge.example',
-    'NEVM chain ID: 57',
-    'Genesis: ' + fixture.genesisHash,
-    'Vault: ' + fixture.vault.toLowerCase(),
-    'Relay: ' + relay,
-    'Transfer ID: 66c6b267-1b38-41c7-8a35-1c92202bac68',
-    'Direction: nevm-to-sys',
-    'Frame sender: ' + fixture.sender.toLowerCase(),
-    'P2MR address: ' + deposit.action.address,
-    'Payment commitment: ' + deposit.action.commitment,
-    'Amount in base units: 100000000',
-    'Source asset: SYS',
-    'Initial step: freeze-burn-sys',
-    'Transfer credential commitment: ' + '55'.repeat(32),
-    'Nonce: ' + '66'.repeat(32),
-    'Expires: ' + (Date.now() + 240000),
-  ].join('\n');
-  const transaction = {
-    ...options.transaction,
-    action: 'authorize',
-    message,
-    data: id(message),
-    value: '0x0',
+  const registration = {
+    from: options.transaction.from,
     to: '0x0000000000000000000000000000000000000004',
+    data: id('Syscoin Bridge transfer'),
+    value: '0x0',
   };
-  const authorizeChallenge = (override) =>
-    client.prepare({
-      ...options,
-      transaction: { ...transaction, ...override },
-    });
-  for (const invalid of [
-    { data: ZeroHash },
-    { message: message + ' ' },
-    { to: relay },
-    { value: '0x1' },
-  ])
-    await assert.rejects(authorizeChallenge(invalid));
-  const expired = message.replace(/Expires: [0-9]+$/, 'Expires: 1000000000000');
-  await assert.rejects(
-    authorizeChallenge({ message: expired, data: id(expired) })
-  );
-  const { review, authorize } = await authorizeChallenge({});
-  assert.equal(review.action.kind, 'authorize');
-  assert.equal(review.action.satoshis, 100000000n);
-  assert.equal(review.action.address, deposit.action.address);
-  const { signer } = owners[2];
-  const signed = await authorize({
-    approve: (approved) => approved === review,
-    sign: (digest) => signer.sign(getBytes(digest)),
-    verify: (digest, proof) =>
-      signer.verifyProof(getBytes(digest), getBytes(proof)),
-  });
-  const frame = decodeFrameTransaction(signed.raw).frames.at(-1);
-  assert.equal(frame.target, transaction.to);
-  assert.equal(frame.value, 0n);
-  assert.equal(frame.data, id(message));
-  assert.equal(frame.mode, 2);
+  for (const transaction of [
+    registration,
+    { ...registration, action: 'authorize', message: 'Syscoin Bridge transfer' },
+    { ...options.transaction, action: 'deposit' },
+    { ...options.transaction, genesisHash: pins.genesisHash },
+  ]) {
+    await assert.rejects(client.prepare({ ...options, transaction }), /Invalid NEVM Frame bridge request/);
+  }
   assert.deepEqual(state.sent, []);
 });
 
@@ -611,7 +560,6 @@ test('NEVM only offers relay for an exact v141 burn to this account', async () =
       fees: undefined,
       transaction: {
         ...options.transaction,
-        action: 'relay',
         to: relay,
         value: '0x0',
         data: build(raw),

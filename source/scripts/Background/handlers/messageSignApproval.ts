@@ -13,7 +13,6 @@ import {
 } from '../../../shared/dappMessageRequest';
 import { assertDappTypedDataChain } from '../../../shared/dappTypedDataValidation';
 import { frameSiteNetwork, isSiteRequest } from '../../../shared/frameSite';
-import { isNevmFrameMethod } from '../../../shared/nevmFrameNetwork';
 import {
   prepareDappEncryptionApproval,
   type DappEncryptionSdk,
@@ -49,7 +48,6 @@ export const watchConnectedMessageSignGrant = ({
   if (
     (!isDappMessageMethod(method) &&
       !isDappEncryptionMethod(method) &&
-      !isNevmFrameMethod(method) &&
       !(
         method !== 'wallet_requestPermissions' &&
         isSiteRequest(method) &&

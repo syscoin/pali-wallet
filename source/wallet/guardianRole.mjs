@@ -1,5 +1,5 @@
 // The derivation is separate from the transaction nonce. The latter advances
-// even when only one role signs. A recovery must select a fresh generation.
+// even when only one role signs. Same-seed recovery advances both role paths.
 export function guardianRolePath(chainId, role, generation, rotation) {
   if (
     (chainId !== 5757n && chainId !== 31337n) ||

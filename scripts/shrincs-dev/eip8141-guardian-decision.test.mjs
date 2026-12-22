@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ZeroHash } from 'ethers';
 import { pairPrivateGuardianFrameRpc } from '../../source/wallet/eip8141PrivateRpc.mjs';
+import { recoveryProgress } from '../../source/wallet/guardianRecoveryState.mjs';
 import { block, header } from './eip8141-rpc-fixture.mjs';
 import { abi, bytes, call, details, fixture, pins, user } from './eip8141-guardian-recovery-fixture.mjs';
 
@@ -9,6 +10,52 @@ const pending = (opts) => fixture({
   requireKey: true, delay: 60n, current: details, ready: 1120n, ...opts,
 });
 const device = { sign: (_, n) => bytes(55, n) };
+
+test('consent counts the selected key’s rollover and preserves the other key and veto', async () => {
+  for (const [rotation, approvalRotation, allowed] of [
+    [0n, 0n, ['owner', 'approver']], [1n, 0n, ['approver']], [0n, 1n, ['owner']],
+    [1n, 1n, []], [2n, 0n, []], [0n, 2n, []], [3n, 0n, []], [0n, 3n, []],
+  ]) {
+    const { pair, s } = pending({ now: 1120n, rotation, approvalRotation });
+    const progress = recoveryProgress((await pair.inspect()).state);
+    assert.equal(progress.approvalOpen, allowed.length > 0);
+    assert.equal(progress.retirementOpen, true);
+    await pair.prepare('retire', details);
+    for (const signer of ['owner', 'approver']) {
+      const consent = pair.prepare('approve', details, signer);
+      if (allowed.includes(signer)) await consent;
+      else await assert.rejects(consent, /decision|no longer matches/);
+    }
+    assert.ok(!s.requests.includes('eth_sendRawTransaction'));
+  }
+});
+
+test('single-key consent reserves one rotation, guardian-only execution does not', async () => {
+  const current = { ...details, approvalRotation: 0n, nextApproval: ZeroHash };
+  const { pair, s } = pending({ current, approval: ZeroHash, delay: 0n, now: 1120n, rotation: 1n });
+  await assert.rejects(pair.prepare('approve', current, 'owner'), /no longer matches/);
+  await pair.prepare('retire', current);
+  s.requireKey = false;
+  const completion = await pair.prepare('execute', current);
+  s.rotation++;
+  await assert.rejects(completion.recheck(), /no longer matches/);
+  assert.equal(recoveryProgress((await pair.inspect()).state).completionOpen, false);
+  await pair.prepare('retire', current);
+});
+
+test('guardian vote and completion recheck both live counters before signing', async () => {
+  for (const kind of ['vote', 'execute']) for (const key of ['rotation', 'approvalRotation']) {
+    const { pair, s, review } = fixture({ requireKey: false, ready: kind === 'execute' ? 1000n : 0n });
+    const permission = await pair.prepare(kind, details);
+    const { review: prepared } = await review(permission, {
+      approve: () => { s[key] = 2n; return true; },
+      sign: assert.fail,
+    });
+    await assert.rejects(prepared.authorize(), /no longer matches/);
+    await assert.rejects(pair.prepare(kind, details), /no longer matches/);
+    assert.ok(!s.requests.includes('eth_sendRawTransaction'));
+  }
+});
 
 test('decline is immediate, names the exact request, and skips the spending queue', async () => {
   const { pair, s, review } = pending({ queuedHash: bytes(42), readyAt: 1040n });

@@ -71,11 +71,31 @@ export async function readRecoveryState(request, at, account, g, now, chainId) {
   return Object.freeze({ epoch, proposal, readyAt, expiresAt, details });
 }
 
-export function recoveryProgress({ guardian: g, recoveryState: c, timestamp: now }) {
+// The consenting key rolls once before the account installs the replacement.
+// A guardian completing without consent only rotates its own separate account.
+export function recoveryOptions(state, details = state.recoveryState?.details) {
+  const { guardian: g, rotation, commitment } = state;
+  const dual = g.approvalCommitment !== ZeroHash;
+  const current = [commitment, g.approvalCommitment];
+  const fresh = !!details && details.newRotation > rotation &&
+    (details.nextApproval !== ZeroHash) === dual &&
+    !current.includes(details.nextCommitment) &&
+    (!dual || (details.approvalRotation > g.approvalRotation && !current.includes(details.nextApproval)));
+  const owner = fresh && g.requireSpendingKey && details.newRotation > rotation + 1n;
+  const approver = fresh && g.requireSpendingKey && dual && details.approvalRotation > g.approvalRotation + 1n;
+  // The receiver proves the exact +2 draft. A vote already on chain can
+  // remain usable by one signer after the other key has rotated.
+  const draft = fresh && details.newRotation === rotation + 2n &&
+    (!dual || details.approvalRotation === g.approvalRotation + 2n);
+  return { owner, approver, draft, available: owner || approver || (fresh && !g.requireSpendingKey) };
+}
+
+export function recoveryProgress(state) {
+  const { guardian: g, recoveryState: c, timestamp: now } = state;
   if (!g || g.recovery === ZeroAddress || !c || c.epoch !== g.recoveryEpoch) return null;
   const named = c.proposal !== ZeroHash;
   const expired = named && now >= c.expiresAt;
-  const open = named && now >= c.readyAt && !expired;
+  const open = named && now >= c.readyAt && !expired && recoveryOptions(state).available;
   return {
     approvalOpen: g.requireSpendingKey && open,
     retirementOpen: named || g.frozen,

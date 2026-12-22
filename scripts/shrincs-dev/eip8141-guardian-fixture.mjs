@@ -99,8 +99,8 @@ function derive(label, size) {
     hkdfSync('sha256', master, 'shrincs-private-v1', label, size)
   );
 }
-async function key(role, generation, index, compact) {
-  const path = guardianRolePath(chainId, role, generation, BigInt(index));
+async function key(role, rotation, compact) {
+  const path = guardianRolePath(chainId, role, 0n, rotation);
   const signer = await createFixtureSigner(
     wasm,
     derive(path.key, 48),
@@ -108,6 +108,7 @@ async function key(role, generation, index, compact) {
     'zksys'
   );
   return {
+    rotation,
     opening: { publicKey: signer.publicKey, salt: derive(path.salt, 32) },
     size: compact ? 548 : 5777,
     sign: (digest, size) =>
@@ -121,17 +122,18 @@ async function key(role, generation, index, compact) {
 }
 // The dropped transfer and the later decision share the same on-chain key.
 // Use the stateless path for both of those messages.
-function keys(role, count, generation = 0n, portable = []) {
+function keys(role, count, start = 0, portable = []) {
   return Promise.all(
     Array.from({ length: count }, (_, i) =>
-      key(role, generation, i, !portable.includes(i))
+      key(role, BigInt(start + i), !portable.includes(i))
     )
   );
 }
-const owners = await keys('owner', 10, 0n, requiredDual ? [8] : []);
-const approvers = await keys('approver', 6, 0n, requiredDual ? [0, 4] : []);
-const restored = await keys('owner', 4, 1n);
-const second = await keys('approver', 2, 1n);
+const owners = await keys('owner', 10, 0, requiredDual ? [8] : []);
+const approvers = await keys('approver', 6, 0, requiredDual ? [0, 4] : []);
+// Continue both same-seed paths beyond every ordinary key and consent successor.
+const restored = await keys('owner', 4, owners.length);
+const second = await keys('approver', 2, approvers.length);
 const voters = await keys('guardian', 5);
 master.fill(0);
 const allRoles = [...owners, ...approvers, ...restored, ...second, ...voters];
@@ -221,8 +223,8 @@ async function send(label, keys, i, action, opts = {}) {
   const secondaryOnly = signatureRole === 'approver';
   const state = {
     nonce: stateNonce,
-    rotation: BigInt(i),
-    commitment: stateNonce ? openingHash(key, BigInt(i)) : null,
+    rotation: key.rotation,
+    commitment: stateNonce ? openingHash(key, key.rotation) : null,
     deployed: stateNonce !== 0n,
     guardian: prior,
     recoveryState: prior.recovery === ZeroAddress ? null : recoveryState(),
@@ -334,10 +336,10 @@ async function send(label, keys, i, action, opts = {}) {
 }
 const pair = (i) => ({ pair: approvers.slice(i, i + 2) });
 const values = [
-  openingHash(restored[0], 0n),
-  0n,
-  solo ? ZeroHash : openingHash(second[0], 0n),
-  0n,
+  openingHash(restored[0], restored[0].rotation),
+  restored[0].rotation,
+  solo ? ZeroHash : openingHash(second[0], second[0].rotation),
+  solo ? 0n : second[0].rotation,
   requiredDual || surviving === 'birth' ? 2n : 1n,
   hexlify(bytes('recovery-salt')),
 ];

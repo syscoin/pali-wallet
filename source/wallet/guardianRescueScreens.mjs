@@ -1,5 +1,5 @@
 import { ZeroAddress, ZeroHash, getAddress } from 'ethers';
-import { recoveryProgress } from './guardianRecoveryState.mjs';
+import { recoveryOptions, recoveryProgress } from './guardianRecoveryState.mjs';
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 import {
   checkGuardianHandoff, createGuardianRescueReader, currentGuardianCard,
@@ -233,7 +233,10 @@ export function guardianRescueScreens({
     if (!installed || !progress || g.recovery !== summary.recovery || (details && epoch !== details.epoch))
       throw Error('This recovery card is no longer active.');
 
-    const receiving = !typed && fresh && details && await receivingOwner(details, local);
+    const options = recoveryOptions(state, details);
+    const consentKey = options.owner && options.approver ? 'Either spending key' :
+      options.approver ? 'The approval key' : 'The owner key';
+    const receiving = !typed && fresh && details && options.available && await receivingOwner(details, local);
 
     async function request(kind, role, id = 'primary', origin = original) {
       live();
@@ -272,17 +275,17 @@ export function guardianRescueScreens({
       const { kind } = card.handoff;
       checkGuardianHandoff(card, state);
       if (kind === 'approve') {
-        if (await holds('owner')) return request(kind, 'owner');
-        if (dual && await holds('approver')) return request(kind, 'approver');
-        if (dual) actions.push(action('Choose approval account', chooseApproval));
+        if (options.owner && await holds('owner')) return request(kind, 'owner');
+        if (options.approver && await holds('approver')) return request(kind, 'approver');
+        if (options.approver) actions.push(action('Choose approval account', chooseApproval));
       } else if (kind === 'retire') {
         if (info.address === address && await holds('owner')) return request(kind);
       } else if (guardian) return request(kind);
       rows.push(row('Action', labels[kind]));
       offer(kind);
-      return present(kind === 'approve' && dual
-        ? 'Choose the enrolled approval account or continue on a device with either spending key.'
-        : 'Select the ' + (kind === 'retire' || kind === 'approve' ? 'owner' : 'guardian') +
+      return present(kind === 'approve'
+        ? consentKey + ' can complete this request. Continue on a device with that key.'
+        : 'Select the ' + (kind === 'retire' ? 'owner' : 'guardian') +
           ' account and scan again, or continue on its device.', 'Switch accounts');
     }
     async function withBirth(next) {
@@ -309,7 +312,7 @@ export function guardianRescueScreens({
     function offer(kind) {
       const label = labels[kind];
       const detail = kind === 'retire' ? (dual ? 'Owner first, then the approval key' : 'Owner key') :
-        kind === 'approve' ? (dual ? 'Either spending key' : 'Owner key') : 'Guardian account';
+        kind === 'approve' ? consentKey : 'Guardian account';
       const send = () => withBirth(async info => {
         if (typed) checkGuardianHandoff(card, await base.readAccount(address), kind);
         live();
@@ -355,10 +358,11 @@ export function guardianRescueScreens({
         refresh, 'Scan on the receiving wallet. This card shares no proposal or signing key.')));
     }
     const pending = clock.details && !progress.expired;
+    const prepareKeys = () => actions.push(action('Prepare replacement keys',
+      () => chooseReplacement(card, target.recovery, state, refresh), 'primary'));
     if (!details) {
       if (localTarget) return present('No recovery request is pending. Spending resumes when the freeze ends or you remove the guardian.');
-      if (fresh && !pending) actions.push(action('Prepare replacement keys',
-        () => chooseReplacement(card, target.recovery, state, refresh), 'primary'));
+      if (fresh && !pending) prepareKeys();
       if (pending) return present('Review the current request on zkSYS. Its deadline is separate from any freeze.');
       return present(guardian ? !dual ? 'Regular accounts cannot freeze spending. You need a proposal from the new account to start recovery.'
         : g.frozen ? 'This freeze cannot be extended.' : g.freezeUntil ? 'This freeze has been used. Both spending keys must rearm it.'
@@ -393,6 +397,21 @@ export function guardianRescueScreens({
     }
     if (pending && clock.proposal !== summary.proposal)
       return present('This card differs from the pending request. Review the current request before continuing.');
+    if (votes) {
+      if (clock.proposal !== summary.proposal) return present('This request is no longer current.');
+      if (votes !== 1n || readyAt !== clock.readyAt) throw Error('Invalid recovery state.');
+      rows.push(row('Recovery opens', when(readyAt)), row('Recovery expires', when(clock.expiresAt)));
+      if (progress.expired) {
+        if (fresh) prepareKeys();
+        return present('This request expired. Prepare a new proposal on the receiving wallet.');
+      }
+    }
+    if (!options.available || (receiving && !votes && !options.draft)) {
+      if (fresh && !pending) prepareKeys();
+      return present(pending
+        ? 'The replacement keys are out of date. Wait for this request to expire, then prepare a new proposal on the receiving wallet.'
+        : 'The replacement keys are out of date. Prepare a new proposal on the receiving wallet.');
+    }
     let remoteApproval = false;
     if (receiving && !votes && dual) {
       const choice = await session.choiceFor(card, draft);
@@ -413,34 +432,29 @@ export function guardianRescueScreens({
       if (guardian) actions.push(action('Review recovery request', () => request('vote'), 'primary'));
       else offer('vote');
       if (receiving) {
-        rows.push(row('Which key is needed after the wait?', !g.requireSpendingKey ? 'No spending key' :
-          dual ? 'Either current spending key' : 'Current owner'));
+        rows.push(row('Which key is needed after the wait?', g.requireSpendingKey ? consentKey : 'No spending key'));
         if (remoteApproval) return present('Match the proposal on both devices. Only the guardian can start recovery.');
         return present('Before sharing, Pali checks a local signature from ' + (dual ? 'each new key' : 'your new key') +
           '. This costs no fee and does not start recovery.');
       }
       return present('Compare the new keys with the receiving wallet. Starting recovery leaves spending and queued payments unchanged.');
     }
-    if (clock.proposal !== summary.proposal) return present('This request is no longer current.');
-    if (votes !== 1n || readyAt !== clock.readyAt) throw Error('Invalid recovery state.');
-    rows.push(row('Recovery opens', when(readyAt)), row('Recovery expires', when(clock.expiresAt)));
-    if (progress.expired) return present('This request expired. Start a new request to recover the account.');
     if (progress.approvalOpen) {
       if (dual || !localTarget) offer('approve');
-      if (approve && localTarget && dual) {
-        if (!await holds('approver')) return present('This account lacks the current approval key. Choose Continue on another device, then Approve and recover with either spending key.');
+      if (approve && localTarget && options.approver) {
+        if (!await holds('approver')) return present('This account lacks the current approval key. Choose Continue on another device. ' + consentKey + ' can complete this request.');
         actions.push(action('Use approval key', () => withBirth(birth => request('approve', 'approver', 'primary', birth))));
       } else if (!approve && !guardian && !receiving) {
-        if (await holds('owner')) actions.push(action('Review and recover', () => request('approve', 'owner')));
+        if (options.owner && await holds('owner')) actions.push(action('Review and recover', () => request('approve', 'owner')));
         else if (!dual && localTarget) offer('approve');
-        if (dual && (!localTarget || target.approver !== 'paired'))
+        if (options.approver && (!localTarget || target.approver !== 'paired'))
           actions.push(action('Use approval key', chooseApproval));
       }
-      return present((dual ? 'Either spending key' : 'The owner key') +
+      return present(consentKey +
         ' can complete recovery now. Approval immediately hands control to the new keys.');
     }
     if (!progress.completionOpen) return present(g.requireSpendingKey
-      ? 'Wait until the time shown. A spending key must then approve before the request expires.'
+      ? 'Wait until the time shown. ' + consentKey + ' must then approve before the request expires.'
       : 'After the wait, the guardian can complete recovery without a spending key.');
     if (guardian) actions.push(action('Review completion', () => request('execute'), 'primary'));
     else offer('execute');

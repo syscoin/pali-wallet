@@ -1753,6 +1753,9 @@ async function recoverViews(t, survivor, payer) {
         if (approve) {
           assert.ok(s.now >= s.ready && s.now < s.ready + config.window);
           assert.equal(decision, s.requireKey);
+          const live = slots.get(original.address);
+          assert.ok(d.newRotation > live.rotation);
+          if (dual) assert.ok(d.approvalRotation > live.approvalRotation);
           Object.assign(slots.get(original.address), {
             commitment: d.nextCommitment, rotation: d.newRotation, approvalRotation: d.approvalRotation,
           });
@@ -3752,6 +3755,83 @@ for (const required of [true, false]) {
     assert.deepEqual(counts(), before);
   });
 }
+
+test('same-seed rescue keeps only usable consent roles after payments and preserves veto', async t => {
+  const { owner, original, screen, slots, s, writes } = await recoverViews(t, 'owner');
+  const restored = await session(t, 11);
+  const page = await screen(owner);
+  const target = await page.app.open(original);
+  const details = await prepareGuardianRescue(target.recovery, restored.accounts.get());
+  const live = slots.get(original.address);
+  const commitment = async (role, rotation) => {
+    const key = await owner.accounts.get().guardianOpening(role, 0n, rotation);
+    return ownerCommitment(5757n, rotation, key.salt, key.publicKey);
+  };
+  assert.equal(details.nextCommitment, await commitment('owner', 2n));
+  assert.equal(details.nextApproval, await commitment('approver', 2n));
+  Object.assign(s, { current: details, ready: s.now });
+  const has = label => page.page().actions.some(item => item.label === label);
+  await page.active();
+  assert.ok(has('Review and recover') && has('Use approval key'));
+  await page.click('Review and recover');
+  const before = page.prepared();
+  Object.assign(live, { rotation: 1n, nonce: live.nonce + 1n, commitment: await commitment('owner', 1n) });
+  await assert.rejects(before.authorize());
+  await page.click('Refresh');
+  assert.ok(!has('Review and recover') && has('Use approval key'));
+  assert.match(page.page().notice, /The approval key can complete/);
+  await page.click('Use approval key');
+  assert.equal(page.prepared().summary.authorization, 'approver');
+  live.approvalRotation++;
+  live.nonce++;
+  s.approval = await commitment('approver', 1n);
+  await assert.rejects(page.prepared().authorize());
+  await page.click('Refresh');
+  assert.ok(!has('Review and recover') && !has('Use approval key'));
+  assert.match(page.page().notice, /Wait for this request to expire/);
+  await page.click('Reject and remove guardian');
+  assert.equal(page.prepared().summary.recoveryAction, 'retire');
+  assert.deepEqual([owner.signatures(), restored.signatures(), writes.length], [0, 0, 0]);
+});
+
+test('a stale guardian-only proposal cannot start or finish and the receiver can replace it at expiry', async t => {
+  const { owner, guardian, fresh, original, screen, slots, s, writes } = await recoverViews(t);
+  const local = await screen(owner), payer = await screen(guardian), receiver = await screen(fresh);
+  await local.start();
+  await local.click('Show account card');
+  await receiver.read(local.page().codes);
+  await prepareLocal(receiver);
+  await receiver.click('Save and share proposal');
+  const card = receiver.page().codes;
+  const { details } = await receiver.app.read('rescue/' + original.address);
+  const next = await owner.accounts.get().guardianOpening('owner', 0n, 1n);
+  Object.assign(slots.get(original.address), {
+    rotation: 1n, nonce: 2n, commitment: ownerCommitment(5757n, 1n, next.salt, next.publicKey),
+  });
+  const has = (view, label) => view.page().actions.some(item => item.label === label);
+  await receiver.reopen();
+  assert.ok(!has(receiver, 'Save and share proposal') && has(receiver, 'Prepare replacement keys'));
+  const key = await owner.accounts.get().guardianOpening('owner', 0n, details.newRotation);
+  Object.assign(slots.get(original.address), {
+    rotation: details.newRotation, nonce: 3n,
+    commitment: ownerCommitment(5757n, details.newRotation, key.salt, key.publicKey),
+  });
+  await payer.read(card);
+  assert.ok(!has(payer, 'Review recovery request'));
+  assert.match(payer.page().notice, /new proposal/);
+  Object.assign(s, { current: details, ready: s.now });
+  await payer.read(card);
+  assert.ok(!has(payer, 'Review completion'));
+  await receiver.reopen();
+  assert.ok(!has(receiver, 'Prepare replacement keys'));
+  assert.match(receiver.page().notice, /Wait for this request to expire/);
+  s.now = s.ready + config.window;
+  await receiver.click('Refresh');
+  assert.match(receiver.page().notice, /expired/);
+  await prepareLocal(receiver);
+  assert.ok(has(receiver, 'Save and share proposal'));
+  assert.deepEqual([owner.signatures(), guardian.signatures(), writes.length], [0, 0, 0]);
+});
 
 test('approval cannot outlive the reviewed proposal, even when its replacement is already open', async t => {
   const { owner, s, screen, writes } = await recoverViews(t, 'owner');

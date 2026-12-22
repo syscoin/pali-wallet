@@ -1,8 +1,7 @@
 import { frameSiteCall, frameSiteNetwork } from '../../../../source/shared/frameSite.ts';
 import { FrameProposals, frameSessionAddress } from './frameSession.ts';
 import { isFrameWeb3Message, readFrameWeb3Message } from '../../../../source/shared/frameWeb3.ts';
-import { isNevmFrameMethod } from '../../../../source/shared/nevmFrameNetwork.ts';
-import { NEVM_FRAME_METHODS, type NativeFrameApproval, type NevmFrameRequest } from './nevmFrames.ts';
+import type { NativeFrameApproval, NevmFrameRequest } from './nevmFrames.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
 import { p2mrAddressChain, publishedP2MRAccountResponse, publishedP2MRAddress } from '../../../../source/shared/p2mrPublication.ts';
 import { canReviewEvmDappRequest, isLegacyEvmDappSigningMethod, legacyEvmSigningDisabledReason } from '../../../../source/shared/syscoinNetworkPolicy.ts';
@@ -153,7 +152,7 @@ type CallsRequest = Readonly<{
 }>;
 type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
 function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
-  return isNevmFrameMethod(request.method) || (isFrameWeb3Message(request.method) || request.method === 'eth_sendTransaction') && 'sender' in request;
+  return (isFrameWeb3Message(request.method) || request.method === 'eth_sendTransaction') && 'sender' in request;
 }
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
@@ -655,18 +654,10 @@ export class NativeConnectionsController {
       ),
     ];
   }
-  private transportMethods(): readonly string[] {
-    const frame = this.host?.nevmFrame;
-    if (!frame) return METHODS;
-    return frame.supportsBridge ? [...METHODS, ...NEVM_FRAME_METHODS] : METHODS;
-  }
   private supportedMethods(accountType?: string, verifiedOrigin?: string | null): readonly string[] {
     const context = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.host.context() : undefined;
     const scope = context && this.chainScope(context);
-    return this.transportMethods().filter((method) => {
-      if (isNevmFrameMethod(method))
-        return scope?.kind === 'ethereum' && (!accountType || accountType === 'HDAccount') &&
-          !!verifiedOrigin && this.host?.nevmFrame?.available(verifiedOrigin, method) === true;
+    return METHODS.filter((method) => {
       if (context && (!accountType || accountType === 'HDAccount') && frameSiteNetwork(context.network)) {
         if (isLegacyEvmDappSigningMethod(method))
           return (method === 'eth_sendTransaction' || (this.host?.nevmFrame?.supportsMessages && isFrameWeb3Message(method))) && !!verifiedOrigin &&
@@ -955,7 +946,7 @@ export class NativeConnectionsController {
           projectId: this.options.projectId,
           metadata: this.options.metadata,
           repository: this.repository,
-          supportedMethods: this.transportMethods(),
+          supportedMethods: METHODS,
           supportedEvents: EVENTS,
           assertOwner: guard,
           preparePlatform: this.options.preparePlatform,
@@ -1992,7 +1983,7 @@ export class NativeConnectionsController {
       finally { await this.retireConnection(grantedConnection); this.notifyRetiredConnection(grantedConnection); }
       return;
     }
-    if (!this.transportMethods().includes(request.method)) {
+    if (!METHODS.includes(request.method)) {
       await this.transport!.respond(request.session.binding, request.id, {
         error: { code: 4200, message: 'Unsupported method' },
       }, () => this.check(), () => {});
@@ -2041,7 +2032,7 @@ export class NativeConnectionsController {
       }, () => this.check(), () => {});
       return;
     }
-    if (isNevmFrameMethod(request.method) || request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
+    if (request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
       await this.queueSigningRequest(request);
       return;
     }
@@ -2513,10 +2504,10 @@ export class NativeConnectionsController {
     const site = grant.frameAccount;
     const siteSend = wire.method === 'eth_sendTransaction' && !!site;
     const siteMessage=!!site && isFrameWeb3Message(wire.method);
-    if (site && (!siteSend && !siteMessage && !isNevmFrameMethod(wire.method) ||
+    if (site && (!siteSend && !siteMessage ||
         connection.engine.getAccount(origin)?.address !== site.sender))
       return reject(4100, 'Request requires the connected Frame account');
-    if (isNevmFrameMethod(wire.method) || (siteMessage && isFrameWeb3Message(wire.method)) || (siteSend && wire.method === 'eth_sendTransaction')) {
+    if (site && (isFrameWeb3Message(wire.method) || wire.method === 'eth_sendTransaction')) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
           !this.host!.nevmFrame?.available(origin, wire.method) || saved)
@@ -2544,15 +2535,9 @@ export class NativeConnectionsController {
       } else if (site && wire.method === 'eth_sendTransaction') {
         assertProviderRequestBudget({ method:wire.method, params:wire.params });
         if (!Array.isArray(wire.params)) throw Error('Invalid Frame transaction');
-        const { request: call, gasPrice } = frameSiteCall(wire.params, Number(context.network.chainId), site.sender);
+        const { request: call, gasPrice } = frameSiteCall(wire.params, Number(context.network.chainId), site.sender, {network: context.network, origin});
         request = { method:wire.method, sender:site.sender, params:[{...call,
           ...(gasPrice !== undefined && {gasPrice:'0x'+gasPrice.toString(16)})}] };
-      } else if (isNevmFrameMethod(wire.method)) {
-        assertProviderRequestBudget({ method: wire.method, params: wire.params });
-        const params = wire.params === undefined ? [] : wire.params;
-        if (!Array.isArray(params) || params.length !== (wire.method === 'pali_getFrameAccount' ? 0 : 1))
-          throw new Error('Invalid Frame request');
-        request = { method: wire.method, params };
       } else if (wire.method === 'eth_sendTransaction') {
         if (!Array.isArray(wire.params) || wire.params.length !== 1)
           throw new Error('Invalid transaction parameters');
@@ -3345,7 +3330,7 @@ export class NativeConnectionsController {
       return;
     }
     if (message.review.frame !== message.frame.view) return failure('REQUEST_EXPIRED');
-    if (request.method === 'pali_sendFrameTransaction' || request.method === 'eth_sendTransaction') {
+    if (request.method === 'eth_sendTransaction') {
       // Check the normalized target after the wallet has prepared the review.
       const target = (request.params[0] as { to: string }).to;
       const status = await this.options.checkAddress(target);

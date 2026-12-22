@@ -17,6 +17,7 @@ jobs:
       - run: yarn install --frozen-lockfile
       - name: Verify SHRINCS WASM vectors and isolated native signing bundle
         run: |
+          node scripts/shrincs-dev/build-fresh-native.cjs --check
           node scripts/shrincs-dev/check.mjs scripts/shrincs-dev/private-signer.wasm
           node --test scripts/shrincs-dev/frame-opening-cache.test.mjs scripts/shrincs-dev/evm-frames-launch-policy.test.mjs
       - run: yarn type-check
@@ -47,7 +48,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: 47aab836f81e74a2ddb019b523b026da2882c07c
+          ref: bff9b02f55a77b42db92e3fed2607239454023c3
           path: .recovery-backend-fixture
           persist-credentials: false
       - name: Install backend fixture dependencies

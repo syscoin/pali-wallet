@@ -63,7 +63,8 @@ export async function testFramePayments(session, printFrames) {
   console.log('Matched two EIP-8141 payment wire vectors and five changed signing digests.');
 }
 
-// These public fixture keys reproduce the raw calls that zkOS executes in two successive blocks.
+// The Python SHRINCS reference and Foundry cast use the zkOS call parameters
+// with v1 owner commitments. The archived zkOS envelopes used dev1 instead.
 export async function testOrdinaryContractPayments(session) {
   const owners = [];
   for (let i = 0; i < 3; i++) {
@@ -72,8 +73,8 @@ export async function testOrdinaryContractPayments(session) {
   }
   const sender = '0x' + ownerCommitment(31337n, 0n, owners[0].salt, owners[0].publicKey).slice(-40);
   const hashes = [
-    '0x0706fca89acb69529c1e47ee8cc536f7a87abfd2fe1fe0edd15427a36808d9d0',
-    '0x123ee6452c924760e1700147188cc256b8cd9c00b4bfdfd3645c498339b8648b',
+    '0xb568037faced0720ca3897ea6bfbd8f9b02e10a30b23060859c5b2bf309709f7',
+    '0x198ec7244e897958e654a82bf8c63559f9174f5d3e3c470b340b061983233a65',
   ];
   let installed;
   for (const [i, hash] of hashes.entries()) {
@@ -102,14 +103,15 @@ export async function testOrdinaryContractPayments(session) {
     assert.throws(() => digestWithGas(1n << 64n), /SEND execution gas/);
     installed = signed.next;
   }
-  console.log('Matched both ordinary zkOS contract calls byte-for-byte and verified their signed SEND limits.');
+  console.log('Matched both v1 contract call vectors and verified their signed SEND limits.');
 }
 
-// These roots and account reads come from zkOS's private tree replay. They
-// identify fixed development fixtures and carry no network finality.
-const privateParents = [
+// The dev1 tree used a different sender and installed owner. Its roots and
+// charges can be checked for continuity but cannot describe a v1 payment.
+const dev1Replay = [
   { root: '0xfbda60c819a8fd65c522ac677db60658bd5ef03b25075b13d126f59ceff58aa2',
     nonce: 0, installed: null, balance: '1000000000000000000',
+    next: '0x0d76c29f39aa4f77d42f92f2d0137ef81d424e947790b8031ae25687fba92355',
     after: '0xf0ef2081a23be5d4db5a06e22ae417846880ec3559eb24957f7fbf387e3a7991',
     balanceAfter: '999160254999160155', executionGas: 558225, stateGas: 281520 },
   { root: '0xf0ef2081a23be5d4db5a06e22ae417846880ec3559eb24957f7fbf387e3a7991',
@@ -119,7 +121,21 @@ const privateParents = [
     balanceAfter: '998518365998518166', executionGas: 641889, stateGas: 0 },
 ];
 
-export async function testOwnerPayments(session, printFrames, metered = false, exportPrivate = false) {
+function checkArchivedReplay() {
+  for (const [i, parent] of dev1Replay.entries()) {
+    assert.equal(parent.nonce, i);
+    assert.equal(parent.installed, dev1Replay[i - 1]?.next ?? null);
+    if (i) {
+      assert.equal(parent.root, dev1Replay[i - 1].after);
+      assert.equal(parent.balance, dev1Replay[i - 1].balanceAfter);
+    }
+    const charged = BigInt(parent.executionGas + parent.stateGas) * (1n + payment.tip);
+    assert.equal(BigInt(parent.balance) - charged - payment.value, BigInt(parent.balanceAfter));
+  }
+}
+
+export async function testOwnerPayments(session, printFrames, metered = false) {
+  if (metered) checkArchivedReplay();
   const label = metered ? 'metered owner' : 'owner';
   const owners = [];
   for (let i = 0; i < 3; i++) {
@@ -136,15 +152,10 @@ export async function testOwnerPayments(session, printFrames, metered = false, e
     const sign = (account, salt, successor, current) => signOwnerPayment(tx, account, salt, successor, current);
     assert.throws(() => sign(owner.signer, next.salt, next, installed), /opening/);
     assert.throws(() => sign(owner.signer, owner.salt, owner, installed), /new owner/);
-    const parent = metered ? privateParents[i] : undefined;
-    if (parent) {
-      assert.equal(parent.nonce, i);
-      assert.equal(parent.installed ?? undefined, installed);
-      if (i) assert.equal(parent.root, privateParents[i - 1].after);
-      const charged = BigInt(parent.executionGas + parent.stateGas) * (1n + tx.tip);
-      assert.equal(BigInt(parent.balance) - charged - tx.value, BigInt(parent.balanceAfter));
-    }
-    const signed = sign(owner.signer, owner.salt, next, parent ? parent.installed ?? undefined : installed);
+    assert.equal(target.rotation, i);
+    const expectedInstalled = i ? target.current : undefined;
+    assert.equal(installed, expectedInstalled);
+    const signed = sign(owner.signer, owner.salt, next, expectedInstalled);
     assert.equal(signed.current, target.current);
     assert.equal(signed.next, target.next);
     assert.equal(signed.digest, target.digest);
@@ -162,9 +173,6 @@ export async function testOwnerPayments(session, printFrames, metered = false, e
     assert.notEqual(changedDigest, signed.digest);
     assert.equal(owner.signer.verifyProof(getBytes(changedDigest), proof), false);
     assert.equal(ownerCommitment(tx.chainId, tx.nonce, owner.salt, owner.publicKey), signed.current);
-    if (exportPrivate && parent) console.log(JSON.stringify({
-      parent, sender: target.sender, next: signed.next, digest: signed.digest, id: signed.id, raw: signed.raw,
-    }));
     if (printFrames) console.log(JSON.stringify({
       ...target, raw: signed.raw, key, proof: hexlify(proof),
     }));

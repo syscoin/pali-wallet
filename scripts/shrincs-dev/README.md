@@ -108,11 +108,13 @@ embedded WASM with Rust 1.97.1 and the wasm32-unknown-unknown target. The
 worker derives the 48-byte public key from a 48-byte seed using depth 8. It
 signs and verifies payment digests and wipes WASM memory after each job. Ordinary Send uses the registered Syscoin mainnet or Tanenbaum endpoint. See [compact SYS change tests](p2mr-compact-wallet.md) for phrase recovery, confirmation and one-use signing coverage. The private regtest vectors below are offline developer fixtures.
 
-The development harness's `--private-block-vectors` option prints the two
-metered owner payments with the parent and post-state roots, account reads
-and charged gas from zkOS's `private_block_diffs_reopen_with_signed_successor`
-test. It verifies each signature, successor opening, transaction identifier
-and fee calculation before export. The roots apply to the fixed test ledger.
+Use `--frame-vectors` for the two metered v1 owner payments. The harness
+checks the expected nonce and installed commitment against the independent
+Python vectors before export. The archived zkOS
+`private_block_diffs_reopen_with_signed_successor` test used a dev1 sender
+and commitment. The harness checks that replay's root continuity and fee
+arithmetic separately. It rejects `--private-block-vectors` because those
+roots and charges do not describe the v1 payments.
 A wallet signing for another ledger would need a trusted parent header and
 authenticated account/commitment state, including proof of absence at birth.
 

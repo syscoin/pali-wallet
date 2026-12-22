@@ -47,11 +47,6 @@ function supportsFramePayments() {
 const hasShrincsPayments = supportsFramePayments();
 export const hasNevmFrameNetwork =
   deployments.length !== 0 && hasShrincsPayments;
-export const isNevmFrameMethod = (
-  method: string
-): method is 'pali_getFrameAccount' | 'pali_sendFrameTransaction' =>
-  method === 'pali_getFrameAccount' || method === 'pali_sendFrameTransaction';
-
 export type NevmFrameNetwork = {
   chainId: number | string;
   kind?: string;
@@ -97,4 +92,14 @@ export function nevmFrameNetwork(network: NevmFrameNetwork, origin: string) {
     (entry) => entry.network.chainId === pins.chainId
   )?.network.url;
   if (url) return { pins, url };
+}
+
+export function isRegisteredBridgeTarget(chainId: number, to: string) {
+  const address = to.toLowerCase();
+  return deployments.some(
+    (entry) =>
+      entry.chainId === chainId &&
+      (entry.vault.toLowerCase() === address ||
+        entry.relay.toLowerCase() === address)
+  );
 }

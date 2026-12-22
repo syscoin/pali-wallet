@@ -301,6 +301,12 @@ export async function createGuardianFlow(access, storage, transport) {
         show('Check the recovery window', { notice: err.message, back: backHome });
       } else if (err?.message === 'This recovery handoff is no longer available.' || err?.message === 'Recovery changed. Request a new code.') {
         show('Request changed', { notice: 'Ask for a new code and check the action again.', back: backHome });
+      } else if (err?.message === 'Guardian recovery proposal no longer matches the protected account' ||
+          err?.message === 'Recovery changed. Review the new keys again.') {
+        show('Recovery changed', {
+          notice: 'Check the current recovery request. If the replacement keys are out of date, prepare a new proposal on the receiving wallet after any pending request expires.',
+          actions: [reload()],
+        });
       } else if (err?.message === 'Guardian decision no longer available. Review the account again.') {
         show('Recovery changed', { notice: 'Check the current request and its deadline before deciding.', actions: [reload()] });
       } else if (err?.message?.startsWith('The approval account ')) {
@@ -934,7 +940,7 @@ export async function createGuardianFlow(access, storage, transport) {
       show(enrolled ? 'Approvals' : 'Set up approval', {
         back: backHome,
         subtitle: g.frozen ? 'Spending is frozen. Review recovery or replace the guardian.' :
-          requested ? 'Your guardian requested recovery. Check the replacement keys before you approve.' :
+          requested ? 'Your guardian requested recovery. Check the replacement keys and deadline.' :
           enrolled ? 'Scan the owner’s QR. You’ll review the details before sending.' :
           'Show your card to the owner, then scan their setup code.',
         actions,
@@ -1087,7 +1093,8 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     const clock = state.recoveryState;
     const recoveryEntry = menu('Recovery', g.recovery === ZeroAddress
-      ? 'Set up a guardian or help another account.' : 'After the wait · ' + completion(dual(), g.requireSpendingKey), recovery);
+      ? 'Set up a guardian or help another account.' : named ? 'Check the current request and recovery rules.' :
+        'After the wait · ' + completion(dual(), g.requireSpendingKey), recovery);
     if (g.frozen) rows.push(row('Frozen until', when(g.freezeUntil), true));
     if (named) rows.push(row('Recovery opens', when(clock.readyAt)), row('Recovery expires', when(clock.expiresAt)));
     if (g.frozen || named)

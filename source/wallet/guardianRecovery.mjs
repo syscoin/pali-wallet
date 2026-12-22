@@ -15,7 +15,7 @@ import { guardianDeployment } from './guardianDeployment.mjs';
 import { guardianRecoveryProfile, readGuardianModule } from './guardianModule.mjs';
 import {
   guardianProposal, guardianProposalTypes as types, guardianProposalArgs as args,
-  guardianRecoveryDetails, recoveryProgress,
+  guardianRecoveryDetails, recoveryOptions, recoveryProgress,
 } from './guardianRecoveryState.mjs';
 
 export { guardianRecoveryProfile, guardianProposal, guardianRecoveryDetails };
@@ -224,13 +224,7 @@ export function pairGuardianRecovery(request, pins, options) {
           throw Error('Choose a guardian with a spending delay shorter than the recovery window.');
       }
       if (details && kind !== 'retire') {
-        const { nextApproval, nextCommitment } = details;
-        if (
-          details.epoch !== epoch ||
-          (nextApproval === ZeroHash) !== (g.approvalCommitment === ZeroHash) ||
-          [state.commitment, g.approvalCommitment].includes(nextCommitment) ||
-          (nextApproval !== ZeroHash && [state.commitment, g.approvalCommitment].includes(nextApproval))
-        )
+        if (details.epoch !== epoch || !recoveryOptions(state, details).available)
           throw Error('Guardian recovery proposal no longer matches the protected account');
         if (kind === 'vote' &&
             (votes !== 0n || readyAt !== 0n || !progress || (clock.proposal !== ZeroHash && !progress.expired)))

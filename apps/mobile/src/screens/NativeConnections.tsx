@@ -37,11 +37,11 @@ function permissionRows(methods: readonly string[]) {
   const groups = new Set<string>(['viewAddress']);
   for (const method of methods) {
     if (['eth_accounts', 'eth_requestAccounts', 'sys_requestAccounts'].includes(method)) continue;
-    if (['eth_sendTransaction', 'pali_sendFrameTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
+    if (['eth_sendTransaction', 'wallet_sendCalls', 'sys_sign', 'sys_signAndSend'].includes(method)) groups.add('requestTransactions');
     else if (/^(personal_sign|eth_signTypedData(?:_v[34])?|sys_signSentryOperation|sys_signSentryVote)$/.test(method)) groups.add('requestSignatures');
     else if (['eth_getEncryptionPublicKey', 'eth_decrypt'].includes(method)) groups.add('requestEncryption');
     else if (['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_watchAsset', 'sys_switchChain', 'eth_changeUTXOEVM', 'sys_changeUTXOEVM'].includes(method)) groups.add('requestNetwork');
-    else if (['pali_getFrameAccount', 'wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
+    else if (['wallet_prepareSmartAccount', 'wallet_requestSmartAccountModuleInstall', 'wallet_requestSmartAccountModuleUninstall', 'wallet_requestPermissions', 'wallet_revokePermissions', 'sys_linkSentryNode'].includes(method)) groups.add('requestAccount');
     else if (/^(eth_get|eth_(blockNumber|gasPrice|protocolVersion|syncing|call|estimateGas|coinbase|hashrate|mining|new|uninstall)|net_|web3_|personal_ecRecover|sys_(get|is|transaction)|wallet_(get|showCallsStatus))/.test(method)) groups.add('readNetwork');
     else groups.add('requestOther');
   }
