@@ -117,7 +117,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
           navigate(owner, { kind: 'list' });
           setNotice(
             expected.kind === 'withdraw' || preparingWithdrawal ? t('sentry.withdrawUnavailable')
-              : t("mobile.sentryViews.couldNotCompleteTheActionRefreshYourNodesOrStartANewReviewCheckServiceSettingsIfTheProblemContinues")
+              : t("sentry.nodeActionFailed")
           );
         }
       } finally {
@@ -379,7 +379,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
                   </Card>
                 ))}
               <Button icon="plus"
-                title={t("mobile.sentryViews.linkANode")}
+                title={t("sentry.linkANode")}
                 disabled={busy || !snapshot}
                 onPress={() => {
                   clear();
@@ -401,10 +401,10 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
               <Card style={s.card}>
                 <Text style={s.heading}>{t("mobile.sentryViews.nodeRegistration")}</Text>
                 <Text style={s.muted}>
-                  {t("mobile.sentryViews.enterTheRegistrationTransactionIdPaliChecksItWithYourConfiguredSentryService")}</Text>
+                  {t("sentry.linkNodeHelp")}</Text>
               </Card>
               <IdleTextInput
-                accessibilityLabel={t("mobile.sentryViews.registrationTransactionId")}
+                accessibilityLabel={t("sentry.registrationTransactionId")}
                 value={registration}
                 onChangeText={setRegistration}
                 maxLength={128}
@@ -416,11 +416,11 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
               />
               {registrationInvalid && (
                 <Text accessibilityRole="alert" style={s.error}>
-                  {t("mobile.sentryViews.invalidRegistrationTransactionId")}
+                  {t("sentry.invalidRegistrationTransactionId")}
                 </Text>
               )}
               <Button
-                title={busy ? t("mobile.common.checking") : t("mobile.sentryViews.reviewNode")}
+                title={busy ? t("mobile.common.checking") : t("sentry.reviewNode")}
                 disabled={busy || !registrationValid}
                 onPress={() => {
                   const value = registrationId;

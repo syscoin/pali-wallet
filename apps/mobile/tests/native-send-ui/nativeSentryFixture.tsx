@@ -97,7 +97,7 @@ const manager: NativeSentryKeyManagement = {
         role,
         scheme,
         publicKey: (index ? '48' : '39').repeat(
-          scheme === 'bls-basic' ? 48 : 32
+          scheme === 'secp256k1' ? 33 : 48
         ),
       })),
     }));

@@ -42,6 +42,7 @@ const identicalNames = {
   'send.batchId': 'ID',
   'tokens.assetGuid': 'GUID',
   'transactions.methodNames.uri': 'URI',
+  'sentry.sectionTitle': 'Sentry',
   'sentry.satoshis': 'satoshis',
   'sentry.legacyBLS': 'BLS (Basic)',
   'sentry.secp256k1': 'secp256k1',

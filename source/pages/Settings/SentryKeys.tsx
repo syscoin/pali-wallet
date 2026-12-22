@@ -570,7 +570,7 @@ const SentryKeys = () => {
         <h2 className="font-medium">
           {t(
             isList
-              ? 'mobile.tools.sentry'
+              ? 'sentry.sectionTitle'
               : mode === 'withdraw'
               ? 'sentry.withdrawCollateral'
               : 'sentry.sentryAuthorityKeys'
@@ -602,7 +602,7 @@ const SentryKeys = () => {
                 disabled={busy}
                 onClick={() => setMode('link')}
               >
-                {t('mobile.sentryViews.linkANode')}
+                {t('sentry.linkANode')}
               </Button>
             </div>
             {settings?.linkedNodes
@@ -685,7 +685,7 @@ const SentryKeys = () => {
             ))}
           </section>
           <h3 className="border-t border-brand-blue600 pt-4 font-medium">
-            {t('mobile.sentryViews.authorityKeys')}
+            {t('sentry.authorityKeys')}
           </h3>
           <div className="flex flex-wrap gap-3">
             <Button

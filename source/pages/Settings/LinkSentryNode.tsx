@@ -48,7 +48,7 @@ export default function LinkSentryNode({
     if (locked.current) return;
     const proTxHash = id.trim().toLowerCase();
     if (!isSentryRegistrationId(proTxHash)) {
-      setError(t('mobile.sentryViews.invalidRegistrationTransactionId'));
+      setError(t('sentry.invalidRegistrationTransactionId'));
       return;
     }
     locked.current = true;
@@ -97,11 +97,7 @@ export default function LinkSentryNode({
       if (pending.current) cancel(pending.current);
       pending.current = undefined;
       setReview(undefined);
-      setError(
-        t(
-          'mobile.sentryViews.couldNotCompleteTheActionRefreshYourNodesOrStartANewReviewCheckServiceSettingsIfTheProblemContinues'
-        )
-      );
+      setError(t('sentry.nodeActionFailed'));
     } finally {
       locked.current = false;
       if (active.current) setBusy(false);
@@ -113,7 +109,7 @@ export default function LinkSentryNode({
       autoComplete="off"
       className="flex flex-col gap-5 text-left text-white"
     >
-      <h2 className="font-medium">{t('mobile.sentryViews.linkANode')}</h2>
+      <h2 className="font-medium">{t('sentry.linkANode')}</h2>
       {review ? (
         <>
           <SentryNodeDetails approval={review} />
@@ -124,7 +120,7 @@ export default function LinkSentryNode({
       ) : (
         <>
           <label className="text-sm">
-            {t('mobile.sentryViews.registrationTransactionId')}
+            {t('sentry.registrationTransactionId')}
             <input
               className="mt-2 min-h-11 w-full rounded-xl border border-fields-input-border bg-bkg-1 p-3 font-mono text-sm text-white"
               value={id}
@@ -138,9 +134,7 @@ export default function LinkSentryNode({
             />
           </label>
           <p className="text-sm text-brand-gray200">
-            {t(
-              'mobile.sentryViews.enterTheRegistrationTransactionIdPaliChecksItWithYourConfiguredSentryService'
-            )}
+            {t('sentry.linkNodeHelp')}
           </p>
         </>
       )}
@@ -162,7 +156,7 @@ export default function LinkSentryNode({
             loading={busy}
             type="submit"
           >
-            {t(review ? 'sentry.linkNode' : 'mobile.sentryViews.reviewNode')}
+            {t(review ? 'sentry.linkNode' : 'sentry.reviewNode')}
           </Button>
         </div>
       </PageActionFooter>

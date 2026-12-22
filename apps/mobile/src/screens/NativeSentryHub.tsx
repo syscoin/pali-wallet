@@ -63,7 +63,7 @@ export function NativeSentryHub({
       style={{ flex: 1, backgroundColor: colors.bg }}
     >
       <Screen>
-        <Header title={t("mobile.tools.sentry")} subtitle={networkLabel} onBack={onBack} />
+        <Header title={t("sentry.sectionTitle")} subtitle={networkLabel} onBack={onBack} />
         <Card>
           <Row
             title={t("mobile.sentryViews.linkedNodes")}
@@ -72,7 +72,7 @@ export function NativeSentryHub({
             onPress={() => setPane('nodes')}
           />
           <Row
-            title={t("mobile.sentryViews.authorityKeys")}
+            title={t("sentry.authorityKeys")}
             subtitle={t("mobile.sentryViews.manageKeysAndServiceSettings")}
             icon="lock"
             onPress={() => setPane('keys')}
