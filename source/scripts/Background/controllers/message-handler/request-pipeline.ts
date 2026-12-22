@@ -86,13 +86,13 @@ const NETWORK_RECOVERY_METHODS = new Set([
   'eth_changeUTXOEVM',
   'sys_changeUTXOEVM',
 ]);
-// Bind the transaction route before either queue. A network switch cannot
-// turn a Frame call into an ordinary Ethereum signature, or vice versa.
+// Bind sends and messages before either queue. A network switch cannot
+// turn a Frame request into an ordinary Ethereum signature, or vice versa.
 const siteRoutes = new WeakMap<IEnhancedRequestContext, string>();
 function checkZksysPolicy(context: IEnhancedRequestContext) {
   const { method, host } = context.originalRequest;
   const network = store.getState()?.vault?.activeNetwork;
-  if (method === 'eth_sendTransaction') {
+  if (method === 'eth_sendTransaction' || isFrameWeb3Message(method)) {
     const target = frameSiteNetwork(network);
     const route = target ? target.chainId + '/' + target.genesis : 'legacy';
     if (siteRoutes.has(context) && siteRoutes.get(context) !== route)
