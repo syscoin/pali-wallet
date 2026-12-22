@@ -1,4 +1,5 @@
-import { bridgeLogin } from './fixtures/frameMessages.ts';
+import { getNativeNetwork } from '../src/custody/networkContext.ts';
+import { bridgeLogin, bridgeRecipient } from './fixtures/frameMessages.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -32,8 +33,15 @@ const pins = {
 
 // Test-only module load. Neither a site nor an RPC can supply activation pins.
 const config = new URL('../../../source/shared/nevmFrameNetwork.ts', import.meta.url);
+const guardian = new URL('../../../source/shared/guardianNetworkConfig.ts', import.meta.url);
+const zksysGenesis = id('mobile destination fixture');
 const hook = registerHooks({
   load(url, context, next) {
+    if (url === guardian.href) return {
+      shortCircuit: true, format: 'module-typescript',
+      source: readFileSync(guardian, 'utf8').replace('const genesisByChain: Readonly<Partial<Record<number, string>>> = {};',
+        'const genesisByChain = {5757:"' + zksysGenesis + '"};'),
+    };
     if (url !== config.href) return next(url, context);
     const source = readFileSync(config, 'utf8');
     const declaration = 'const deployments: readonly Deployment[] = [];';
@@ -95,8 +103,27 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     ensureCryptoReady: async () => undefined,
     openStorage: () => SqliteWalletStorage.open(connection, digest, INSTALLATION, true),
     loadSdk: async () => sdk,
-    connectionFetch: async (_, init) => {
+    connectionFetch: async (url, init) => {
       const calls = JSON.parse(String(init.body));
+      if (url === getNativeNetwork('zksys').rpcUrl) {
+        const reply = (call: Parameters<typeof respond>[0]) => {
+          let result;
+          if (call.method === 'eth_chainId') result = toQuantity(5757);
+          else if (call.method === 'eth_getBlockByNumber' && call.params[0] === '0x0') result = { number: '0x0', hash: zksysGenesis };
+          else if (call.method === 'eth_getBlockByHash' || call.method === 'eth_getBlockByNumber') result = { ...header, timestamp: '0x5' };
+          else if (call.method === 'eth_call') result = toBeHex(0, 32);
+          else if (call.method === 'eth_getStorageAt') result = '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
+          else if (call.method === 'eth_getCode' && call.params[0].toLowerCase() === guardianDeployment.gasTank.address)
+            result = readFileSync(new URL('../../../scripts/shrincs-dev/eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
+          else {
+            assert(['eth_getCode', 'eth_getTransactionCount', 'eth_getBalance'].includes(call.method), call.method);
+            return respond(call);
+          }
+          return { jsonrpc: '2.0', id: call.id, result };
+        };
+        return Response.json(Array.isArray(calls) ? calls.map(reply) : reply(calls));
+      }
+      assert.equal(url, getNativeNetwork('syscoin-nevm').rpcUrl);
       return Response.json(Array.isArray(calls) ? calls.map(respond) : respond(calls));
     },
     runSentryCrypto: createSentryCryptoExecutor(async () => { throw Error('Expected isolated worker'); }, async (job, check) => {
@@ -126,7 +153,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert(frame.available(origin,'eth_sendTransaction'));
     const grant: DappGrant = { accountId: selected.index, accountType: selected.type as DappGrant['accountType'],
       chain: 'ethereum' as DappGrant['chain'], chainId: 57, date: 1, host: origin };
-    function prepare(method: NevmFrameMethod, params: unknown[], sender?: string) {
+    function prepare(method: NevmFrameMethod, params: unknown[], sender?: string, receiverNetworkId?: string) {
       const approval = createDappSigningApproval({
         readScope: () => ({ account: { ...selected, id: selected.index }, grant, isBitcoinBased: false,
           network: host.context().network, sessionGeneration: host.sessionGeneration() }),
@@ -135,7 +162,7 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
       t.after(() => approval.dispose());
       const request = method === 'eth_requestAccounts' ? { method, params: [] as [] } as const :
         { method, params, sender: sender! } as const;
-      return frame!.prepare({ request, origin, accountId: accountId!, networkId, approval,
+      return frame!.prepare({ request, origin, accountId: accountId!, networkId, receiverNetworkId, approval,
         authentication: createTestPrivateAuthentication(approval.assertCurrent),
         checkDocument: async () => approval.assertCurrent(), onBroadcast(hash) { sentHash = hash; } });
     }
@@ -153,6 +180,23 @@ test('NEVM mobile HD review signs a Frame deposit once and retires a second prev
     assert.deepEqual(jobs.slice(-2), ['signRegtestShrincsPayment', 'verifyRegtestShrincsPayment']);
     assert.equal(sent.length, 0);
     await assert.rejects(message.confirm());
+
+    assert.deepEqual(frame.receiverNetworks?.(origin).map(entry => entry.id), ['zksys']);
+    assert(!frame.available(origin, 'eth_sendTransaction', 'zksys'));
+    assert(!frame.available(origin, 'personal_sign', 'zksys'));
+    assert(!frame.available(origin, 'eth_signTypedData_v4', 'syscoin-nevm-testnet'));
+    const destination = await prepare('eth_requestAccounts', [], undefined, 'zksys');
+    const recipient = await destination.confirm() as string;
+    assert.notEqual(recipient, account.sender);
+    const recipientData = bridgeRecipient(origin, recipient, 5757, zksysGenesis);
+    recipientData.message.sourceChainId = '57';
+    recipientData.message.sourceAccount = account.sender;
+    const receiver = await prepare('eth_signTypedData_v4', [recipient, JSON.stringify(recipientData)], recipient, 'zksys');
+    const confirmation = await receiver.confirm();
+    assert(typeof confirmation === 'string' && confirmation.endsWith('6492'.repeat(16)));
+    assert.equal(host.context().networkId, networkId);
+    assert.equal(host.context().activeAccountId, accountId);
+    assert.equal(sent.length, 0);
     const value = 10n ** 18n;
     const data = new Interface(['function freezeBurnP2MR(uint256,address,uint256,bytes32)'])
       .encodeFunctionData('freezeBurnP2MR', [value, ZeroAddress, 0n, '0x' + '92'.repeat(32)]);

@@ -1,8 +1,13 @@
-import { Wallet } from 'ethers';
+import { TypedDataEncoder, Wallet, hexlify, toUtf8Bytes } from 'ethers';
 
+import { EVM_NETWORK_DEFINITIONS } from '../../../../shared/evmNetworks';
+import { receiverFields } from '../../../../shared/frameWeb3';
+import { guardianNetworkConfig } from '../../../../shared/guardianNetworkConfig';
 import { guardianWallets } from '../guardianWallet';
 import { APPROVAL_CLIENT_READY, APPROVAL_REGISTER } from 'utils/approvalClient';
+import { hasExternalWalletPage } from 'utils/extensionContexts';
 
+import { onMessage } from './index';
 import { EthMethodHandler } from './method-handlers';
 import { getMethodConfig } from './method-registry';
 
@@ -11,7 +16,11 @@ const mockState = jest.fn(),
   mockPrepare = jest.fn();
 jest.mock('state/store', () => ({
   __esModule: true,
-  default: { getState: () => mockState(), subscribe: () => jest.fn() },
+  default: {
+    getState: () => mockState(),
+    subscribe: () => jest.fn(),
+    dispatch: jest.fn(),
+  },
 }));
 jest.mock('scripts/Background', () => ({
   getController: () => mockController(),
@@ -22,23 +31,26 @@ jest.mock('../nevmFrame', () => ({
   prepareSite: (...args) => mockPrepare(...args),
   prepareMessage: (...args) => mockPrepare(...args),
 }));
-jest.mock('./request-pipeline', () => ({
-  requestCoordinator: { coordinatePopupRequest: (_context, open) => open() },
+jest.mock('utils/extensionContexts', () => ({
+  hasExternalWalletPage: jest.fn(async () => false),
+}));
+jest.mock('utils/security/blacklistService', () => ({
+  blacklistService: { checkAddress: async () => ({ isBlacklisted: false }) },
 }));
 jest.mock('../../../../shared/nevmFrameNetwork', () => ({
   ...jest.requireActual('../../../../shared/nevmFrameNetwork'),
   hasNevmFrameNetwork: true,
   nevmFrameNetwork: () => ({}),
-  nevmWalletNetwork: () => ({
-    pins: { chainId: 57, genesisHash: '0x' + '34'.repeat(32) },
+  nevmWalletNetwork: ({ chainId }) => ({
+    pins: { chainId, genesisHash: '0x' + '34'.repeat(32) },
   }),
 }));
 
 jest.mock('../../../../shared/guardianNetworkConfig', () => ({
-  guardianNetworkConfig: () => ({
+  guardianNetworkConfig: jest.fn(() => ({
     genesis: '0x' + '33'.repeat(32),
     url: 'https://rpc-zk.syscoin.org',
-  }),
+  })),
 }));
 const host = 'https://bridge.invalid';
 const sendMethod = 'eth_sendTransaction';
@@ -78,11 +90,16 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
         slip44: 60,
       },
     },
-    vaultGlobal: { activeSlip44: 60 },
+    vaultGlobal: { activeSlip44: 60, networkStatus: 'idle' },
+    spamFilter: { dapps: {} },
     dapp: { dapps: { [host]: grant } },
   };
   const getSeed = jest.fn(async () => 'fixture');
-  const wallet = { getWalletSessionGeneration: jest.fn(() => 2) };
+  const wallet = {
+    getWalletSessionGeneration: jest.fn(() => 2),
+    isUnlocked: () => true,
+    ethereumTransaction: {},
+  };
   guardianWallets.set(wallet, {
     getSeed,
     capture: () => ({
@@ -97,6 +114,7 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
     wallet,
     dapp: {
       get: () => grant,
+      isConnected: () => true,
       getAccount: () => ({ ...account, address: '0x' + 'ba'.repeat(20) }),
     },
   });
@@ -124,6 +142,7 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
   const live = jest.fn(async () => ({ documentActive: true }));
   (chrome as any).tabs = {
     sendMessage: live,
+    onRemoved: { addListener: jest.fn(), removeListener: jest.fn() },
     onUpdated: { addListener: jest.fn(), removeListener: jest.fn() },
   };
   (self as any).addEventListener = (_type, listener) => {
@@ -141,9 +160,18 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
       },
       methodConfig: getMethodConfig(method)!,
     } as any);
-  const begin = async () => {
-    const pending = open();
+  const dispatch = () =>
+    onMessage(
+      { type: 'METHOD_REQUEST', data: { method, params: siteParams } },
+      site as chrome.runtime.MessageSender
+    );
+  const begin = async (request = open) => {
+    const pending = request();
     await new Promise(setImmediate);
+    if (!createPopup.mock.calls.length)
+      throw Error(
+        'Request stopped before Frame review: ' + JSON.stringify(await pending)
+      );
     const data = createPopup.mock.calls[0][1];
     const { approvalId } = data;
     const source = {
@@ -194,6 +222,8 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
   };
   return {
     begin,
+    dispatch,
+    grant,
     open,
     live,
     createPopup,
@@ -289,3 +319,175 @@ it.each(['personal_sign', 'eth_signTypedData_v4'])(
     expect(f.close).toHaveBeenCalled();
   }
 );
+
+const projected = params[0].from;
+const genesis = '0x' + '33'.repeat(32);
+const siwe = (chainId = 5757) => [
+  hexlify(
+    toUtf8Bytes(
+      [
+        'bridge.invalid wants you to sign in with your Ethereum account:',
+        projected,
+        '',
+        'Sync history.',
+        '',
+        'URI: ' + host,
+        'Version: 1',
+        'Chain ID: ' + chainId,
+        'Nonce: abc123Xy',
+        'Issued At: ' + new Date(Date.now() - 5000).toISOString(),
+        'Expiration Time: ' + new Date(Date.now() + 240000).toISOString(),
+      ].join('\n')
+    )
+  ),
+  projected,
+];
+const receiver = (destinationGenesis = genesis) => [
+  projected,
+  JSON.stringify(
+    TypedDataEncoder.getPayload(
+      { name: 'zkSYS Bridge', version: '1', chainId: 5757 },
+      { BridgeRecipient: receiverFields },
+      {
+        origin: host,
+        sourceChainId: 1,
+        sourceAccount: params[0].to,
+        destinationChainId: 5757,
+        destinationGenesis,
+        recipient: projected,
+        challenge: '0x' + '12'.repeat(32),
+        expiresAt: Math.floor(Date.now() / 1000) + 240,
+      }
+    )
+  ),
+];
+
+function injected(method: string, request: unknown[], chainId = 5757) {
+  const f = setup(method, request);
+  const network = EVM_NETWORK_DEFINITIONS.find(
+    (entry) => entry.network.chainId === chainId
+  )!.network;
+  Object.assign(f.state.vault.activeNetwork, network);
+  return f;
+}
+
+it.each([
+  ['personal_sign', 5757],
+  ['eth_signTypedData_v4', 5757],
+  [sendMethod, 5757],
+  ['personal_sign', 57],
+  ['personal_sign', 5700],
+] as const)(
+  'dispatches injected %s through the registered %i Frame review',
+  async (method, chainId) => {
+    const request =
+      method === sendMethod
+        ? params
+        : method === 'personal_sign'
+        ? siwe(chainId)
+        : receiver();
+    const f = injected(method, request, chainId);
+    const result = method === sendMethod ? hash : '0x' + '13'.repeat(5857);
+    f.confirm.mockResolvedValueOnce(result);
+    const { pending, send } = await f.begin(f.dispatch);
+    expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+      view: { title: 'Frame review' },
+    });
+    if (method === sendMethod)
+      expect(mockPrepare).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          origin: host,
+          network: expect.objectContaining({ chainId }),
+        }),
+        expect.objectContaining({ sender: projected })
+      );
+    else
+      expect(mockPrepare).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method,
+          origin: host,
+          params: request,
+          sender: projected,
+          network: expect.objectContaining({ chainId }),
+        })
+      );
+    expect(f.confirm).not.toHaveBeenCalled();
+    expect(await send({ kind: 'approve' })).toEqual({ approved: true });
+    expect(await pending).toBe(result);
+    expect(f.confirm).toHaveBeenCalledTimes(1);
+  }
+);
+
+async function expectDenied(f: ReturnType<typeof setup>, code: number) {
+  await expect(f.dispatch()).resolves.toMatchObject({ error: { code } });
+  expect(f.createPopup).not.toHaveBeenCalled();
+  expect(mockPrepare).not.toHaveBeenCalled();
+}
+
+it.each([
+  'eth_signTypedData',
+  'eth_signTypedData_v3',
+  'eth_sendRawTransaction',
+])('keeps %s disabled on registered 5757', async (method) => {
+  await expectDenied(
+    injected(
+      method,
+      method === 'eth_sendRawTransaction' ? ['0x01'] : receiver()
+    ),
+    4200
+  );
+});
+
+it('refuses general messages, arbitrary typed data and mismatched Frame requests before opening a popup', async () => {
+  await expectDenied(injected('personal_sign', ['0x6869', projected]), -32602);
+  await expectDenied(injected('personal_sign', siwe(57)), -32602);
+  await expectDenied(
+    injected(sendMethod, [{ ...params[0], chainId: '0x39' }]),
+    -32602
+  );
+  await expectDenied(
+    injected('personal_sign', [siwe()[0], params[0].to]),
+    -32602
+  );
+  await expectDenied(
+    injected('eth_signTypedData_v4', receiver('0x' + '99'.repeat(32))),
+    -32602
+  );
+  const other = TypedDataEncoder.getPayload(
+    { name: 'Other', version: '1', chainId: 5757 },
+    { Note: [{ name: 'note', type: 'string' }] },
+    { note: 'anything' }
+  );
+  await expectDenied(
+    injected('eth_signTypedData_v4', [projected, JSON.stringify(other)]),
+    -32602
+  );
+});
+
+it('requires the granted HD account on 5757', async () => {
+  const f = injected('personal_sign', siwe());
+  f.grant.accountId++;
+  await expectDenied(f, 4100);
+});
+
+it('requires a registered 5757 deployment and its canonical network', async () => {
+  const f = injected('personal_sign', siwe());
+  jest.mocked(guardianNetworkConfig).mockReturnValueOnce(undefined);
+  await expectDenied(f, 4200);
+  f.state.vault.activeNetwork.url = 'https://other.invalid';
+  await expectDenied(f, 4200);
+  await expectDenied(injected('personal_sign', siwe(57057), 57057), 4200);
+});
+
+it('does not change a queued message into an ordinary Ethereum signature', async () => {
+  const f = injected('personal_sign', siwe());
+  jest.mocked(hasExternalWalletPage).mockImplementationOnce(async () => {
+    Object.assign(f.state.vault.activeNetwork, {
+      chainId: 1,
+      url: 'https://ethereum-rpc.publicnode.com',
+    });
+    return false;
+  });
+  await expectDenied(f, 4100);
+});

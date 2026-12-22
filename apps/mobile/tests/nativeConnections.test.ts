@@ -5300,3 +5300,178 @@ for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
     } finally {await f.controller.dispose();}
   });
 }
+
+for (const [sourceId, receiverId, reown] of [
+  ['syscoin-nevm', 'zksys', false], ['zksys', 'syscoin-nevm', false], ['ethereum', 'zksys', false],
+  ['syscoin-nevm', 'zksys', true], ['zksys', 'syscoin-nevm', true],
+] as const) {
+  test((reown ? 'Reown ' : '') + sourceId + ' pairs one reviewed ' + receiverId + ' recipient without switching the source', async () => {
+    const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+    const { isConformingNamespaces, getNamespacesMethodsForChainId } = await import('@walletconnect/utils');
+    const source = getNativeNetwork(sourceId), destination = getNativeNetwork(receiverId);
+    const from = 'eip155:' + source.chainId, to = 'eip155:' + destination.chainId;
+    const sender = sourceId === 'ethereum' ? ADDRESS : '0x' + '63'.repeat(20);
+    const receiver = '0x' + '75'.repeat(20), signature = '0x' + '42'.repeat(32);
+    const typed = 'eth_signTypedData_v4', opened: string[] = [], signed: string[] = [];
+    const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+      supportsMessages: true,
+      receiverNetworks: () => [source, destination, getNativeNetwork('syscoin-nevm-testnet')],
+      available: origin => origin === ORIGIN,
+      async prepare({ request, networkId, receiverNetworkId, approval, checkDocument, authentication }) {
+        assert.equal(networkId, sourceId);
+        assert(!receiverNetworkId || receiverNetworkId === receiverId);
+        privateAuthentication.assertNativePrivateAuthentication(authentication);
+        await checkDocument();
+        approval.assertCurrent();
+        const address = receiverNetworkId ? receiver : sender;
+        if ('sender' in request) assert.equal(request.sender, address);
+        opened.push(receiverNetworkId ?? networkId);
+        return {
+          view: { title: 'Review', description: 'Frame', rows: [{ label: 'Sender', value: address }], button: 'Approve' },
+          close() {},
+          async confirm() {
+            await checkDocument();
+            approval.assertCurrent();
+            if (request.method === 'eth_requestAccounts') return address;
+            signed.push(receiverNetworkId ?? networkId);
+            return signature;
+          },
+        };
+      },
+    };
+    const f = fixture({ Controller: await frameSiteController(), registered: sourceId, nevmFrame });
+    try {
+      await settle();
+      await f.view.pair('wc:fixture');
+      const required = { eip155: { chains: [from, to], methods: [typed], events: [] as string[] } };
+      const methods = reown ? ['personal_sign', 'eth_sendTransaction', typed, 'wallet_getCapabilities'] :
+        ['eth_accounts', 'eth_chainId', 'eth_sendTransaction', 'wallet_changeAccount', typed];
+      const chains = reown ? [1, 57, 5757, 11155111, 5700, 57057].map(id => 'eip155:' + id) : [from, to, 'eip155:5700'];
+      f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge, requiredNamespaces: reown ? {} : required,
+        optionalNamespaces: { eip155: { chains, methods, events: [] } } } });
+      const permissions = () => f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!;
+      const choose = (id?: string) => f.view.approve(3, 'hd:60:0', sourceId, f.view.getSnapshot().revision, id);
+      assert.equal(permissions().canApprove, reown);
+      assert.deepEqual(permissions().receivers?.map(option => option.networkId), [receiverId]);
+      assert.equal(permissions().receivers?.[0]?.sender, null);
+      if (!reown) await assert.rejects(choose());
+      await assert.rejects(choose('syscoin-nevm-testnet'));
+      assert.deepEqual(opened, []);
+      await choose(receiverId);
+      assert.equal(f.approved(), 0);
+      assert.equal(permissions().receivers?.[0]?.sender, receiver);
+      if (sourceId !== 'ethereum') assert.equal(permissions().frameSender, sender);
+      await choose(receiverId);
+      assert.equal(f.approved(), 1);
+      const scopes = JSON.parse(JSON.stringify(f.session.namespaces));
+      assert.equal(isConformingNamespaces(reown ? {} : required, scopes, 'mobile'), null);
+      assert.deepEqual(Object.keys(scopes), ['eip155', to]);
+      assert.deepEqual(scopes.eip155.accounts, [from + ':' + sender]);
+      assert.deepEqual(scopes[to].accounts, [to + ':' + receiver]);
+      assert.deepEqual(getNamespacesMethodsForChainId(scopes, to).sort(), reown ? [typed] : ['eth_accounts', 'eth_chainId', typed]);
+      if (reown) assert.deepEqual(getNamespacesMethodsForChainId(scopes, from), methods);
+      assert(!getNamespacesMethodsForChainId(scopes, from).includes('wallet_changeAccount'));
+      const grant = (await f.repository).permissions(f.session.binding).read().dapps[ORIGIN]!;
+      assert('frameReceiver' in grant && (grant.frameReceiver as { sender: string }).sender === receiver);
+      assert.equal(f.view.getSnapshot().sessions[0]?.receiver?.sender, receiver);
+      f.setInventory([f.session]);
+      f.event({ type: 'unavailable' });
+      await f.view.retry();
+      assert.equal(f.view.getSnapshot().sessions[0]?.receiver?.sender, receiver);
+      const request = async (id: number, method: string, params: unknown[], chainId = to) => {
+        f.event({ type: 'request', request: { id, method, params, chainId, session: f.session,
+          freshness: 'fresh', expiresAt: Date.now() + 120000, verification: verifiedBridge } });
+        await settle();
+        return f.view.getSnapshot().signingReview;
+      };
+      if (reown) {
+        const id = '0x' + Number(source.chainId).toString(16);
+        await request(80, 'wallet_getCapabilities', [sender, [id]], from);
+        assert.deepEqual(f.responses.at(-1), { id: 80, result: { result: { [id]: { paliFrame: { type: '0x6', supported: true } } } } });
+      } else {
+        await request(80, 'eth_accounts', []);
+        assert.deepEqual(f.responses.at(-1), { id: 80, result: { result: [receiver] } });
+        await request(81, 'eth_accounts', [], from);
+        assert.deepEqual(f.responses.at(-1), { id: 81, result: { result: [sender] } });
+      }
+      for (const method of ['personal_sign', 'eth_sendTransaction', 'wallet_changeAccount']) {
+        assert.equal(await request(82, method, []), null);
+        assert.deepEqual(f.responses.at(-1), { id: 82, result: { error: { code: 4100, message: 'Receiving account or method is not authorized' } } });
+      }
+      const payload = bridgeRecipient(ORIGIN, receiver, Number(destination.chainId),
+        '0x' + (destination.chainId === '5757' ? '23' : '13').repeat(32));
+      payload.message.sourceChainId = source.chainId;
+      const params = () => [receiver, JSON.stringify(payload)];
+      assert.equal(await request(83, typed, params()), null);
+      payload.message.sourceAccount = sender;
+      assert.equal(await request(84, typed, [sender, params()[1]!]), null);
+      assert.equal(await request(85, typed, params(), 'eip155:5700'), null);
+      payload.message.sourceChainId = sourceId === 'ethereum' ? '57' : '1';
+      assert.equal(await request(88, typed, params()), null);
+      payload.message.sourceChainId = source.chainId;
+      payload.message.expiresAt = Math.floor(Date.now() / 1000) + 60;
+      const preview = await request(86, typed, params());
+      assert(preview?.kind === 'nevm-frame' && !preview.frame);
+      assert.equal(preview.address, receiver);
+      assert.equal(preview.chainId, destination.chainId);
+      assert.equal(preview.expiresAt, payload.message.expiresAt * 1000);
+      await f.view.approveRequest(preview.id, preview.revision, false);
+      const approved = f.view.getSnapshot().signingReview;
+      assert(approved?.kind === 'nevm-frame' && approved.frame);
+      assert.deepEqual(signed, []);
+      await f.view.approveRequest(approved.id, approved.revision, false);
+      assert.deepEqual(signed, [receiverId]);
+      assert.deepEqual(f.responses.at(-1), { id: 86, result: { result: signature } });
+      assert.equal(f.view.getSnapshot().network?.id, sourceId);
+      assert.equal(f.view.getSnapshot().sessions[0]?.address, sender);
+      if (sourceId !== 'ethereum') {
+        const tx = { from: sender, to: frameTarget, value: '0x2', chainId: '0x' + Number(source.chainId).toString(16) };
+        const sourceReview = await request(87, 'eth_sendTransaction', [tx], from);
+        assert(sourceReview?.kind === 'nevm-frame' && sourceReview.address === sender);
+        await f.view.rejectRequest(sourceReview.id);
+      }
+      if (reown) {
+        const next = await request(89, typed, params());
+        assert(next?.kind === 'nevm-frame');
+        await f.view.approveRequest(next.id, next.revision, false);
+        f.selectChain(Number(destination.chainId));
+        await settle();
+        assert.equal(f.view.getSnapshot().signingReview, null);
+        assert.deepEqual(signed, [receiverId]);
+        f.selectChain(Number(source.chainId));
+        await settle();
+      }
+      const replaced = { ...f.session, namespaces: { ...scopes, [to]: { ...scopes[to], accounts: [to + ':' + sender] } } };
+      f.event({ type: 'session', session: replaced });
+      await settle();
+      assert.deepEqual(f.view.getSnapshot().sessions, []);
+    } finally { await f.controller.dispose(); }
+  });
+}
+
+test('declining optional receiver keeps the original account and methods scoped to the selected chain', async () => {
+  const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+  const receiver = getNativeNetwork('zksys');
+  const f = fixture({ Controller: await frameSiteController(), registered: 'ethereum',
+    nevmFrame: {
+      supportsMessages: true, receiverNetworks: () => [receiver], available: () => true,
+      async prepare() { throw Error('No receiver preview was selected'); },
+    },
+  });
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge,
+      requiredNamespaces: { eip155: { chains: ['eip155:1'], methods: ['eth_accounts'], events: [] } },
+      optionalNamespaces: { 'eip155:5757': { methods: ['eth_signTypedData_v4'], events: [] } },
+    } });
+    const permissions = f.view.getSnapshot().proposals[0]!.methodsByAccount[0]!;
+    assert.deepEqual(permissions.methods, ['eth_accounts']);
+    assert.equal(permissions.receivers?.[0]?.sender, null);
+    await f.view.approve(3, 'hd:60:0', 'ethereum', f.view.getSnapshot().revision);
+    assert.deepEqual(f.session.namespaces, { eip155: {
+      chains: ['eip155:1'], accounts: ['eip155:1:' + ADDRESS], methods: ['eth_accounts'], events: [],
+    } });
+    assert.equal(f.view.getSnapshot().sessions[0]?.receiver, undefined);
+  } finally { await f.controller.dispose(); }
+});

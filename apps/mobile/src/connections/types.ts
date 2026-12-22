@@ -140,6 +140,14 @@ export type NativeSigningReview =
   | NativeTransactionReview
   | NativeSmartTransactionReview;
 
+export type NativeReceiverOption = Readonly<{
+  networkId: string;
+  networkLabel: string;
+  chainId: string;
+  methods: readonly string[];
+  sender: string | null;
+}>;
+
 export type NativeConnectionsSnapshot = Readonly<{
   accountChangeReview?: NativeAccountChangeReview | null;
   psbtReview: NativePsbtReview | null;
@@ -165,7 +173,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     verification: WalletConnectVerification;
     expiresAt: number | null;
     requiredMethods: readonly string[];
-    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean; frameSender?:string|null }>[];
+    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean; frameSender?:string|null; receivers?: readonly NativeReceiverOption[] }>[];
     canApprove: boolean;
   }>[];
   sessions: readonly Readonly<{
@@ -177,6 +185,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     address: string | null;
     expiresAt: number;
     methods: readonly string[];
+    receiver?: NativeReceiverOption;
     returnTarget: NativeDappReturnTarget | null;
   }>[];
   signingReview: NativeSigningReview | null;
@@ -210,7 +219,8 @@ export type NativeConnectionsView = Readonly<{
     proposalId: number,
     accountId: string,
     networkId: string,
-    revision: number
+    revision: number,
+    receiverNetworkId?: string
   ): Promise<void>;
   reject(proposalId: number): Promise<void>;
   /** A caller with its own scoped feedback can opt out of the shared error banner. */

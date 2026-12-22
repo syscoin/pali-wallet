@@ -3,7 +3,7 @@ import { frameSiteOrigin, hasFrameSiteNetworks } from '../../../../source/shared
 import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
 import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
 import { nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
-import type { NativeFrameHost, NativeFrameApproval } from '../connections/nevmFrames.ts';
+import { isFrameReceiverRoute, type NativeFrameHost, type NativeFrameApproval } from '../connections/nevmFrames.ts';
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
@@ -5507,7 +5507,20 @@ export function createKeyringRuntimeFactory(
             };
             const nevmFrame: NativeFrameHost | undefined = hasFrameSiteNetworks && credentialVault && dependencies.runSentryCrypto ? {
               supportsMessages: hasFrameSiteNetworks,
-              available(origin, method) {
+              receiverNetworks(origin) {
+                if (!catalogueSnapshot || connectionNetwork?.kind !== sdk.INetworkType.Ethereum ||
+                    connectionNetworkId !== catalogueSnapshot.active.networkId) return [];
+                const active = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
+                if (!active || !findKnownNativeNetwork(active.id, active) ||
+                    connectionNetwork.chainId !== Number(active.chainId) || connectionNetwork.url !== active.rpcUrl) return [];
+                return catalogueSnapshot.networks.filter(network => findKnownNativeNetwork(network.id, network) &&
+                  isFrameReceiverRoute(Number(active.chainId), Number(network.chainId)) && frameSiteOrigin(network, origin));
+              },
+              available(origin, method, receiverNetworkId) {
+                if (receiverNetworkId !== undefined)
+                  return (method === 'eth_signTypedData_v4' ||
+                    (method === 'eth_requestAccounts' && !!dependencies.nevmHistory && !!walletCrypto)) &&
+                    !!nevmFrame?.receiverNetworks?.(origin).some(entry => entry.id === receiverNetworkId);
                 if (!catalogueSnapshot || !connectionNetwork || connectionNetwork.kind !== sdk.INetworkType.Ethereum ||
                     connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
                 const network = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
@@ -5528,19 +5541,23 @@ export function createKeyringRuntimeFactory(
                   const run = dependencies.runSentryCrypto;
                   const selected = selectedAccount();
                   const snapshot = catalogueSnapshot!;
-                  const network = getNativeNetwork(input.networkId, snapshot.networks);
+                  const active = getNativeNetwork(input.networkId, snapshot.networks);
+                  const network = input.receiverNetworkId === undefined ? active :
+                    getNativeNetwork(input.receiverNetworkId, snapshot.networks);
                   const ring = keyring;
                   const account = state.accounts.HDAccount[selected.index];
-                  if (!run || !nevmFrame?.available(origin, request.method) || selected.type !== 'HDAccount' ||
+                  if (!run || !nevmFrame?.available(origin, request.method, input.receiverNetworkId) || selected.type !== 'HDAccount' ||
                       selected.id !== input.accountId || selected.slip44 !== 60 || input.networkId !== snapshot.active.networkId ||
-                      !account || account.paymentProfile || checkedAccount(account, selected.index, network.id, snapshot.utxoNetworks).address !== selected.address)
+                      !account || account.paymentProfile || checkedAccount(account, selected.index, active.id, snapshot.utxoNetworks).address !== selected.address)
                     throw new KeyringRuntimeError('NOT_READY');
                   const check = () => {
                     session.assertCurrent();
                     if (selectedAccount() !== selected || state.accounts.HDAccount[selected.index] !== account ||
                         state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
-                        state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl ||
-                        !nevmFrame.available(origin, request.method)) throw new KeyringRuntimeError('CANCELLED');
+                        state.activeNetwork.chainId !== Number(active.chainId) || state.activeNetwork.url !== active.rpcUrl ||
+                        catalogueSnapshot?.active.networkId !== active.id ||
+                        catalogueSnapshot.networks.find(entry => entry.id === network.id)?.registrationHash !== network.registrationHash ||
+                        !nevmFrame.available(origin, request.method, input.receiverNetworkId)) throw new KeyringRuntimeError('CANCELLED');
                   };
                   check();
                   await checkDocument();

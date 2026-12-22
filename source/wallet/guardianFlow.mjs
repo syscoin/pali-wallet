@@ -368,6 +368,26 @@ export async function createGuardianFlow(access, storage, transport) {
       actions: [action('Check receipt', () => receipt(sender, id), 'primary'), openAgain()],
     });
   }
+  function unavailableReceipt(owner, id, again, included) {
+    const identity = [row('Owner account', owner), ...(id ? [row('Hash', id)] : [])];
+    return show(included ? 'Included · Account state unverified' : 'Receipt unavailable', {
+      back: backHome,
+      rows: [...identity, ...(included ? [row('Application', included.action === '0x1' ? 'Succeeded' :
+        included.action === '0x2' ? 'Skipped' : 'Reverted')] : [])],
+      notice: included ? inclusionNotice(included) :
+        'Pali couldn’t verify the receipt. Check again before taking any action.',
+      actions: [action('Check again', again)],
+    });
+  }
+  async function decisionReceipt(decision) {
+    let sender;
+    try {
+      sender = await open(decision);
+    } catch {
+      return unavailableReceipt(decision.address, decision.id, () => decisionReceipt(decision));
+    }
+    return receipt(sender, decision.id);
+  }
   async function receipt(sender, submittedId, fromHome = false, handoff = false) {
     const owner = sender.info.address;
     let saved;
@@ -382,18 +402,8 @@ export async function createGuardianFlow(access, storage, transport) {
     if (!saved && !submittedId) return show('No saved transaction', { back: backHome });
     const id = saved?.id ?? submittedId;
     const again = () => receipt(sender, id, false, Boolean(handoff || saved?.handoff));
-    const identity = [row('Owner account', owner), ...(id ? [row('Hash', id)] : [])];
-    if (!saved || saved.unavailable || saved.inclusion) {
-      const included = saved?.inclusion;
-      return show(included ? 'Included · Account state unverified' : 'Receipt unavailable', {
-        back: backHome,
-        rows: [...identity, ...(included ? [row('Application', included.action === '0x1' ? 'Succeeded' :
-          included.action === '0x2' ? 'Skipped' : 'Reverted')] : [])],
-        notice: included ? inclusionNotice(included) :
-          'Pali couldn’t verify the receipt. Check again before taking any action.',
-        actions: [action('Check again', again)],
-      });
-    }
+    if (!saved || saved.unavailable || saved.inclusion)
+      return unavailableReceipt(owner, id, again, saved?.inclusion);
     const { result, summary } = saved;
     const success = result?.action === '0x1', skipped = result?.action === '0x2';
     show(!result ? 'No receipt yet' : success ? 'Transaction confirmed' : skipped ? 'Action skipped' : 'Action reverted', {
@@ -862,7 +872,7 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     actions.push(menu('Recover or freeze an account', 'Use a recovery card or open a saved request.', () => rescue().start()));
     if (decision?.id) actions.push(menu('Recovery decision receipt', 'Check the result on the original account.',
-      async () => receipt(await open(decision), decision.id)));
+      () => decisionReceipt(decision)));
     if (editable && installed) {
       if (dual() && g.freezeUntil) actions.push(menu('Rearm freeze', 'Give your guardian one more 7-day freeze. Both keys must approve. This cancels any pending recovery.', () => rearm(account)));
       actions.push(menu('Recovery rules', 'Choose whether a spending key is needed.', () => policy(dual())),
