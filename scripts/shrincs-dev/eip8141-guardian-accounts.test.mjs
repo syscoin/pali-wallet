@@ -1840,10 +1840,14 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   const local = await wallet.open();
   const other = (await (await local.prepare(transfer)).authorize()).id;
   const sent = [];
-  let ownerOffline = false, receiptOffline = false;
+  let ownerOffline = false;
+  const receiptReplies = [];
   async function rpc(method, params) {
-    if (receiptOffline && method === 'eth_getTransactionReceipt')
-      throw Error('Receipt unavailable');
+    if (method === 'eth_getTransactionReceipt' && params[0] === s.accepted && receiptReplies.length) {
+      const reply = receiptReplies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }
     const to = method === 'eth_call' ? params[0].to : params[0];
     if (to === first.primary.address || to === other) return own.request(method, params);
     if (ownerOffline && method === 'eth_getBalance' && to === original.address)
@@ -1914,21 +1918,31 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
     s.receipt = confirmed;
     beforeResend();
     const page = await click('Resend signed transaction');
-    assert.equal(page.title, title);
-    assert.equal(row('Hash'), id);
-    assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
     assert.equal(sent.length, 1);
     assert.equal(surviving.signatures(), signedCount);
     assert.deepEqual(positions, afterSign);
+    assert.equal(row('Hash'), id);
+    assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
+    assert.equal(page.title, title);
+    assert.deepEqual(receiptReplies, []);
   }
+  // A null follow-up cannot establish that the failed resend is safe to repeat.
+  async function conflictingReads(first = s.receipt) {
+    await raceResend('Receipt unavailable', () => receiptReplies.push(first, null));
+    assert.equal(row('Owner account'), original.address);
+  }
+  const offline = new Error('Receipt unavailable');
   await raceResend('Transaction confirmed');
-  await raceResend('Receipt unavailable', () => { receiptOffline = true; });
-  receiptOffline = false;
+  await conflictingReads();
+  await conflictingReads(offline);
+  await raceResend('Transaction confirmed', () => receiptReplies.push(offline));
+  await raceResend('Receipt unavailable', () => receiptReplies.push(offline, offline));
   assert.equal(row('Owner account'), original.address);
   const confirmedSlot = slots.get(original.address);
   await raceResend('Included · Account state unverified', () => {
     slots.set(original.address, { ...confirmedSlot, commitment: bytes(79) });
   });
+  await conflictingReads();
   slots.set(original.address, confirmedSlot);
   assert.equal(row('Owner account'), original.address);
 
@@ -1951,8 +1965,11 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   assert.equal(row('Fee paid'), 'Not verified');
   await wallet.save(attempt, id);
   await raceResend('Action reverted');
+  await conflictingReads();
   s.receipt.frameReceipts.at(-1).status = '0x2';
   await raceResend('Action skipped');
+  await conflictingReads();
+  assert.equal((await click('Check again')).title, 'Action skipped');
   flow.close();
 
   // A reorg restores the original authorization. Retry only its saved bytes.
