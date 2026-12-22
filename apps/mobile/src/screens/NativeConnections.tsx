@@ -18,7 +18,7 @@ const appInitial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() |
 type Session = NativeConnectionsSnapshot['sessions'][number];
 // Public session objects refresh on every controller publication, including errors.
 const sessionIdentity = (session: Session) => JSON.stringify([session.id, session.name, session.origin,
-  session.accountLabel, session.networkLabel, session.address, session.methods, session.expiresAt, session.returnTarget]);
+  session.accountLabel, session.networkLabel, session.address, session.methods, session.receiver, session.expiresAt, session.returnTarget]);
 
 const ERRORS: Record<NativeConnectionError, string> = {
   INVALID_LINK: 'mobile.connections.invalidLink',
@@ -158,6 +158,9 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
   const proposal = snapshot.proposals[0];
   const proposalId = proposal?.id, proposalOrigin = proposal?.origin, proposalExpiry = proposal?.expiresAt;
   const proposalOwner = useMemo(() => ({ controller, proposalId, proposalOrigin, proposalExpiry }), [controller, proposalId, proposalOrigin, proposalExpiry]);
+  const [receiving, setReceiving] = useState<{
+    owner: typeof proposalOwner; accountId: string; sourceId: string; networkId: string;
+  } | null>(null);
   const [selection, setSelection] = useState<{ owner: typeof proposalOwner; accountId: string } | null>(null);
   const [clipboardError, setClipboardError] = useState(false);
   const [scanning, setScanning] = useState(initialScan);
@@ -172,6 +175,11 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
   const selectedAccountId = selection?.owner === proposalOwner && snapshot.accounts.some((account) => account.id === selection.accountId)
     ? selection.accountId : snapshot.selectedAccountId;
   const selectedPermissions = proposal?.methodsByAccount.find(account => account.accountId === selectedAccountId);
+  const receiver = receiving?.owner === proposalOwner && receiving.accountId === selectedAccountId &&
+    receiving.sourceId === snapshot.network?.id
+    ? selectedPermissions?.receivers?.find(option => option.networkId === receiving.networkId) : undefined;
+  const canApprove = !!receiver || selectedPermissions?.canApprove;
+  const needsPreview = selectedPermissions?.frameSender === null || receiver?.sender === null;
   const selectedSession = snapshot.status !== 'locked' && !proposal && sessionSelection?.controller === controller && snapshot.sessions.find(session => session.id === sessionSelection.id);
   const sessionKey = selectedSession ? sessionIdentity(selectedSession) : null;
   const selectedAddress = selectedSession ? selectedSession.address : undefined;
@@ -338,6 +346,14 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
         <View style={s.fact}><Text style={s.factLabel}>{t('mobile.connections.connectionNetwork')}</Text><Text style={s.factValue}>{selectedSession.networkLabel}</Text></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.connectionAccount')}</Text><View style={s.factContent}><Text style={s.factValue}>{selectedSession.accountLabel}</Text>{selectedSession.address !== null && mayShowAddress(selectedSession.address) && <Text selectable accessibilityLabel={selectedSession.address} numberOfLines={1} ellipsizeMode="middle" style={s.address}>{selectedSession.address}</Text>}</View></View>
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('settings.permissions')}</Text><View style={s.factContent}>{permissionRows(selectedSession.methods).map(({ key }) => <Text key={key} style={s.factValue}>{t(`mobile.connections.${key}`)}</Text>)}</View></View>
+        {selectedSession.receiver && <View style={[s.fact, s.factBorder]}>
+          <Text style={s.factLabel}>{t('assetTransfer.recipient')}</Text>
+          <View style={s.factContent}>
+            <Text style={s.factValue}>{selectedSession.receiver.networkLabel} · {selectedSession.receiver.chainId}</Text>
+            <Text selectable style={s.address}>{selectedSession.receiver.sender}</Text>
+            <Text style={s.caption}>{selectedSession.receiver.methods.join(' · ')}</Text>
+          </View>
+        </View>}
         <View style={[s.fact, s.factBorder]}><Text style={s.factLabel}>{t('mobile.connections.expires')}</Text><Text style={s.factValue}>{new Date(selectedSession.expiresAt).toLocaleString(i18n.resolvedLanguage ?? i18n.language)}</Text></View>
       </Card>
       {selectedSession.returnTarget && <Button title={t('mobile.connections.openWebsite')} icon="external" variant="secondary" size="compact"
@@ -357,10 +373,13 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
 
   return <SafeAreaView edges={['top']} style={s.container}><Screen gap={14} scrollResetKey={proposal ? `proposal:${proposal.id}` : 'connections'} footer={proposal ? <View style={s.actions}>
     <Button title={t('buttons.reject')} variant="secondary" style={s.action} onPress={() => invoke(() => controller.reject(proposal.id))} />
-    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : selectedPermissions?.frameSender === null ? t('mobile.importAccount.review') : t('buttons.connect')}
-      style={s.action} disabled={busy || expired || !selectedPermissions?.canApprove || !selectedAccountId || !snapshot.network}
+    <Button title={snapshot.status === 'approving' ? t('mobile.connections.connecting') : needsPreview ? t('mobile.importAccount.review') : t('buttons.connect')}
+      style={s.action} disabled={busy || expired || !canApprove || !selectedAccountId || !snapshot.network}
       onPress={() => {
-        if (selectedAccountId && selectedPermissions?.canApprove && snapshot.network && !expired) invoke(() => controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision));
+        if (selectedAccountId && canApprove && snapshot.network && !expired)
+          invoke(() => receiver
+            ? controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision, receiver.networkId)
+            : controller.approve(proposal.id, selectedAccountId, snapshot.network!.id, snapshot.revision));
       }} />
   </View> : showingDisconnectFailure ? <View accessibilityRole="alert" accessibilityLiveRegion="polite">
     <Notice title={t('mobile.connections.unavailableTitle')} body={t(ERRORS.CONNECTION_UNAVAILABLE)} tone="red" />
@@ -380,7 +399,7 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
         <View accessibilityRole="radiogroup" accessibilityLabel={t('mobile.connections.account')} style={s.accounts}>
           {snapshot.accounts.map((account) => <IdlePressable key={account.id} accessibilityRole="radio"
             accessibilityLabel={mayShowAddress(account.address) ? `${account.label}, ${account.address}` : account.label} accessibilityState={{ checked: account.id === selectedAccountId, disabled: busy }}
-            disabled={busy} onPress={() => setSelection({ owner: proposalOwner, accountId: account.id })}
+            disabled={busy} onPress={() => { setReceiving(null); setSelection({ owner: proposalOwner, accountId: account.id }); }}
             style={({ pressed }) => [s.account, account.id === selectedAccountId && s.selected, pressed && s.pressed]}>
             <View style={s.accountText}><Text style={s.accountLabel}>{account.label}</Text>
               {mayShowAddress(account.address) && <Text numberOfLines={1} ellipsizeMode="middle" style={s.address}>{account.address}</Text>}</View>
@@ -391,8 +410,23 @@ export function NativeConnections({ controller, getP2MRPaymentActive, onBack, in
           <Text style={s.factLabel}>{t('settings.pqFrameAccount')}</Text>
           <Text selectable style={s.factValue}>{selectedPermissions.frameSender ?? t('mobile.importAccount.review')}</Text>
         </View>}
-        {renderPermissions(selectedPermissions?.methods ?? [], proposal)}
-        {!selectedPermissions?.canApprove && proposal.verification.validation !== 'INVALID' && !proposal.verification.isScam && <Notice title={t('mobile.connections.unsupportedTitle')} body={t('mobile.connections.unsupportedBody')} />}
+        {selectedPermissions?.receivers?.map(option => {
+          const label = t('assetTransfer.recipient') + ' · ' + option.networkLabel + ' · ' + option.chainId;
+          return <Card key={option.networkId} style={s.facts}>
+            <View style={s.fact}><Text style={s.factLabel}>{label}</Text>
+              <Switch accessibilityLabel={label} disabled={busy} value={receiver === option}
+                onValueChange={enabled => setReceiving(enabled && selectedAccountId && snapshot.network
+                  ? { owner: proposalOwner, accountId: selectedAccountId, sourceId: snapshot.network.id, networkId: option.networkId }
+                  : null)} />
+            </View>
+            <Text style={s.caption}>{t('mobile.connections.viewAddress')}</Text>
+            <Text style={s.caption}>{t('mobile.connections.requestSignatures')} · BridgeRecipient</Text>
+            <Text style={s.caption}>{option.methods.join(' · ')}</Text>
+            {receiver === option && <Text selectable style={s.factValue}>{option.sender ?? t('mobile.importAccount.review')}</Text>}
+          </Card>;
+        })}
+        {renderPermissions(selectedPermissions?.methods.filter(method => !receiver || method !== 'wallet_changeAccount') ?? [], proposal)}
+        {!canApprove && !selectedPermissions?.receivers?.length && proposal.verification.validation !== 'INVALID' && !proposal.verification.isScam && <Notice title={t('mobile.connections.unsupportedTitle')} body={t('mobile.connections.unsupportedBody')} />}
       </> : <Card style={s.card}>
         <View style={s.connectHeading}><Icon name={busy ? 'clock' : 'scan'} size={23} color={colors.blue} />
         <Text style={s.title}>{busy ? t('mobile.connections.waiting') : t('mobile.connections.connectWalletConnect')}</Text></View>

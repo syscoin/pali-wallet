@@ -516,3 +516,36 @@ for (const status of ['ready', 'approving'] as const) test(`proposal consent hid
     assert(elements.some(element => element.type === 'Button' && element.props.title === (status === 'approving' ? 'Connecting…' : 'Connect')));
   } finally { f.close(); }
 });
+
+test('receiving account disclosure is off until the user selects the other chain and reviews its sender', async () => {
+  const f = fixture();
+  try {
+    f.proposal();
+    const proposal = f.controller.getSnapshot().proposals[0]!;
+    const receiver = '0x' + '45'.repeat(20);
+    const update = (sender: string | null) => f.update({
+      network: { id: 'syscoin-nevm', label: 'NEVM', chainId: '57' },
+      proposals: [{ ...proposal, methodsByAccount: [{ ...proposal.methodsByAccount[0]!, frameSender: address,
+        receivers: [{ networkId: 'zksys', networkLabel: 'zkSYS', chainId: '5757', methods: ['eth_signTypedData_v4'], sender }] }] }],
+    });
+    update(null);
+    const toggle = () => f.render().find(element => element.type === 'Switch' && element.props.accessibilityLabel.includes('5757'))!;
+    assert.equal(toggle().props.value, false);
+    assert.equal(f.button('Connect').props.disabled, false);
+    toggle().props.onValueChange(true);
+    assert.equal(toggle().props.value, true);
+    click(f.button(englishI18n.t('mobile.importAccount.review')));
+    await flush();
+    assert.deepEqual(f.calls.at(-1)?.args, [42, account.id, 'syscoin-nevm', 7, 'zksys']);
+    update(receiver);
+    assert(f.text().includes(receiver));
+    click(f.button('Connect'));
+    await flush();
+    assert.deepEqual(f.calls.at(-1)?.args, [42, account.id, 'syscoin-nevm', 7, 'zksys']);
+    toggle().props.onValueChange(false);
+    assert(!f.text().includes(receiver));
+    click(f.button('Connect'));
+    await flush();
+    assert.deepEqual(f.calls.at(-1)?.args, [42, account.id, 'syscoin-nevm', 7]);
+  } finally { f.close(); }
+});

@@ -1,3 +1,4 @@
+import { isFrameReceiverRoute, RECEIVER_METHODS } from './nevmFrames.ts';
 import type { DappPermissionPort } from '../../../../source/wallet/dappSessions.ts';
 import {
   assertCallsBundleStore,
@@ -138,7 +139,7 @@ function readGrant(value: unknown, origin: string): DappGrant {
   if (
     required.some((name) => !Object.hasOwn(grant, name)) ||
     Object.keys(grant).some(
-      (name) => ![...required, 'logo', 'utxoAccount','frameAccount'].includes(name)
+      (name) => ![...required, 'logo', 'utxoAccount','frameAccount','frameReceiver'].includes(name)
     ) ||
     !Number.isSafeInteger(grant.accountId) ||
     Number(grant.accountId) < 0 ||
@@ -166,6 +167,22 @@ function readGrant(value: unknown, origin: string): DappGrant {
         typeof frame.genesis !== 'string' || !/^0x[0-9a-f]{64}$/i.test(frame.genesis))
       return invalid();
     Object.freeze(frame);
+  }
+  if (grant.frameReceiver !== undefined) {
+    const r = fields(grant.frameReceiver, ['owner', 'sender', 'genesis', 'chainId', 'networkId', 'methods']);
+    if (grant.chain !== 'ethereum' || grant.accountType !== 'HDAccount' ||
+        typeof r.chainId !== 'number' || !isFrameReceiverRoute(Number(grant.chainId), r.chainId) ||
+        typeof r.networkId !== 'string' || !/^[a-zA-Z0-9:_-]{1,64}$/.test(r.networkId) ||
+        typeof r.owner !== 'string' || !/^0x(?!0{40}$)[0-9a-f]{40}$/i.test(r.owner) ||
+        typeof r.sender !== 'string' || !/^0x(?!0{40}$)[0-9a-f]{40}$/i.test(r.sender) ||
+        r.sender.toLowerCase() === r.owner.toLowerCase() ||
+        (grant.frameAccount && object(grant.frameAccount).owner !== r.owner) ||
+        typeof r.genesis !== 'string' || !/^0x(?!0{64}$)[0-9a-f]{64}$/i.test(r.genesis) ||
+        !Array.isArray(r.methods) || !r.methods.includes('eth_signTypedData_v4') ||
+        new Set(r.methods).size !== r.methods.length ||
+        !r.methods.every(method => RECEIVER_METHODS.includes(method))) return invalid();
+    Object.freeze(r.methods);
+    Object.freeze(r);
   }
   if (grant.utxoAccount !== undefined) {
     const reference = fields(grant.utxoAccount, ['slip44', 'xpub']);

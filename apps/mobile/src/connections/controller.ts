@@ -1,5 +1,5 @@
 import { frameSiteCall, frameSiteNetwork } from '../../../../source/shared/frameSite.ts';
-import { FrameProposals, frameSessionAddress } from './frameSession.ts';
+import { FrameProposals, frameSessionAddress, receiverGrant, receiverMatches, receiverOptions, requestedScopes, type FrameReceiver } from './frameSession.ts';
 import { isFrameWeb3Message, readFrameWeb3Message } from '../../../../source/shared/frameWeb3.ts';
 import type { NativeFrameApproval, NevmFrameRequest } from './nevmFrames.ts';
 import { getDappOrigin } from '../../../../source/utils/dappOrigin.ts';
@@ -187,6 +187,7 @@ type PrivateSigningReview =
       'revision' | 'needsAccountSwitch' | 'busy' | 'dispatched'
     >;
 type PendingSigning = {
+  receiver?: FrameReceiver;
   authenticationScope: NativePrivateAuthenticationScope;
   authentication: NativePrivateAuthentication | null;
   queueOrder: number;
@@ -490,8 +491,8 @@ export class NativeConnectionsController {
         };
       },
       pair: (uri) => this.perform(() => this.pair(uri)),
-      approve: (id, accountId, networkId, revision) =>
-        this.perform(() => this.approve(id, accountId, networkId, revision)),
+      approve: (id, accountId, networkId, revision, receiverNetworkId) =>
+        this.perform(() => this.approve(id, accountId, networkId, revision, receiverNetworkId)),
       reject: (id) => this.perform(() => this.reject(id)),
       disconnect: (id, options) =>
         this.perform(() => this.disconnect(id), undefined, options?.reportError),
@@ -707,7 +708,8 @@ export class NativeConnectionsController {
   }
   private canApprove(
     proposal: WalletConnectProposal,
-    accountId?: string
+    accountId?: string,
+    receiver?: ReturnType<typeof receiverOptions>[number]
   ): boolean {
     if (proposal.expiresAt !== null && proposal.expiresAt <= Date.now()) return false;
     if (
@@ -735,21 +737,21 @@ export class NativeConnectionsController {
         events?: string[];
       };
       return (
-        (name === family || name === chain) &&
-        (requirement.chains ?? [chain]).every((id) => id === chain) &&
-        (requirement.methods ?? []).every((method) =>
-          supported.includes(method)
+        (name === family || name === chain || name === receiver?.chain) &&
+        (requirement.chains ?? [name === family ? chain : name]).every(id =>
+          (name === family || id === name) &&
+          (id === chain || id === receiver?.chain) &&
+          (requirement.methods ?? []).every(method => id === chain
+            ? supported.includes(method) && !(receiver && method === 'wallet_changeAccount')
+            : receiver!.methods.includes(method))
         ) &&
         (requirement.events ?? []).every((event) => EVENTS.includes(event))
       );
     });
   }
   private proposalPermissions(proposal: WalletConnectProposal, context: ReturnType<NativeConnectionHost['context']>, account: ReturnType<NativeConnectionHost['context']>['accounts'][number]) {
-    const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
-    const requested = [
-      ...Object.entries(proposal.requiredNamespaces),
-      ...Object.entries(proposal.optionalNamespaces),
-    ].filter(([name]) => name === family || name === chain).map(([, value]) => value) as { methods?: string[]; events?: string[] }[];
+    const chain = dappCaipChain(this.chainScope(context));
+    const requested = requestedScopes(proposal, chain);
     const supported = this.supportedMethods(account.type,
       proposal.verification.validation === 'VALID' && account.id === context.activeAccountId
         ? getDappOrigin(proposal.metadata.url) : null);
@@ -809,6 +811,14 @@ export class NativeConnectionsController {
                   accountId: account.id,
                   methods: Object.freeze(this.proposalPermissions(proposal, context!, account).methods),
                   canApprove: this.canApprove(proposal, account.id),
+                  receivers: Object.freeze(receiverOptions(this.host!, proposal, account)
+                    .filter(option => this.canApprove(proposal, account.id, option))
+                    .map(({ network, methods }) => Object.freeze({
+                      networkId: network.id, networkLabel: network.name, chainId: network.chainId,
+                      methods: Object.freeze(methods),
+                      sender: this.frameProposals.get(proposal, context!, account, this.host!.sessionGeneration(),
+                        this.options.source.getSnapshot().revision, network)?.sender ?? null,
+                    }))),
                   ...(account.type === 'HDAccount' && frameSiteNetwork(context!.network) ? {
                     frameSender: this.frameProposals.get(proposal, context!, account, this.host!.sessionGeneration(),
                       this.options.source.getSnapshot().revision)?.sender ?? null,
@@ -825,6 +835,7 @@ export class NativeConnectionsController {
               ({ id, session, engine }) => {
                 const grant = engine.get(session.binding.origin);
                 if (!grant) return [];
+                const receiver = receiverGrant(grant);
                 const account = context?.accounts.find(
                   (value) =>
                     value.index === grant.accountId &&
@@ -842,7 +853,13 @@ export class NativeConnectionsController {
                         : `Chain ${grant.chainId}`,
                     address: grant.chainId === context?.network.chainId && grant.chain === context.network.kind ? engine.getAccount(session.binding.origin)?.address ?? null : null,
                     expiresAt: session.expiry * 1000,
-                    methods: Object.freeze([...new Set(Object.values(session.namespaces).flatMap(namespace => namespace.methods))]),
+                    methods: Object.freeze(receiver ? [...(session.namespaces.eip155?.methods ?? [])] :
+                      [...new Set(Object.values(session.namespaces).flatMap(namespace => namespace.methods))]),
+                    ...(receiver && { receiver: Object.freeze({
+                      networkId: receiver.networkId, networkLabel: this.host?.nevmFrame?.receiverNetworks?.(session.binding.origin)
+                        .find(network => network.id === receiver.networkId)?.name ?? receiver.networkId, chainId: String(receiver.chainId),
+                      sender: receiver.sender, methods: receiver.methods,
+                    }) }),
                     returnTarget: createDappReturnTarget(session.binding.origin, { validation: 'UNKNOWN', isScam: false }),
                   }),
                 ];
@@ -1001,6 +1018,25 @@ export class NativeConnectionsController {
         isAccountCompatibleWithNetwork(full, account.type, context.network);
     });
   }
+  private receiverNetwork(connection: Connected, receiver: FrameReceiver) {
+    return this.host?.nevmFrame?.receiverNetworks?.(connection.session.binding.origin).find(network =>
+      network.id === receiver.networkId && Number(network.chainId) === receiver.chainId &&
+      frameSiteNetwork(network)?.genesis === receiver.genesis);
+  }
+  private receiverFor(connection: Connected, wire: WalletConnectRequest) {
+    const origin = connection.session.binding.origin;
+    const grant = connection.engine.get(origin), binding = receiverGrant(grant);
+    const context = this.host!.context();
+    if (!grant || !binding || !context.unlocked || context.network.kind !== 'ethereum' ||
+        grant.chainId !== context.network.chainId || wire.session.binding.origin !== origin ||
+        wire.chainId !== 'eip155:' + binding.chainId || !binding.methods.includes(wire.method) ||
+        !connection.engine.isConnected(origin) || !receiverMatches(connection.session, binding, grant.chainId, grant.frameAccount?.sender ?? binding.owner) ||
+        !context.accounts.some(account => account.id === context.activeAccountId &&
+          account.index === grant.accountId && account.type === grant.accountType && account.address === binding.owner))
+      return;
+    const network = this.receiverNetwork(connection, binding);
+    if (network) return { network, binding };
+  }
   private grantMatchesSession(connection: Connected): boolean {
     const context = this.host!.context(), grant = connection.engine.get(connection.session.binding.origin);
     if (this.options.source.getSnapshot().phase !== 'ready' || !context.unlocked || !grant || grant.chain !== context.network.kind || grant.chainId !== context.network.chainId) return true;
@@ -1008,6 +1044,9 @@ export class NativeConnectionsController {
     if (!account) return false;
     const sender = connection.engine.getAccount(connection.session.binding.origin);
     if (!sender) return false;
+    const receiver = receiverGrant(grant);
+    if (receiver && (receiver.owner !== account.address || !receiverMatches(connection.session, receiver, grant.chainId, sender.address) ||
+        !this.receiverNetwork(connection, receiver))) return false;
     const scope = this.chainScope(context), expected = `${dappCaipChain(scope)}:${this.accountAnchor(sender, scope)}`;
     return Object.values(connection.session.namespaces).some(namespace => namespace.accounts.some(value => scope.kind === 'ethereum' ? value.toLowerCase() === expected.toLowerCase() : value === expected));
   }
@@ -1016,6 +1055,9 @@ export class NativeConnectionsController {
       previous = this.connections.get(key);
     if (previous) {
       previous.session = session;
+      const grant = previous.engine.get(session.binding.origin), receiver = receiverGrant(grant);
+      if (grant && receiver && !receiverMatches(session, receiver, grant.chainId, grant.frameAccount?.sender ?? receiver.owner))
+        void this.retireConnection(previous).then(() => this.notifyRetiredConnection(previous)).catch(() => this.unavailable());
       return previous;
     }
     const host = this.host!,
@@ -1341,7 +1383,8 @@ export class NativeConnectionsController {
     id: number,
     accountId: string,
     networkId: string,
-    revision: number
+    revision: number,
+    receiverNetworkId?: string
   ) {
     if (this.action) return failure('BUSY');
     if (revision !== this.revision) return failure('CONTEXT_CHANGED');
@@ -1359,7 +1402,9 @@ export class NativeConnectionsController {
     if (proposal.verification.isScam) return failure('BLOCKED_SITE');
     if (proposal.verification.validation === 'INVALID')
       return failure('SITE_MISMATCH');
-    if (!this.canApprove(proposal, accountId))
+    const receiver = receiverNetworkId === undefined ? undefined :
+      receiverOptions(this.host!, proposal, account).find(({ network }) => network.id === receiverNetworkId);
+    if ((receiverNetworkId !== undefined && !receiver) || !this.canApprove(proposal, accountId, receiver))
       return failure('UNSUPPORTED_REQUEST');
     const action = new AbortController(),
       sourceRevision = this.options.source.getSnapshot().revision;
@@ -1376,6 +1421,8 @@ export class NativeConnectionsController {
         this.options.source.getSnapshot().phase === 'ready' &&
         this.options.source.getSnapshot().revision === sourceRevision &&
         current.networkId === networkId &&
+        (!receiver || receiverOptions(this.host!, proposal, account).some(({ network }) =>
+          network.registrationHash === receiver.network.registrationHash)) &&
         current.accounts.some(
           (value) =>
             value.id === accountId &&
@@ -1404,12 +1451,21 @@ export class NativeConnectionsController {
       const scope = this.chainScope(context), chain = dappCaipChain(scope), family = dappNamespace(scope);
       const { methods, events } = this.proposalPermissions(proposal, context, account);
       const frameAccount = this.frameProposals.get(proposal, context, account, this.host!.sessionGeneration(), sourceRevision);
-      if (frameAccount === null) {
-        await this.frameProposals.prepare(this.host!, proposal, account, sourceRevision, action.signal,
-          this.options.bindAuthentication, (check) => this.options.source.subscribe(() => check()), guard);
+      const destination = receiver && this.frameProposals.get(proposal, context, account,
+        this.host!.sessionGeneration(), sourceRevision, receiver.network);
+      if (frameAccount === null || (receiver && !destination)) {
+        const prepare = (target?: typeof receiver) => this.frameProposals.prepare(this.host!, proposal, account,
+          sourceRevision, action.signal, this.options.bindAuthentication,
+          (check) => this.options.source.subscribe(() => check()), guard, target?.network);
+        if (frameAccount === null) await prepare();
+        if (receiver && !destination) await prepare(receiver);
         guard();
         return;
       }
+      const frameReceiver = receiver && destination ? Object.freeze({
+        ...destination, networkId: receiver.network.id, chainId: Number(receiver.network.chainId),
+        methods: Object.freeze(receiver.methods),
+      }) : undefined;
       const anchor = frameAccount?.sender ?? this.accountAnchor(account, scope);
       if (p2mrAddressChain(anchor)) await this.assertPaymentPublication(anchor, action.signal, guard);
       const session = await this.transport!.approve(
@@ -1418,19 +1474,28 @@ export class NativeConnectionsController {
           [family]: {
             chains: [chain],
             accounts: [`${chain}:${anchor}`],
-            methods,
+            methods: receiver ? methods.filter(method => method !== 'wallet_changeAccount') : methods,
             events,
           },
+          ...(receiver && frameReceiver && { [receiver.chain]: {
+            chains: [receiver.chain],
+            accounts: [receiver.chain + ':' + frameReceiver.sender],
+            methods: [...receiver.methods],
+            events: [...new Set(requestedScopes(proposal, receiver.chain, true)
+              .flatMap(scope => scope.events ?? []).filter(event => EVENTS.includes(event)))],
+          } }),
         },
         guard
       );
       guard();
       connected = this.connection(session);
       this.activeGrant = connected;
+      if (frameReceiver && !receiverMatches(session, frameReceiver, context.network.chainId, anchor)) return failure('CONTEXT_CHANGED');
       await connected.engine.connect(
         {
           host: session.binding.origin,
           ...(frameAccount && { frameAccount }),
+          ...(frameReceiver && { frameReceiver }),
           accountId: account.index,
           accountType: account.type as KeyringAccountType,
           chain: context.network.kind,
@@ -1989,6 +2054,30 @@ export class NativeConnectionsController {
       }, () => this.check(), () => {});
       return;
     }
+    if (grantedConnection) {
+      const grant = grantedConnection.engine.get(request.session.binding.origin);
+      if (grant && receiverGrant(grant)) {
+        const session = grantedConnection.session;
+        if (request.chainId !== 'eip155:' + grant.chainId) {
+          const receiver = this.receiverFor(grantedConnection, request);
+          if (!receiver) return this.transport!.respond(session.binding, request.id,
+            { error: { code: 4100, message: 'Receiving account or method is not authorized' } }, () => this.check(), () => {});
+          if (request.method === 'eth_signTypedData_v4') return this.queueSigningRequest(request);
+          const { binding } = receiver;
+          const result = request.method === 'eth_chainId' ? '0x' + binding.chainId.toString(16) :
+            request.method === 'net_version' ? String(binding.chainId) : [binding.sender];
+          return this.transport!.respond(session.binding, request.id, { result }, () => {
+            this.check();
+            if (this.connections.get(sessionKey(session)) !== grantedConnection || grantedConnection.session !== session ||
+                this.receiverFor(grantedConnection, request)?.binding !== binding) failure('CONTEXT_CHANGED');
+          }, () => {});
+        }
+        if (!session.namespaces.eip155?.methods.includes(request.method) ||
+            this.host!.context().network.chainId !== grant.chainId)
+          return this.transport!.respond(session.binding, request.id,
+            { error: { code: 4100, message: 'Source method or chain is not authorized' } }, () => this.check(), () => {});
+      }
+    }
     if (request.method === 'wallet_changeAccount') { await this.queueAccountChange(request); return; }
     if ((PSBT_DAPP_METHODS as readonly string[]).includes(request.method)) { await this.queuePsbtRequest(request); return; }
     if (isDappPermissionMethod(request.method)) {
@@ -2317,7 +2406,10 @@ export class NativeConnectionsController {
       JSON.stringify(context.network) === message.networkFingerprint &&
       !!account && account.xpub === message.accountXpub &&
       (isFrameRequest(message.request)
-        ? message.connection.engine.getAccount(message.session.binding.origin)?.address === message.review.address
+        ? message.receiver
+          ? this.receiverFor(message.connection, message.wire)?.binding === message.receiver &&
+            message.receiver.sender === message.review.address
+          : message.connection.engine.getAccount(message.session.binding.origin)?.address === message.review.address
         : account.address === message.review.address) &&
       this.requests.get(message.id) === message &&
       this.connections.get(sessionKey(message.session)) ===
@@ -2497,20 +2589,21 @@ export class NativeConnectionsController {
       context.network.kind !== 'ethereum'
     )
       return reject(4100, 'Account is unavailable');
-    if (wire.chainId !== `eip155:${context.network.chainId}` || grant.chainId !== context.network.chainId)
+    const receiver = this.receiverFor(connection, wire);
+    if ((!receiver && wire.chainId !== `eip155:${context.network.chainId}`) || grant.chainId !== context.network.chainId)
       return reject(4901, 'Requested chain is not selected');
-    const permitted = this.permits(connection, wire, account, this.chainScope(context));
+    const permitted = receiver ? wire.method === 'eth_signTypedData_v4' : this.permits(connection, wire, account, this.chainScope(context));
     if (!permitted) return reject(4100, 'Method or account is not authorized');
-    const site = grant.frameAccount;
+    const site = receiver?.binding ?? grant.frameAccount;
     const siteSend = wire.method === 'eth_sendTransaction' && !!site;
     const siteMessage=!!site && isFrameWeb3Message(wire.method);
     if (site && (!siteSend && !siteMessage ||
-        connection.engine.getAccount(origin)?.address !== site.sender))
+        (!receiver && connection.engine.getAccount(origin)?.address !== site.sender)))
       return reject(4100, 'Request requires the connected Frame account');
     if (site && (isFrameWeb3Message(wire.method) || wire.method === 'eth_sendTransaction')) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
-          !this.host!.nevmFrame?.available(origin, wire.method) || saved)
+          !this.host!.nevmFrame?.available(origin, wire.method, receiver?.network.id) || saved)
         return reject(4100, 'A fresh verified Frame request for the active HD account is required');
     } else if (!isDappEncryptionMethod(wire.method) && !canReviewEvmDappRequest(wire.method, context.network, account.type))
       return reject(4200, legacyEvmSigningDisabledReason(context.network));
@@ -2518,19 +2611,24 @@ export class NativeConnectionsController {
     try { signing = this.host!.signingContext(account.id); } catch { return reject(4200, 'Account signing is unavailable'); }
     if (signing.trezor && wire.freshness !== 'fresh')
       return reject(4200, 'Reissue a fresh signing request with an explicit expiry');
-    if (!this.supportedMethods(account.type, origin).includes(wire.method))
+    if (!receiver && !this.supportedMethods(account.type, origin).includes(wire.method))
       return reject(4200, 'Unsupported method');
     if (!saved && this.hasPendingWire(wire)) return;
     if (!saved && (this.pendingCount() >= DAPP_REQUEST_LIMITS.pendingRequests || this.pendingCount(connection) >= DAPP_REQUEST_LIMITS.requestsPerOrigin))
       return reject(-32005, 'Too many requests');
+    let messageDeadline = Infinity;
     let request: SigningRequest | undefined;
     try {
       if (site && isFrameWeb3Message(wire.method)) {
         assertProviderRequestBudget({ method:wire.method, params:wire.params });
         if (!Array.isArray(wire.params)) throw Error('Invalid Frame signature request');
-        const target=frameSiteNetwork(context.network);
+        const target = frameSiteNetwork(receiver?.network ?? context.network);
         if (!target) throw Error('This network is unavailable for Frame signing');
-        readFrameWeb3Message(wire.method,wire.params,target.chainId,origin,site.sender,target.genesis);
+        const parsed = readFrameWeb3Message(wire.method, wire.params, target.chainId, origin, site.sender, target.genesis);
+        messageDeadline = parsed.expiresAt * 1000;
+        if (receiver && (parsed.purpose !== 'recipient' || parsed.sourceChainId !== grant.chainId ||
+            parsed.sourceAccount.toLowerCase() !== connection.engine.getAccount(origin)?.address.toLowerCase()))
+          throw Error('Receiver must match the connected source');
         request={method:wire.method,sender:site.sender,params:wire.params};
       } else if (site && wire.method === 'eth_sendTransaction') {
         assertProviderRequestBudget({ method:wire.method, params:wire.params });
@@ -2596,6 +2694,7 @@ export class NativeConnectionsController {
         : getTypedOrderReview(request.typedData);
     const expiresAt = Math.min(
       wire.expiresAt,
+      messageDeadline,
       Date.now() + MESSAGE_REVIEW_LIFETIME_MS,
       wire.session.expiry * 1000,
       saved?.expiresAt ?? Infinity
@@ -2613,6 +2712,7 @@ export class NativeConnectionsController {
     const next = ++this.serial, queueOrder = saved?.order ?? next;
     const id = `request-${next}`;
     const message: PendingSigning = {
+      receiver: receiver?.binding,
       authenticationScope: createNativePrivateAuthenticationScope(), authentication: null,
       queueOrder,
       resumeId: saved?.id ?? id,
@@ -2640,9 +2740,9 @@ export class NativeConnectionsController {
         verification: wire.verification,
         accountLabel: account.label,
         address: site?.sender ?? account.address,
-        networkLabel: context.networkLabel,
-        registrationHash: iconRegistrationHash,
-        chainId: String(context.network.chainId),
+        networkLabel: receiver?.network.name ?? context.networkLabel,
+        registrationHash: receiver?.network.registrationHash ?? iconRegistrationHash,
+        chainId: receiver?.network.chainId ?? String(context.network.chainId),
         expiresAt,
         error,
         advisories: Object.freeze([]),
@@ -3291,7 +3391,7 @@ export class NativeConnectionsController {
     const check = () => {
       approval.assertCurrent();
       if (this.transport !== transport || this.host?.context().activeAccountId !== message.accountId ||
-          !frameHost.available(origin, request.method)) failure('CONTEXT_CHANGED');
+          !frameHost.available(origin, request.method, message.receiver?.networkId)) failure('CONTEXT_CHANGED');
     };
     const checkDocument = async () => {
       check();
@@ -3305,6 +3405,7 @@ export class NativeConnectionsController {
     if (!message.frame) {
       const prepared = await frameHost.prepare({
         accountId: message.accountId, networkId: message.networkId, request, origin, approval,
+        receiverNetworkId: message.receiver?.networkId,
         authentication: this.requestAuthentication(message), checkDocument,
         onBroadcast: hash => {
           check();
