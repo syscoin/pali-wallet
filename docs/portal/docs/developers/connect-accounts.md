@@ -7,9 +7,10 @@ Pali connection requests are explicit user approvals. Dapps should request acces
 ## EVM connect
 
 ```js
-const provider = await getPaliEthereumProvider();
+const paliEvm = await getPaliEthereumProvider();
+if (!paliEvm) throw new Error('Select Pali Wallet.');
 
-const [address] = await provider.request({
+const [address] = await paliEvm.request({
   method: 'eth_requestAccounts',
   params: [],
 });
@@ -18,7 +19,7 @@ const [address] = await provider.request({
 ## UTXO connect
 
 ```js
-const provider = window.pali;
+const provider = getPaliUtxoProvider();
 
 const [address] = await provider.request({
   method: 'sys_requestAccounts',
@@ -29,11 +30,11 @@ const [address] = await provider.request({
 ## Read connection state
 
 ```js
-const isEvmConnected = await window.ethereum.request({
+const isEvmConnected = await paliEvm.request({
   method: 'wallet_isConnected',
 });
 
-const account = await window.ethereum.request({
+const account = await paliEvm.request({
   method: 'wallet_getAccount',
 });
 ```
@@ -47,7 +48,7 @@ Pali can keep many dapp origins connected. For a single origin, Pali tracks one 
 For EVM permissions, `wallet_revokePermissions` disconnects the dapp from Pali.
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_revokePermissions',
   params: [{ eth_accounts: {} }],
 });

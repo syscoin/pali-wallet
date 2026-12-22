@@ -7,7 +7,7 @@ Pali admite cambio de red EVM, adición de cadenas EVM, cambio de cadenas UTXO y
 ## Agregar una cadena EVM
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_addEthereumChain',
   params: [
     {
@@ -24,7 +24,7 @@ await window.ethereum.request({
 ## Cambiar una cadena EVM
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_switchEthereumChain',
   params: [{ chainId: '0x39' }],
 });
@@ -33,7 +33,7 @@ await window.ethereum.request({
 ## Cambiar entre familia UTXO y EVM
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'eth_changeUTXOEVM',
   params: [{ chainId: 57 }],
 });

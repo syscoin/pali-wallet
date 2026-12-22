@@ -7,15 +7,15 @@ title: События и состояние провайдера
 ## События EVM
 
 ```js
-window.ethereum.on('accountsChanged', (accounts) => {
+paliEvm.on('accountsChanged', (accounts) => {
   console.log('EVM accounts', accounts);
 });
 
-window.ethereum.on('chainChanged', (chainId) => {
+paliEvm.on('chainChanged', (chainId) => {
   console.log('EVM chain', chainId);
 });
 
-window.ethereum.on('disconnect', (error) => {
+paliEvm.on('disconnect', (error) => {
   console.warn('Provider disconnected', error);
 });
 ```
@@ -36,7 +36,7 @@ Pali также эмитит пользовательские wallet notificatio
 ## Методы состояния провайдера
 
 ```js
-const evmState = await window.ethereum.request({
+const evmState = await paliEvm.request({
   method: 'wallet_getProviderState',
 });
 

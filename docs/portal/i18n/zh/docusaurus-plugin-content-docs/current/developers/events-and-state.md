@@ -7,15 +7,15 @@ title: 事件和 provider 状态
 ## EVM 事件
 
 ```js
-window.ethereum.on('accountsChanged', (accounts) => {
+paliEvm.on('accountsChanged', (accounts) => {
   console.log('EVM accounts', accounts);
 });
 
-window.ethereum.on('chainChanged', (chainId) => {
+paliEvm.on('chainChanged', (chainId) => {
   console.log('EVM chain', chainId);
 });
 
-window.ethereum.on('disconnect', (error) => {
+paliEvm.on('disconnect', (error) => {
   console.warn('Provider disconnected', error);
 });
 ```
@@ -36,7 +36,7 @@ Pali 还会发出扩展 provider 使用的自定义钱包通知。
 ## Provider 状态方法
 
 ```js
-const evmState = await window.ethereum.request({
+const evmState = await paliEvm.request({
   method: 'wallet_getProviderState',
 });
 

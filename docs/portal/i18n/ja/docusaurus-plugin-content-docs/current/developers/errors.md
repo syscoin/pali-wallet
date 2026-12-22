@@ -4,7 +4,7 @@ title: エラー
 
 ```js
 try {
-  await window.ethereum.request({
+  await paliEvm.request({
     method: 'eth_requestAccounts',
   });
 } catch (error) {
