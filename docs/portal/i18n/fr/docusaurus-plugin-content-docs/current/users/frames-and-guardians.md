@@ -63,6 +63,8 @@ Choisissez un autre compte Pali de confiance ou scannez le QR code du gardien. L
 
 </div>
 
+Si vous effectuez un paiement pendant la récupération, les clés de signature peuvent changer. Vérifiez quelle clé Pali vous permet encore d’utiliser. Si Pali indique que les clés de remplacement sont obsolètes, laissez la demande expirer, puis préparez une nouvelle proposition dans le portefeuille de réception.
+
 En mode **Clé requise**, perdre toutes vos clés de paiement rend la récupération impossible. En mode **Gardien seul**, le gardien peut prendre le contrôle du compte sans votre accord. Une fois le délai écoulé, toute personne peut soumettre cette même demande sans la modifier, avant son expiration.
 
 ## Délais et gel d’urgence

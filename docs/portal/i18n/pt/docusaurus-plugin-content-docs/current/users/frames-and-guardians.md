@@ -63,6 +63,8 @@ Escolha outra conta Pali de confiança ou leia o QR code do guardião. O guardi�
 
 </div>
 
+Se você fizer um pagamento durante a recuperação, as chaves de assinatura podem mudar. Confira qual chave o Pali ainda permite usar. Se o Pali indicar que as chaves de substituição estão desatualizadas, espere a solicitação expirar e prepare uma nova proposta na carteira de destino.
+
 Com **Chave obrigatória**, perder todas as chaves de pagamento impede a recuperação. Com **Apenas o guardião**, o guardião pode assumir o controle sem sua aprovação. Depois da espera, qualquer pessoa pode enviar a mesma solicitação sem alterações antes do vencimento.
 
 ## Prazos e bloqueio de emergência

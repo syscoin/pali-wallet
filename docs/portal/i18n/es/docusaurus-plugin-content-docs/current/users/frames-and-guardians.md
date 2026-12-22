@@ -63,6 +63,8 @@ Elige otra cuenta de Pali de confianza o escanea el QR del guardián. El guardi�
 
 </div>
 
+Si haces un pago durante la recuperación, las claves de firma pueden cambiar. Comprueba qué clave te permite usar Pali. Si Pali indica que las claves de reemplazo están desactualizadas, deja que caduque la solicitud y prepara otra propuesta en la cartera receptora.
+
 Con **Clave obligatoria**, si pierdes todas las claves de pago, no podrás recuperar la cuenta. Con **Solo el guardián**, el guardián puede tomar el control sin tu aprobación. Tras la espera, cualquiera puede enviar esa misma solicitud sin cambios antes de que venza.
 
 ## Plazos y bloqueo de emergencia

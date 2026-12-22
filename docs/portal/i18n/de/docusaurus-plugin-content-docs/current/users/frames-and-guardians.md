@@ -63,6 +63,8 @@ Wähle ein anderes Pali-Konto, dem du vertraust, oder scanne den QR-Code des Wä
 
 </div>
 
+Wenn du während der Wiederherstellung zahlst, können sich die Signaturschlüssel ändern. Prüfe, welchen Schlüssel du in Pali noch verwenden kannst. Sind die Ersatzschlüssel laut Pali veraltet, lass den Antrag ablaufen und erstelle dann einen neuen Vorschlag in der empfangenden Wallet.
+
 Bei **Schlüssel erforderlich** ist die Wiederherstellung unmöglich, wenn du alle Zahlungsschlüssel verlierst. Bei **Wächter allein** kann der Wächter die Kontrolle ohne deine Zustimmung übernehmen. Nach der Wartezeit kann jeder diesen Antrag unverändert einreichen, solange er gültig ist.
 
 ## Fristen und Notfallsperre

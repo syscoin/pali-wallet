@@ -95,6 +95,8 @@ If you require a spending key, keep at least one. Losing the owner key in Regula
 
 </div>
 
+If you spend while recovery is pending, the signing keys can change. Check which key Pali still lets you use. If Pali says the replacement keys are out of date, let the request expire, then prepare a new proposal on the receiving wallet.
+
 To finish with the approval key on a paired phone, open **Approve for another account → Continue with saved owner → Review recovery**. Verify the replacement keys. Approve only during the window shown. This finishes recovery in one transaction.
 
 **Guardian alone** lets the guardian take control without your approval. During the window, anyone can relay that exact proposal unchanged. No deadline replaces keys automatically.
