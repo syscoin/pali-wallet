@@ -10,6 +10,7 @@ import {
 import { webcrypto } from 'crypto';
 import React from 'react';
 
+import { SENTRY_NETWORKS } from '../../shared/sentryNetworks';
 import english from 'assets/locales/en.json';
 import { SentryController } from 'scripts/Background/controllers/sentry';
 import { getSentryVaultId } from 'utils/sentry/keyStore';
@@ -451,3 +452,70 @@ it.each([false, true])(
     expect(writes).toBe(1);
   }
 );
+
+it('links a public registration from settings after review, without sharing keys or signing', async () => {
+  const proTxHash = 'ac'.repeat(32),
+    txid = 'de'.repeat(32);
+  const node = {
+    proTxHash,
+    service: '192.0.2.15:18369',
+    nevmAddress: '',
+    collateralOutpoint: { txid, vout: 4 },
+  };
+  let saved = false;
+  const review = {
+    id: 'link1',
+    origin: 'Pali',
+    network: 'testnet',
+    serviceUrl: OLD.serviceUrl,
+    node,
+  };
+  mockEmitter.mockImplementation(async ([, method], args) => {
+    if (method === 'getSentrySettings')
+      return {
+        ...OLD,
+        network: 'testnet',
+        keys: [],
+        linkedNodes: saved ? [node] : [],
+        collateral: saved ? [{ proTxHash, ...node.collateralOutpoint }] : [],
+      };
+    if (method === 'reviewLocalSentryNode') {
+      expect(args).toEqual([proTxHash]);
+      return review;
+    }
+    if (method === 'approveSentryLink') {
+      expect(args).toEqual([review.id]);
+      saved = true;
+      return {
+        version: 1,
+        linked: true,
+        genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+        proTxHash,
+      };
+    }
+    throw new Error('Unexpected wallet call');
+  });
+  render(<SentryKeys />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Link a node' }));
+  const field = screen.getByLabelText('Registration transaction ID');
+  fireEvent.change(field, { target: { value: '1234' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review node' }));
+  expect(mockEmitter).toHaveBeenCalledTimes(1);
+  fireEvent.change(field, { target: { value: proTxHash.toUpperCase() } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review node' }));
+  expect(await screen.findByText(`${txid}:4`)).toBeInTheDocument();
+  expect(saved).toBe(false);
+  fireEvent.click(
+    screen.getByRole('button', { name: english.sentry.linkNode })
+  );
+  expect(
+    await screen.findByText(english.sentry.protectedCollateral)
+  ).toBeInTheDocument();
+  expect(saved).toBe(true);
+  expect(mockEmitter.mock.calls.map((call) => call[0][1])).toEqual([
+    'getSentrySettings',
+    'reviewLocalSentryNode',
+    'approveSentryLink',
+    'getSentrySettings',
+  ]);
+});

@@ -13,6 +13,7 @@ import {
   sentrySettingsStorageKey,
 } from '../../../shared/sentrySettings';
 import { withPasswordSentrySigningMaterial } from '../../../wallet/sentryApprovalHost.ts';
+import { localNodeLink } from '../../../wallet/sentryNodeManagement';
 import { SharedSentryOperationApprovals } from '../../../wallet/sentryOperationApprovals';
 import {
   createLocalSentryOwner,
@@ -276,6 +277,19 @@ export class SentryController {
 
   public async getSettings() {
     return this.settings(this.host.captureScope());
+  }
+
+  public async reviewLocalNode(proTxHash: string) {
+    const scope = this.host.captureScope();
+    const network = getSentryNetwork(scope.network);
+    return this.nodeManagement.prepareLink(
+      {
+        version: 1,
+        proTxHash,
+        genesisHash: SENTRY_NETWORKS[network].genesisHash,
+      },
+      localNodeLink
+    );
   }
 
   public async prepareLink(raw: unknown, origin: string): Promise<string> {

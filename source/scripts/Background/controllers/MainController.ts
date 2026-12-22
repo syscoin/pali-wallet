@@ -4474,6 +4474,9 @@ class MainController {
   public async cancelSentryVoteApproval(id: string) {
     return (await this.getSentryController()).votes.cancel(id);
   }
+  public async reviewLocalSentryNode(proTxHash: string) {
+    return (await this.getSentryController()).reviewLocalNode(proTxHash);
+  }
   public async prepareSentryLink(request: unknown, origin: string) {
     return (await this.getSentryController()).prepareLink(request, origin);
   }

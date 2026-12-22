@@ -11,7 +11,7 @@ import {
   isCoreShrincsOwnerBackup,
 } from '../../shared/sentryOwnerBackup';
 import { sentrySetupUrl } from '../../shared/sentrySetup';
-import { Button, Icon, PageActionFooter } from 'components/index';
+import { Button, PageActionFooter } from 'components/index';
 import { useController } from 'hooks/useController';
 import { RootState } from 'state/store';
 import type { SentryCollateralReservation } from 'utils/sentry/collateral';
@@ -22,6 +22,7 @@ import {
 import { getSentryNetwork } from 'utils/sentry/network';
 import type { SentrySettings } from 'utils/sentry/types';
 
+import LinkSentryNode from './LinkSentryNode';
 import type {
   SentryAuthorityRole,
   SentryAuthorityScheme,
@@ -56,7 +57,14 @@ const SentryKeys = () => {
   const [settings, setSettings] = useState<SentrySettings>();
   const [readAttempt, setReadAttempt] = useState(0);
   const [mode, setMode] = useState<
-    'list' | 'generate' | 'export' | 'import' | 'service' | 'remove' | 'release'
+    | 'list'
+    | 'link'
+    | 'generate'
+    | 'export'
+    | 'import'
+    | 'service'
+    | 'remove'
+    | 'release'
   >('list');
   const [role, setRole] = useState<SentryAuthorityRole>('operator');
   const [scheme, setScheme] = useState<SentryAuthorityScheme>('bls-basic');
@@ -456,27 +464,31 @@ const SentryKeys = () => {
       </div>
     );
 
+  if (mode === 'link')
+    return (
+      <LinkSentryNode
+        key={scope}
+        settings={settings}
+        back={back}
+        linked={() => {
+          back();
+          setReadAttempt((value) => value + 1);
+        }}
+      />
+    );
+
   return (
     <form
       onSubmit={submit}
       autoComplete="off"
       className="flex min-w-0 w-full flex-col gap-5 text-left text-white"
     >
-      <section className="rounded-xl border border-brand-blue600 bg-bkg-2 p-4">
-        <div className="flex items-start gap-3">
-          <Icon name="Key" isSvg className="shrink-0" />
-          <div className="min-w-0">
-            <h2 className="font-medium">{t('sentry.sentryAuthorityKeys')}</h2>
-            <p className="mt-2 text-sm text-brand-gray200">
-              {t('sentry.ownerOperatorVotingAndCollateralKeysStaySeparate')}
-            </p>
-          </div>
-        </div>
-        <p className="mt-3 break-words text-xs text-brand-gray200">
-          {network.label} · {t('sentry.importedKeys')}:{' '}
-          {settings?.keys.length || 0}
-        </p>
-      </section>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-medium">
+          {t(isList ? 'mobile.tools.sentry' : 'sentry.sentryAuthorityKeys')}
+        </h2>
+        <span className="text-sm text-brand-gray200">{network.label}</span>
+      </div>
       {notice && (
         <p role="status" className="rounded-lg bg-bkg-2 p-3 text-sm">
           {notice}
@@ -484,26 +496,87 @@ const SentryKeys = () => {
       )}
       {isList && (
         <>
-          <section className="rounded-xl border border-brand-blue600 p-4">
-            <h3 className="font-medium">{t('sentry.addSentry')}</h3>
-            <p className="mt-2 text-sm text-brand-gray200">
-              {t('sentry.sentrySetupHelp')}
-            </p>
-            {setupUrl ? (
-              <a
-                className="mt-2 inline-flex min-h-11 items-center underline focus-visible:outline focus-visible:outline-2"
-                href={setupUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+          <section
+            className="space-y-3"
+            aria-label={t('sentry.protectedCollateral')}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm text-brand-gray200">
+                {t('sentry.protectedCollateral')}
+              </h3>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => setMode('link')}
               >
-                {t('sentry.startSentryInSysnode')}
-              </a>
-            ) : (
-              <p className="mt-2 text-sm text-brand-gray200">
-                {t('sentry.useMatchingSentryDashboard')}
+                {t('mobile.sentryViews.linkANode')}
+              </Button>
+            </div>
+            {settings?.linkedNodes
+              ?.filter(
+                (node) =>
+                  !settings.collateral.some(
+                    ({ txid, vout }) =>
+                      txid === node.collateralOutpoint.txid &&
+                      vout === node.collateralOutpoint.vout
+                  )
+              )
+              .map((node) => (
+                <section
+                  key={node.proTxHash}
+                  className="min-w-0 rounded-xl border border-brand-blue600 p-4"
+                >
+                  <h3 className="font-medium">
+                    {node.service || t('sentry.registeredNode')}
+                  </h3>
+                  <p className="select-all break-all text-xs">
+                    {node.proTxHash}
+                  </p>
+                  <p className="select-all break-all text-xs">
+                    {node.collateralOutpoint.txid}:
+                    {node.collateralOutpoint.vout}
+                  </p>
+                </section>
+              ))}
+
+            {!settings?.collateral?.length && (
+              <p className="mt-3 text-sm">
+                {t('sentry.noLinkedCollateralInThisWallet')}
               </p>
             )}
+            {settings?.collateral?.map((entry) => (
+              <div
+                key={`${entry.txid}:${entry.vout}`}
+                className="mt-4 min-w-0 border-t border-brand-blue600 pt-4"
+              >
+                <p className="text-xs text-brand-gray200">{t('sentry.node')}</p>
+                <p className="mt-1 break-all font-mono text-xs">
+                  {entry.proTxHash || t('sentry.pendingRegistration')}
+                </p>
+                <p className="mt-3 text-xs text-brand-gray200">
+                  {t('sentry.protectedOutpoint')}
+                </p>
+                <p className="mt-1 break-all font-mono text-xs">
+                  {entry.txid}:{entry.vout}
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 min-h-11 rounded-lg px-3 text-sm text-warning-error hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
+                  onClick={() => {
+                    setRelease(entry);
+                    setReleaseAcknowledged(false);
+                    setMode('release');
+                    setError('');
+                  }}
+                >
+                  {t('sentry.unlockCollateral')}
+                </button>
+              </div>
+            ))}
           </section>
+          <h3 className="border-t border-brand-blue600 pt-4 font-medium">
+            {t('mobile.sentryViews.authorityKeys')}
+          </h3>
           <div className="flex flex-wrap gap-3">
             <Button
               variant="primary"
@@ -552,6 +625,25 @@ const SentryKeys = () => {
               {t('sentry.trustedDataService')}
             </Button>
           </div>
+          {setupUrl ? (
+            <div>
+              <p className="mb-2 text-sm text-brand-gray200">
+                {t('sentry.sentrySetupHelp')}
+              </p>
+              <a
+                className="flex min-h-11 items-center justify-center rounded-xl bg-bkg-2 text-sm font-medium focus-visible:outline focus-visible:outline-2"
+                href={setupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('sentry.startSentryInSysnode')}
+              </a>
+            </div>
+          ) : (
+            <p className="text-sm text-brand-gray200">
+              {t('sentry.useMatchingSentryDashboard')}
+            </p>
+          )}
           {!settings?.keys.length && (
             <p className="rounded-lg border border-brand-blue600 p-4 text-sm">
               {t('sentry.noSentryKeysImportedOnThisNetwork')}
@@ -560,7 +652,7 @@ const SentryKeys = () => {
           {settings?.keys.map((key) => (
             <section
               key={key.id}
-              className="min-w-0 rounded-xl border border-brand-blue600 p-4"
+              className="min-w-0 border-t border-brand-blue600 pt-4"
             >
               {keyDetails(key)}
               <button
@@ -621,72 +713,6 @@ const SentryKeys = () => {
               </button>
             </section>
           ))}
-          {settings?.linkedNodes
-            ?.filter(
-              (node) =>
-                !settings.collateral.some(
-                  ({ txid, vout }) =>
-                    txid === node.collateralOutpoint.txid &&
-                    vout === node.collateralOutpoint.vout
-                )
-            )
-            .map((node) => (
-              <section
-                key={node.proTxHash}
-                className="min-w-0 rounded-xl border border-brand-blue600 p-4"
-              >
-                <h3 className="font-medium">
-                  {node.service || t('sentry.registeredNode')}
-                </h3>
-                <p className="select-all break-all text-xs">{node.proTxHash}</p>
-                <p className="select-all break-all text-xs">
-                  {node.collateralOutpoint.txid}:{node.collateralOutpoint.vout}
-                </p>
-              </section>
-            ))}
-          <section className="rounded-xl border border-brand-blue600 p-4">
-            <h3 className="font-medium">{t('sentry.protectedCollateral')}</h3>
-            <p className="mt-2 text-xs text-brand-gray200">
-              {t('sentry.onlyLinkedVerifiedCollateralOutputsAreProtectedOther')}
-            </p>
-            <p className="mt-2 text-xs text-brand-gray200">
-              {t('sentry.moveColdCollateralHelp')}
-            </p>
-            {!settings?.collateral?.length && (
-              <p className="mt-3 text-sm">
-                {t('sentry.noLinkedCollateralInThisWallet')}
-              </p>
-            )}
-            {settings?.collateral?.map((entry) => (
-              <div
-                key={`${entry.txid}:${entry.vout}`}
-                className="mt-4 min-w-0 border-t border-brand-blue600 pt-4"
-              >
-                <p className="text-xs text-brand-gray200">{t('sentry.node')}</p>
-                <p className="mt-1 break-all font-mono text-xs">
-                  {entry.proTxHash || t('sentry.pendingRegistration')}
-                </p>
-                <p className="mt-3 text-xs text-brand-gray200">
-                  {t('sentry.protectedOutpoint')}
-                </p>
-                <p className="mt-1 break-all font-mono text-xs">
-                  {entry.txid}:{entry.vout}
-                </p>
-                <button
-                  type="button"
-                  className="mt-2 min-h-11 rounded-lg px-3 text-sm text-warning-error hover:bg-bkg-2 focus-visible:outline focus-visible:outline-2"
-                  onClick={() => {
-                    setRelease(entry);
-                    setReleaseAcknowledged(false);
-                    setMode('release');
-                    setError('');
-                  }}
-                >
-                  {t('sentry.unlockCollateral')}
-                </button>
-              </div>
-            ))}
-          </section>
         </>
       )}
       {mode === 'generate' &&
