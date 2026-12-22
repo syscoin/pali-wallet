@@ -1,12 +1,15 @@
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { nativeI18n, useNativeTranslation } from '../platform/localization';
 import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks';
+import { sentrySetupUrl } from '../../../../source/shared/sentrySetup';
+import * as Clipboard from 'expo-clipboard';
 import { isSentryRegistrationId } from '../../../../source/shared/sentryNodeLookup';
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppState,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   StyleSheet,
   Switch,
@@ -58,6 +61,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
   const [registration, setRegistration] = useState('');
   const [acknowledged, setAcknowledged] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const setupUrl = sentrySetupUrl(snapshot);
   const registrationId = registration.trim();
   const registrationValid = isSentryRegistrationId(registrationId);
   const registrationInvalid = registrationId.length > 0 && !registrationValid;
@@ -243,6 +247,37 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
           )}
           {step.kind === 'list' && (
             <>
+              {snapshot && (
+                <Card style={s.card}>
+                  <Text style={s.heading}>{t('sentry.addSentry')}</Text>
+                  <Text style={s.muted}>{t('sentry.sentrySetupHelp')}</Text>
+                  <Text style={s.muted}>{t('sentry.sentryMobileSetupHelp')}</Text>
+                  {setupUrl && (
+                    <Button
+                      title={t('sentry.startSentryInSysnode')}
+                      disabled={busy}
+                      onPress={() => void run(async (_owner, check) => {
+                        check();
+                        await Linking.openURL(setupUrl);
+                      }, step)}
+                    />
+                  )}
+                  {setupUrl && (
+                    <Button
+                      title={t('sentry.copySentrySetupLink')}
+                      variant="secondary"
+                      size="compact"
+                      disabled={busy}
+                      onPress={() => void run(async (_owner, check) => {
+                        const copied = await Clipboard.setStringAsync(setupUrl);
+                        check();
+                        if (!copied) throw new Error('COPY_FAILED');
+                        setNotice(t('sentry.sentrySetupLinkCopied'));
+                      }, step)}
+                    />
+                  )}
+                </Card>
+              )}
               {busy && !snapshot && (
                 <Text accessibilityLiveRegion="polite" style={s.muted}>
                   {t("mobile.sentryViews.loadingNodes")}</Text>
@@ -427,6 +462,7 @@ export function NativeSentryNodes({ networkLabel, open, onBack }: Props) {
               <Card style={s.card}>
                 <Text style={s.heading}>
                   {t("mobile.sentryViews.allowThisCollateralToBeSpent")}</Text>
+                <Text style={s.muted}>{t('sentry.moveColdCollateralHelp')}</Text>
                 <Text style={s.muted}>
                   {t("mobile.sentryViews.spendingThisOutputStopsTheSentryNodeReleasingProtectionDoesNotSendATransactionOrRemoveSavedAuthorityKeys")}</Text>
                 <Text selectable style={s.identifier}>

@@ -5,6 +5,26 @@ manages the node lifecycle. Hosting providers are optional adapters: neither
 operator private keys nor wallet recovery phrases are sent to the dapp or its
 backend.
 
+## Add a Sentry
+
+In **Sentry operators**, choose **Add a Sentry**. On mainnet the default
+service links to the public Sysnode registration page. The mobile app can
+also copy the link for a second device. The link carries no wallet data.
+For Tanenbaum or a custom service, open the matching dashboard yourself.
+A data service URL alone does not identify a registration site.
+
+Connect the payment account in Sysnode and keep Pali open while approving
+the role and fee requests. Mobile pairing needs WalletConnect configured on
+the dashboard. Use a fresh cold collateral address for each new PQ node.
+Back up the cold Core wallet and provide only the public result of
+`protx_generate_collateral_key`. Link each confirmed registration in Pali.
+
+An ordinary payment can equal the collateral amount. Pali selects payment
+inputs by their wallet-derived receive and change addresses. It skips unrelated
+collateral returned by the indexer and rejects duplicate or conflicting
+references. Use the payment account's Receive address for everyday funds.
+A normal cold-wallet withdrawal retires the node.
+
 ## Keys and roles
 
 Open **Sentry operators** in the wallet menu. The key-import form keeps owner,
