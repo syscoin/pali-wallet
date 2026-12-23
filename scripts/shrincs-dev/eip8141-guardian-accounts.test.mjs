@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { createCipheriv, scryptSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { formatEther, HDNodeWallet, Mnemonic, ZeroAddress, ZeroHash, concat, dataSlice, decodeRlp, getBytes, sha256, toBeHex, toQuantity } from 'ethers';
+import {
+  formatEther,
+  HDNodeWallet,
+  Mnemonic,
+  ZeroAddress,
+  ZeroHash,
+  concat,
+  dataSlice,
+  decodeRlp,
+  getBytes,
+  id as hashText,
+  sha256,
+  toBeHex,
+  toQuantity,
+} from 'ethers';
 import { createGuardianFlow } from '../../source/wallet/guardianFlow.mjs';
 import { guardianProposal, guardianProposalTypes } from '../../source/wallet/guardianRecoveryState.mjs';
 import { guardianAccount } from '../../source/wallet/guardianFrame.mjs';
@@ -765,6 +779,111 @@ test('the encrypted request survives panel close until a separate two-key releas
   assert.equal(s.sends, 2);
   assert.equal(local.signatures(), 3);
 });
+
+for (const paired of [false, true])
+  test(
+    'Recent transaction follows a concurrent local approval, paired=' + paired,
+    async (t) => {
+      const a = await session(t),
+        b = await session(t, 1, a.records);
+      const { panel, request, s } = await onChain(a, a.accounts.get());
+      const app = await panel(),
+        owner = await app.open(
+          app.primary,
+          undefined,
+          paired ? 'paired' : 'primary'
+        );
+      if (paired) {
+        const local = await (await panel(b.connected)).open();
+        let pair;
+        const reader = owner.scanPair((value) => {
+          pair = value;
+        });
+        for (const frame of (await local.showCard('approver')).frames)
+          await reader.push(frame);
+        await owner.rememberPair(pair);
+      }
+      const partial = await (await owner.prepare(transfer)).authorize();
+      if (paired) await partial.share();
+
+      function open(wallet, vault = wallet.connected.vault) {
+        return createGuardianFlow(
+          {
+            ...wallet.connected,
+            primary: app.primary,
+            vault: () => vault,
+            check() {
+              assert.ok(wallet.connected.current());
+            },
+            close() {
+              wallet.accounts.close();
+            },
+          },
+          wallet.journal,
+          {
+            genesis,
+            request: (method, params) =>
+              method === 'eth_getTransactionBySenderAndNonce'
+                ? null
+                : request(method, params),
+          }
+        );
+      }
+      async function click(flow, label) {
+        const { rev, actions } = flow.view();
+        const index = actions.findIndex((action) => action.label === label);
+        assert.notEqual(index, -1, flow.view().title + ' missing ' + label);
+        return flow.act({ rev, op: 'action', index });
+      }
+      const second = await open(b);
+      t.after(second.close);
+      await click(second, 'Continue approval');
+      await click(second, 'Review as approver');
+      const receiptKey = hashText(
+        [
+          'guardian.v1',
+          genesis,
+          app.primary.address,
+          'receipt',
+          app.primary.address,
+        ].join('/')
+      );
+      let submit = false;
+      const first = await open(a, {
+        ...a.connected.vault,
+        async readSealed(key) {
+          const text = await a.connected.vault.readSealed(key);
+          // The read has completed but the first window hasn't rendered it yet.
+          if (submit && key === receiptKey) {
+            submit = false;
+            assert.equal(
+              (await click(second, 'Sign and send')).title,
+              'Transaction submitted'
+            );
+          }
+          return text;
+        },
+      });
+      t.after(first.close);
+      submit = true;
+      const selected = await click(first, 'Recent transaction');
+      assert.equal(s.sends, 1);
+      assert.equal(selected.title, 'Transaction confirmed');
+      assert.equal(
+        selected.rows.find((row) => row.label === 'Hash').value,
+        s.accepted
+      );
+      assert.equal((await click(first, 'Check again')).title, selected.title);
+      await first.act({ rev: first.view().rev, op: 'back' });
+      const reopened = await click(first, 'Recent transaction');
+      assert.equal(reopened.title, 'Transaction confirmed');
+      assert.equal(
+        reopened.rows.find((row) => row.label === 'Hash').value,
+        s.accepted
+      );
+      assert.deepEqual([a.signatures(), b.signatures(), s.sends], [1, 1, 1]);
+    }
+  );
 
 for (const delayed of [false, true]) test(delayed
   ? 'a pending paired receipt stays on the selected payment before its hash is known'

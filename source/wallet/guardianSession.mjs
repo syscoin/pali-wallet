@@ -508,7 +508,10 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     // Reuse only the state verified for this open account's overview.
     let overview, pinnedHandoff;
     async function handoffReceipt(fromHome = false, expectedId, expectedDigest) {
-      const saved = await read('receipt/' + address);
+      const latest = await read('receipt/' + address);
+      return verifyHandoff(latest, fromHome, expectedId, expectedDigest);
+    }
+    async function verifyHandoff(saved, fromHome, expectedId, expectedDigest) {
       if (expectedDigest && (!saved?.ownerProof || saved.review.signingHash !== expectedDigest))
         return { handoff: true, id: expectedId, unavailable: true };
       if (!saved?.ownerProof) return;
@@ -575,13 +578,17 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       if (id == null) {
         try {
           id = await currentReceiptId(await base.readNonce(address));
+          // A local submission can fill an empty slot or replace a QR while
+          // the menu opens. Only the initial selection follows that update.
+          if (typeof id !== 'string') id = await read('receipt/' + address);
         } catch {
           check();
           return { unavailable: true };
         }
+        if (typeof id !== 'string') return verifyHandoff(id, fromHome);
       }
       const saved = await receipt(id);
-      if (!saved) return submittedId ? undefined : handoffReceipt(fromHome);
+      if (!saved) return;
       const { ref, raw, review, summary } = saved;
       try {
         const result = await client.lookupSaved(ref, review, raw);
