@@ -811,7 +811,7 @@ for (const [paired, refresh] of [
         await owner.rememberPair(pair);
       }
       const partial = await (await owner.prepare(transfer)).authorize();
-      if (paired) await partial.share();
+      const frames = paired ? await partial.share() : undefined;
 
       function open(wallet, vault = wallet.connected.vault) {
         return createGuardianFlow(
@@ -880,6 +880,8 @@ for (const [paired, refresh] of [
           waiting.rows.find((row) => row.label === 'Transaction digest').value,
           digest
         );
+        const key = 'receipt/' + app.primary.address;
+        const marker = await app.read(key);
         const before = { ...s };
         await click(second, 'Sign and send');
         const confirmed = { ...s };
@@ -910,13 +912,35 @@ for (const [paired, refresh] of [
           pending.actions.map((item) => item.label),
           ['Check again']
         );
+        // Reopening the QR while pending must preserve the local transaction ID.
+        assert.deepEqual(await partial.share(), frames);
+        assert.equal(await app.read(key), s.accepted);
         Object.assign(s, confirmed);
+
+        // A QR write already in flight can still finish last. The sender index
+        // is missing, but the receipt by hash is now confirmed.
+        await app.save(key, marker);
+        const included = await click(first, 'Check again');
+        assert.equal(included.title, 'Transaction confirmed');
+        assert.equal(
+          included.rows.find((row) => row.label === 'Hash').value,
+          s.accepted
+        );
+        assert.deepEqual(
+          included.actions.map((item) => item.label),
+          ['Check again']
+        );
+        const fresh = await (await panel()).open();
+        const recent = await fresh.lookup(undefined, true);
+        assert.equal(recent.id, s.accepted);
+        assert.equal(recent.result.action, '0x1');
+        assert.equal(recent.handoff, true);
+        assert.deepEqual(await app.read(key), marker);
         assert.equal(
           (await owner.handoffReceipt(false, s.accepted, digest)).result.action,
           '0x1'
         );
         // An unrelated submission must not replace the displayed transaction.
-        const key = 'receipt/' + app.primary.address;
         await app.save(key, bytes(88));
         const changed = await click(first, 'Check again');
         assert.equal(changed.title, 'Receipt unavailable');
