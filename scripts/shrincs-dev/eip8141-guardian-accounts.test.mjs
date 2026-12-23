@@ -734,8 +734,9 @@ test('the encrypted request survives panel close until a separate two-key releas
   const local = await session(t);
   const { panel, s } = await onChain(local, local.accounts.get(), 60n);
   const view = await (await panel()).open();
+  const start = { ...s };
   const pending = await view.prepare(transfer);
-  await pending.authorize();
+  const queue = await pending.authorize();
   assert.equal(s.queuedHash, pending.summary.release.signingHash);
   assert.equal(s.sends, 1);
   local.accounts.close();
@@ -749,8 +750,18 @@ test('the encrypted request survives panel close until a separate two-key releas
   const partial = await release.authorize();
   const second = await partial.second();
   assert.equal(s.sends, 1);
-  await second.authorize(second.grant);
+  const queued = { ...s };
+  const sent = await second.authorize(second.grant);
   assert.equal((await (await reopen()).lookup()).result.rotation, 2n);
+
+  // The screen can outlive a rewind and a re-inclusion of the queue.
+  Object.assign(s, start, { sends: s.sends, receipt: null, accepted: queue.id });
+  const held = await reopen();
+  Object.assign(s, queued, { sends: s.sends, receipt: null, accepted: sent.id });
+  assert.equal((await held.lookup()).id, sent.id);
+  const recent = await reopen();
+  Object.assign(s, start, { sends: s.sends, receipt: null, accepted: queue.id });
+  assert.equal((await recent.lookup(undefined, true)).id, queue.id);
   assert.equal(s.sends, 2);
   assert.equal(local.signatures(), 3);
 });
@@ -862,8 +873,10 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   const recent = () => view.lookup(undefined, true);
   s.requests.length = 0;
   assert.equal((await recent()).id, seen.id);
+  // Select at the canonical nonce, then reuse the verified handoff without reloading code.
   assert.deepEqual(s.requests.sort(), [
-    'eth_chainId', 'eth_getBlockByNumber', 'eth_getBlockByNumber', 'eth_getTransactionReceipt',
+    'eth_chainId', 'eth_chainId', ...Array(5).fill('eth_getBlockByNumber'),
+    'eth_getTransactionCount', 'eth_getTransactionReceipt',
   ]);
   for (const [object, key, value] of [
     [index, 'hash', bytes(77)], [index, 'blockHash', bytes(78)], [index, 'raw', '0x'],
@@ -873,7 +886,10 @@ for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a g
   ]) {
     const previous = object[key];
     object[key] = value;
-    assert.deepEqual(await recent(), key === 'receipt' ? pending : { ...pending, unavailable: true }, key);
+    if (object === s && (key === 'genesis' || key === 'chain') || object === s.canonical && key === 'hash') {
+      assert.deepEqual(await recent(), { unavailable: true }, key);
+      assert.deepEqual(await view.handoffReceipt(true), { ...pending, unavailable: true }, key);
+    } else assert.deepEqual(await recent(), key === 'receipt' ? pending : { ...pending, unavailable: true }, key);
     object[key] = previous;
   }
   const saved = [...a.records];
@@ -1842,7 +1858,7 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   const local = await wallet.open();
   const other = (await (await local.prepare(transfer)).authorize()).id;
   const sent = [];
-  let ownerOffline = false;
+  let ownerOffline = false, nonceOffline = false;
   const receiptReplies = [];
   async function rpc(method, params) {
     if (method === 'eth_getTransactionReceipt' && params[0] === s.accepted && receiptReplies.length) {
@@ -1852,7 +1868,8 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
     }
     const to = method === 'eth_call' ? params[0].to : params[0];
     if (to === first.primary.address || to === other) return own.request(method, params);
-    if (ownerOffline && method === 'eth_getBalance' && to === original.address)
+    if (ownerOffline && method === 'eth_getBalance' && to === original.address ||
+        nonceOffline && method === 'eth_getTransactionCount' && to === original.address)
       throw Error('Owner account unavailable');
     const reply = await request(method, params);
     if (method === 'eth_sendRawTransaction') {
@@ -1987,6 +2004,32 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await click('Recent transaction');
   assert.equal(row('Hash'), other);
   await flow.act({ rev: flow.view().rev, op: 'back' });
+
+  // Recent transaction selects when tapped, even after waiting in Approvals.
+  const live = slots.get(original.address);
+  const approvals = async () => {
+    await click('Approve for another account');
+    assert.equal((await click('Continue with saved owner')).title, 'Approvals');
+  };
+  await journal.save('receipt/' + original.address, null);
+  await approvals();
+  live.nonce++;
+  assert.equal((await click('Recent transaction')).title, 'No saved transaction');
+  await flow.act({ rev: flow.view().rev, op: 'back' });
+  await approvals();
+  live.nonce = before.nonce;
+  nonceOffline = true;
+  const missing = await click('Recent transaction');
+  assert.equal(missing.title, 'Receipt unavailable');
+  assert.equal(row('Owner account'), original.address);
+  assert.equal(row('Hash'), undefined);
+  assert.deepEqual(missing.actions.map(a => a.label), ['Check again']);
+  nonceOffline = false;
+  assert.equal((await click('Check again')).title, 'No receipt yet');
+  assert.equal(row('Hash'), id);
+  assert.equal(sent.length, 1);
+  await journal.save('receipt/' + original.address, id);
+  await flow.act({ rev: flow.view().rev, op: 'back' });
   await click('Recovery');
   ownerOffline = true;
   for (const label of ['Recovery decision receipt', 'Check again']) {
@@ -2018,7 +2061,6 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await olderReceipt();
   // Advancing the nonce while this page is open must match reopening it.
   await journal.save(attempt, id);
-  const live = slots.get(original.address);
   live.nonce++;
   await olderReceipt();
   await journal.save('receipt/' + original.address, id);
