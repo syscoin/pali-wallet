@@ -517,17 +517,37 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       }
       return verifyHandoff(latest, fromHome, expectedId, expectedDigest);
     }
-    async function localHandoff(id, digest, expectedId, nonce) {
-      if (typeof id !== 'string' || (expectedId && expectedId !== id)) return;
+    async function handoffRecord(id, digest, nonce) {
       const signedRecord = await receipt(id);
       if (
+        !signedRecord ||
         signedRecord.review.signingHash !== digest ||
         (nonce !== undefined && signedRecord.review.nonce !== nonce) ||
         signedRecord.summary.authorization !== 'dual'
       ) return;
+      return signedRecord;
+    }
+    async function localHandoff(id, digest, expectedId, nonce) {
+      if (expectedId && expectedId !== id) return;
+      const signedRecord = await handoffRecord(id, digest, nonce);
+      if (!signedRecord) return;
       // Only the local transaction screen can offer a resend.
       const result = await localReceipt(signedRecord, false);
       return { ...result, handoff: true };
+    }
+    async function handoffRaw(hash, review) {
+      try {
+        const raw = await request('eth_getRawTransactionByHash', [hash]);
+        if (raw != null) return raw;
+      } catch {
+        check();
+      }
+      // The index can catch up before raw history. A local copy can supply
+      // the same envelope, but must pass every indexed receipt check below.
+      const attempt = await read(entry('attempt', review.nonce));
+      if (attempt !== hash) return;
+      const local = await handoffRecord(attempt, review.signingHash, review.nonce);
+      return local?.raw;
     }
     async function verifyHandoff(saved, fromHome, expectedId, expectedDigest) {
       if (expectedDigest && (!saved?.ownerProof || saved.review.signingHash !== expectedDigest))
@@ -568,7 +588,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           if (id !== expectedId) return { handoff: true, id: expectedId, unavailable: true };
         }
         if (!found?.blockHash) return waiting;
-        const raw = found.raw ?? await request('eth_getRawTransactionByHash', [found.hash]);
+        const raw = found.raw ?? await handoffRaw(found.hash, review);
+        if (raw == null) return unavailable;
         const ref = reference(found.hash, review);
         const tx = recoverSignedFrame(ref, raw, genesis, chainId);
         if (keccak256(dataSlice(tx.frames[0].data, 112)) !== ownerProof) return unavailable;

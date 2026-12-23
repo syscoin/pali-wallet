@@ -813,7 +813,7 @@ for (const [paired, refresh] of [
       const partial = await (await owner.prepare(transfer)).authorize();
       const frames = paired ? await partial.share() : undefined;
 
-      let indexOffline = false;
+      let historyMode = 'empty';
       let receiptOffline = false;
       function open(wallet, vault = wallet.connected.vault) {
         return createGuardianFlow(
@@ -832,12 +832,21 @@ for (const [paired, refresh] of [
           {
             genesis,
             async request(method, params) {
+              if (method === 'eth_getTransactionBySenderAndNonce') {
+                if (historyMode === 'index offline')
+                  throw Error('Sender index unavailable');
+                if (historyMode === 'empty') return null;
+                return { hash: s.accepted, blockHash: block };
+              }
+              if (method === 'eth_getRawTransactionByHash') {
+                assert.deepEqual(params, [s.accepted]);
+                if (historyMode === 'raw offline')
+                  throw Error('Raw transaction unavailable');
+                return null;
+              }
               if (receiptOffline && method === 'eth_getTransactionReceipt')
                 throw Error('Receipt unavailable');
-              if (method !== 'eth_getTransactionBySenderAndNonce')
-                return request(method, params);
-              if (indexOffline) throw Error('Sender index unavailable');
-              return null;
+              return request(method, params);
             },
           }
         );
@@ -937,8 +946,14 @@ for (const [paired, refresh] of [
         assert.deepEqual(warning.inclusion, direct.inclusion);
         assert.equal(warning.result, undefined);
         assert.equal(warning.handoff, true);
-        for (const offline of [false, true]) {
-          indexOffline = offline;
+        // The sender index can catch up before raw transaction history does.
+        for (const mode of [
+          'empty',
+          'index offline',
+          'raw missing',
+          'raw offline',
+        ]) {
+          historyMode = mode;
           const page = await click(first, 'Check again');
           const value = (label) =>
             page.rows.find((row) => row.label === label)?.value;
@@ -952,7 +967,7 @@ for (const [paired, refresh] of [
             ['Check again']
           );
         }
-        indexOffline = false;
+        historyMode = 'empty';
         assert.equal(
           (await owner.handoffReceipt(false, bytes(88), digest)).inclusion,
           undefined
@@ -966,28 +981,56 @@ for (const [paired, refresh] of [
           /Review the saved Guardian transaction again/
         );
         s.commitment = confirmed.commitment;
+        async function checkReceipt(title, label = 'Check again') {
+          const page = await click(first, label);
+          assert.equal(page.title, title);
+          assert.equal(
+            page.rows.find((row) => row.label === 'Hash').value,
+            s.accepted
+          );
+          assert.deepEqual(
+            page.actions.map((item) => item.label),
+            ['Check again']
+          );
+        }
         receiptOffline = true;
-        const unavailable = await click(first, 'Check again');
-        assert.equal(unavailable.title, 'Receipt unavailable');
-        assert.equal(
-          unavailable.rows.find((row) => row.label === 'Hash').value,
-          s.accepted
-        );
-        assert.deepEqual(
-          unavailable.actions.map((item) => item.label),
-          ['Check again']
-        );
+        await checkReceipt('Receipt unavailable');
         receiptOffline = false;
-        const included = await click(first, 'Check again');
-        assert.equal(included.title, 'Transaction confirmed');
-        assert.equal(
-          included.rows.find((row) => row.label === 'Hash').value,
-          s.accepted
-        );
-        assert.deepEqual(
-          included.actions.map((item) => item.label),
-          ['Check again']
-        );
+        await checkReceipt('Transaction confirmed');
+
+        // A local envelope supplies bytes only. Keep checking the indexed
+        // receipt and require the matching Guardian activity before success.
+        historyMode = 'raw offline';
+        await checkReceipt('Receipt unavailable');
+        s.receipt.logs = [
+          {
+            address: app.primary.address,
+            blockHash: block,
+            transactionHash: s.accepted,
+            topics: [
+              hashText('GuardianActivity(uint8,bytes32,uint256)'),
+              toBeHex(3, 32),
+              digest,
+            ],
+            data: ZeroHash,
+          },
+        ];
+        await checkReceipt('Transaction confirmed');
+        receiptOffline = true;
+        await checkReceipt('Receipt unavailable');
+        receiptOffline = false;
+        s.receipt = null;
+        await checkReceipt('No receipt yet');
+        historyMode = 'empty';
+        await checkReceipt('No receipt yet');
+        s.receipt = confirmed.receipt;
+        historyMode = 'raw missing';
+        s.canonical = { ...header, transactions: s.transactions };
+        await first.act({ rev: first.view().rev, op: 'back' });
+        await checkReceipt('Transaction confirmed', 'Recent transaction');
+        delete s.canonical;
+        historyMode = 'empty';
+
         const fresh = await (await panel()).open();
         const recent = await fresh.lookup(undefined, true);
         assert.equal(recent.id, s.accepted);
