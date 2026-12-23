@@ -702,6 +702,15 @@ it('labels the deposit and all native fees in tSYS on Tanenbaum', async () => {
   expect(review.view.button).toBe('Sign and deposit tSYS');
   expect(review.view.description).toContain('locks this tSYS');
   review.close();
+  const unfunded = setup(BigInt(0), undefined, testnet);
+  await expect(
+    openFrameSite({
+      ...unfunded.options,
+      network: options.network,
+      transaction: { ...unfunded.options, sender, params: [deposit(sender)] },
+    })
+  ).rejects.toThrow('Not enough tSYS for this amount and maximum fee.');
+  expect(unfunded.sent).toHaveLength(0);
   expect(sent).toHaveLength(0);
 });
 

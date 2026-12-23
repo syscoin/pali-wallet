@@ -8,7 +8,7 @@ import {
   toQuantity,
 } from 'ethers';
 
-import { nevmPaymentRecipient } from '../shared/nevmPayment.ts';
+import { nevmNativeSymbol, nevmPaymentRecipient } from '../shared/nevmPayment.ts';
 
 import {
   NATIVE_ACCOUNT_FACTORY,
@@ -51,15 +51,15 @@ function limits(kind, signatureBytes) {
   };
 }
 
+function insufficientFunds(state) {
+  return `Not enough ${nevmNativeSymbol(state.chainId)} for this amount and maximum fee.`;
+}
+
 // A verified but unfunded address is needed to fund the first payment.
 // Keep this distinct from RPC failures, which cannot supply a wallet view.
 export class NevmPaymentUnavailable extends Error {
   constructor(state, shortfall = 0n) {
-    super(
-      shortfall
-        ? 'Not enough SYS for this amount and maximum fee.'
-        : 'NEVM transaction pending'
-    );
+    super(shortfall ? insufficientFunds(state) : 'NEVM transaction pending');
     this.sender = state.sender;
     this.balance = state.balance;
     this.shortfall = shortfall;
@@ -83,7 +83,7 @@ function fundingError(state, action, { maxFee, tip, maxGas }) {
         state,
         action.value + maxFee - state.balance
       );
-    return new Error('Not enough SYS for this amount and maximum fee.');
+    return new Error(insufficientFunds(state));
   }
   if (action.kind === 'payment' && (state.baseFee + tip) * maxGas > maxFee)
     return new Error('NEVM fees changed. Review the payment again.');
@@ -170,6 +170,7 @@ async function readState(request, profile, sender, at) {
   ]);
   const nonce = quantity(count);
   const state = {
+    chainId: profile.chainId,
     sender,
     balance: quantity(balance),
     baseFee: profile.baseFee,

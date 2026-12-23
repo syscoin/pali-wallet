@@ -222,7 +222,10 @@ for (const [chainId, vector] of vectors) {
         (await pairNevmFrameRpc(request, pins)).prepare(input)
       );
       state.balance = toQuantity(payment.value + review.maxFee - 1n);
-      await assert.rejects(client.prepare(input), /Not enough SYS/);
+      await assert.rejects(
+        client.prepare(input),
+        chainId === 5700 ? /Not enough tSYS/ : /Not enough SYS/
+      );
       state.balance = toQuantity(payment.value + review.maxFee);
       state.pending = '0x4';
       await assert.rejects(client.prepare(input), /pending/);
@@ -319,6 +322,13 @@ for (const [chainId, vector] of vectors) {
       }
       const { review, authorize } = await client.prepare(options);
       const { signer } = owners[2];
+      const funded = state.balance;
+      state.balance = '0x0';
+      await assert.rejects(
+        client.prepare(options),
+        chainId === 5700 ? /Not enough tSYS/ : /Not enough SYS/
+      );
+      state.balance = funded;
       assert.equal(review.action.kind, 'deposit');
       assert.equal(review.action.commitment, fixture.commitment.slice(2));
       assert.equal(review.action.target, fixture.vault);
@@ -529,9 +539,14 @@ test('NEVM never turns a bridge registration into a paid transaction', async () 
   assert.deepEqual(state.sent, []);
 });
 
-test('NEVM only offers relay for an exact v141 burn to this account', async () => {
-  const vector = vectors.get(57);
-  const { request, pins, options } = simulated(vector);
+for (const [chainId, vector] of vectors) {
+  test(`NEVM ${chainId} only offers relay for an exact v141 burn to this account`, () =>
+    checkRelay(chainId, vector)
+  );
+}
+
+async function checkRelay(chainId, vector) {
+  const { request, pins, options, state } = simulated(vector);
   const client = await pairNevmFrameRpc(request, pins);
   // One stripped v141 transaction with a single 1 SYSX allocation. The
   // header and branch are placeholders, not evidence of on-chain inclusion.
@@ -574,6 +589,13 @@ test('NEVM only offers relay for an exact v141 burn to this account', async () =
       )
     )
   );
+  const funded = state.balance;
+  state.balance = '0x0';
+  await assert.rejects(
+    relayCall(stripped),
+    chainId === 5700 ? /Not enough tSYS/ : /Not enough SYS/
+  );
+  state.balance = funded;
   const { review, authorize } = await relayCall(stripped);
   assert.equal(review.action.kind, 'relay');
   assert.equal(review.action.satoshis, 100000000n);
@@ -590,7 +612,7 @@ test('NEVM only offers relay for an exact v141 burn to this account', async () =
   assert.equal(frame.value, 0n);
   assert.equal(frame.data, build(stripped));
   assert.equal(frame.mode, 2);
-});
+}
 
 test('NEVM rechecks deployment after signing and refuses an unrelated broadcast', async () => {
   const vector = vectors.get(5700);

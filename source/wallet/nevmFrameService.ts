@@ -5,7 +5,11 @@ import {
   nevmWalletNetwork,
   type NevmFrameNetwork,
 } from '../shared/nevmFrameNetwork.ts';
-import { parseNevmPayment, type NevmPayment } from '../shared/nevmPayment.ts';
+import {
+  nevmNativeSymbol,
+  parseNevmPayment,
+  type NevmPayment,
+} from '../shared/nevmPayment.ts';
 
 import { frameHdRoot as deriveRoot } from './frameHdRoot.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
@@ -68,8 +72,6 @@ type Session =
       registered: NonNullable<ReturnType<typeof nevmWalletNetwork>>;
     };
 
-const walletSymbol = (chain: number | string) =>
-  Number(chain) === 5700 ? 'tSYS' : 'SYS';
 const row = (label: string, value: string) => ({ label, value });
 
 type FrameClient = Awaited<ReturnType<typeof pairNevmFrameRpc>>;
@@ -97,7 +99,7 @@ function frameReview(
       : []),
   ];
   const { action } = review;
-  const symbol = walletSymbol(account.chainId);
+  const symbol = nevmNativeSymbol(account.chainId);
   const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
   let title: string, description: string, button: string;
   if (action.kind === 'payment' && origin === null) {
@@ -456,7 +458,7 @@ async function openOwner(options: OwnerOptions, session: Session) {
       await checkDocument();
       current();
       const { shortfall, balance, sender } = error;
-      const symbol = walletSymbol(pins.chainId);
+      const symbol = nevmNativeSymbol(pins.chainId);
       const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
       const view: NevmFrameReview = {
         infoOnly: true,

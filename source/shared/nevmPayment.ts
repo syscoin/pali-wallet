@@ -2,6 +2,10 @@ import { getAddress, parseEther, MaxUint256 } from 'ethers';
 
 export type NevmPayment = Readonly<{ amount: string; recipient: string }>;
 
+export function nevmNativeSymbol(chain: number | string | bigint) {
+  return Number(chain) === 5700 ? 'tSYS' : 'SYS';
+}
+
 export function nevmPaymentRecipient(value: unknown) {
   if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value)) return;
   // Sysgeth prohibits SENDER transfers to precompiles, the SHRINCS proof
