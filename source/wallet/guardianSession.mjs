@@ -440,9 +440,10 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           // A guardian acting for another account uses its own approval device.
           kind, summary, paired: approver === 'paired',
           async share() {
-            // Only the second device can know the final transaction ID.
+            // A stale or offline QR must leave the last receipt intact.
+            const frames = await share(grant);
             await save('receipt/' + address, { review: approval, summary, ownerProof: keccak256(grant.signature) });
-            return share(grant);
+            return frames;
           },
           async second() {
             const next = await review(prepared.plan, 'approver', permission, { prior: saved, actor });

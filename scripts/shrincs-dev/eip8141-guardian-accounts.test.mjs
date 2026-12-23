@@ -784,8 +784,8 @@ for (const delayed of [false, true]) test(delayed
     const peer = await approver.open({ address, initCodeHash });
     await sender.rememberPair(await scan(sender.scanPair, (await peer.showCard('approver')).frames));
     const payment = await sender.prepare({ action: { ...transfer.action, target, value } });
-    const grant = await (await payment.authorize()).share();
-    return { peer, grant, digest: payment.summary.signingHash };
+    const partial = await payment.authorize();
+    return { peer, grant: await partial.share(), partial, digest: payment.summary.signingHash };
   }
   const first = await share(transfer.action.target, 42n);
   const record = await scan(done => first.peer.scanTransfer('plan', done), first.grant);
@@ -826,6 +826,9 @@ for (const delayed of [false, true]) test(delayed
   const later = bytes(9, 20);
   await share(later, 77n);
   const newer = await owner.read('receipt/' + address);
+  // A previous window can still try to show its QR after the account has advanced.
+  await assert.rejects(first.partial.share(), /Owner opening does not match the reviewed account state/);
+  assert.deepEqual(await owner.read('receipt/' + address), newer);
   if (delayed) {
     await unavailable();
     await unavailable();

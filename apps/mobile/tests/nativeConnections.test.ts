@@ -101,8 +101,8 @@ function fixture(
   } = {}
 ) {
   const { secondAccount = false, smart = false } = options;
-  const registered = typeof options.registered === 'string' ? getNativeNetwork(options.registered) : options.registered;
-  const networkId = registered?.id ?? 'ethereum';
+  let registered = typeof options.registered === 'string' ? getNativeNetwork(options.registered) : options.registered;
+  let networkId = registered?.id ?? 'ethereum';
   const evmChain = 'eip155:' + (registered?.chainId ?? '1');
   const firstAccountType = options.hardware ?? (smart ? 'SmartAccount' : options.imported ? 'Imported' : 'HDAccount');
   const utxoAccountType = options.hardware ?? 'HDAccount';
@@ -171,6 +171,7 @@ function fixture(
   const responses: unknown[] = [],
     emissions: unknown[] = [],
     emissionScopes: string[] = [],
+    emissionTopics: string[] = [],
     cancelledTopics: string[] = [];
   let event!: (event: WalletConnectTransportEvent) => void;
   let closed = 0,
@@ -771,6 +772,11 @@ function fixture(
                 : [1, 57, 5700].includes(network.chainId)));
           }
           await approveWait;
+          if (_proposal.peerPublicKey !== session.binding.peerPublicKey) {
+            latestSession = { ...session, metadata: _proposal.metadata, namespaces,
+              binding: { ...session.binding, topic: '98'.repeat(32), peerPublicKey: _proposal.peerPublicKey } };
+            return latestSession;
+          }
           Object.assign(session, { namespaces });
           return session;
         },
@@ -795,7 +801,9 @@ function fixture(
         emit: async (_binding, chain, value, guard) => {
           await emissionWait;
           guard();
-          assert(Object.values(latestSession.namespaces).some(value => value.chains?.includes(chain)));
+          const scoped = latestSession.binding.topic === _binding.topic ? latestSession : session;
+          assert(Object.values(scoped.namespaces).some(value => value.chains?.includes(chain)));
+          emissionTopics.push(_binding.topic);
           emissionScopes.push(chain);
           emissions.push(value);
         },
@@ -919,6 +927,7 @@ function fixture(
     },
     emissions,
     emissionScopes,
+    emissionTopics,
     session,
     proposal,
     repository: restoredRepository,
@@ -986,6 +995,14 @@ function fixture(
     selectDisplayAccount(id: string) { selectedAccountId = id; defaultEvmAccountId = id; snapshot = { ...snapshot, revision: snapshot.revision + 1 }; for (const listener of listeners) listener(); },
     selectEvm() { selectedUtxo = false; selectedAccountId = defaultEvmAccountId; snapshot = { ...snapshot, revision: snapshot.revision + 1 }; for (const listener of listeners) listener(); },
     selectUtxo() { selectedUtxo = true; selectedAccountId = utxoAccountId; snapshot = { ...snapshot, revision: snapshot.revision + 1 }; for (const listener of listeners) listener(); },
+    selectRegistered(id: string) {
+      registered = getNativeNetwork(id);
+      networkId = registered.id;
+      selectedChainId = Number(registered.chainId);
+      Object.assign(network, { chainId: selectedChainId, url: registered.rpcUrl, currency: registered.symbol, label: registered.name });
+      snapshot = { ...snapshot, account: { network: networkId, address: ADDRESS }, revision: snapshot.revision + 1 };
+      for (const listener of listeners) listener();
+    },
     selectChain(chainId: number) {
       selectedChainId = chainId;
       snapshot = { ...snapshot, revision: snapshot.revision + 1 };
@@ -5300,6 +5317,100 @@ for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
     } finally {await f.controller.dispose();}
   });
 }
+
+test('a separate NEVM claim pairing keeps the original zkSYS Bridge session on 5757', async () => {
+  const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+  const sender = '0x' + '87'.repeat(20), payer = '0x' + '63'.repeat(20), hash = '0x' + '72'.repeat(32);
+  const source = 'eip155:5757', destination = 'eip155:57';
+  const signed: string[] = [];
+  const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+    supportsMessages: true,
+    available: origin => origin === ORIGIN,
+    receiverNetworks: () => [getNativeNetwork('syscoin-nevm')],
+    async prepare({ request, networkId, receiverNetworkId, approval, authentication, onBroadcast, checkDocument }) {
+      privateAuthentication.assertNativePrivateAuthentication(authentication);
+      await checkDocument();
+      approval.assertCurrent();
+      const id = receiverNetworkId ?? networkId;
+      const address = id === 'zksys' ? sender : payer;
+      if ('sender' in request) assert.equal(request.sender, address);
+      return {
+        view: { title: 'Review', description: 'Frame', rows: [{ label: 'Sender', value: address }], button: 'Approve' },
+        close() {},
+        async confirm() {
+          await checkDocument();
+          approval.assertCurrent();
+          if (request.method === 'eth_requestAccounts') return address;
+          assert.equal(request.method, 'eth_sendTransaction');
+          signed.push(id);
+          onBroadcast(hash);
+          return hash;
+        },
+      };
+    },
+  };
+  const f = fixture({ Controller: await frameSiteController(), registered: 'zksys', nevmFrame });
+  try {
+    await settle();
+    await f.view.pair('wc:fixture');
+    const metadata = { ...f.proposal.metadata, name: 'zkSYS Bridge' };
+    Object.assign(f.session, { metadata });
+    f.event({ type: 'proposal', proposal: { ...f.proposal, metadata, verification: verifiedBridge,
+      optionalNamespaces: { eip155: {
+        chains: [source, destination], methods: ['personal_sign', 'eth_sendTransaction', 'eth_signTypedData_v4', 'wallet_getCapabilities'],
+        events: ['accountsChanged', 'chainChanged'],
+      } } } });
+    const connect = (id: number, network: string, receiver?: string) =>
+      f.view.approve(id, 'hd:60:0', network, f.view.getSnapshot().revision, receiver);
+    await connect(3, 'zksys', 'syscoin-nevm');
+    await connect(3, 'zksys', 'syscoin-nevm');
+    const initial = structuredClone(f.session);
+    assert.deepEqual(initial.namespaces.eip155!.accounts, [source + ':' + sender]);
+    assert(initial.namespaces.eip155!.events.includes('chainChanged'));
+    assert.deepEqual(initial.namespaces[destination]!.accounts, [destination + ':' + payer]);
+    assert.deepEqual(initial.namespaces[destination]!.methods, ['eth_signTypedData_v4']);
+    const permission = (await f.repository).permissions(initial.binding);
+    const saved = structuredClone(permission.read());
+    const offset = f.emissions.length;
+    f.selectRegistered('syscoin-nevm');
+    await settle();
+    await f.view.pair('wc:new');
+    const required = { eip155: { chains: [destination], methods: ['eth_sendTransaction'], events: [] } };
+    f.event({ type: 'proposal', proposal: { ...f.proposal, metadata, verification: verifiedBridge,
+      id: 4, pairingTopic: 'ef'.repeat(32), peerPublicKey: '34'.repeat(32),
+      requiredNamespaces: required, optionalNamespaces: {} } });
+    await connect(4, 'syscoin-nevm');
+    await connect(4, 'syscoin-nevm');
+    const claim = f.currentSession();
+    assert.notEqual(claim.binding.topic, initial.binding.topic);
+    assert.notEqual(claim.binding.peerPublicKey, initial.binding.peerPublicKey);
+    assert.equal(f.view.getSnapshot().sessions.length, 2);
+    assert.deepEqual(claim.namespaces, { eip155: { ...required.eip155, accounts: [destination + ':' + payer] } });
+    const send = async (id: number, session: WalletConnectSession) => {
+      f.event({ type: 'request', request: { id, session, method: 'eth_sendTransaction', chainId: destination,
+        params: [{ from: payer, to: frameTarget, data: '0x1234', chainId: '0x39' }],
+        freshness: 'fresh', expiresAt: Date.now() + 120000, verification: verifiedBridge } });
+      await settle();
+      return f.view.getSnapshot().signingReview;
+    };
+    assert.equal(await send(90, initial), null);
+    assert.deepEqual(f.responses.at(-1), { id: 90, result: { error: { code: 4100, message: 'Receiving account or method is not authorized' } } });
+    const preview = await send(91, claim);
+    assert(preview?.kind === 'nevm-frame' && !preview.frame && preview.address === payer);
+    await f.view.approveRequest(preview.id, preview.revision, false);
+    const review = f.view.getSnapshot().signingReview;
+    assert(review?.kind === 'nevm-frame' && review.frame);
+    assert.deepEqual(signed, []);
+    await f.view.approveRequest(review.id, review.revision, false);
+    assert.deepEqual(signed, ['syscoin-nevm']);
+    assert.deepEqual(f.responses.at(-1), { id: 91, result: { result: hash } });
+    assert.deepEqual(f.session, initial);
+    assert.deepEqual(permission.read(), saved);
+    assert.deepEqual(f.emissions.slice(offset).map((event, i) => ({
+      topic: f.emissionTopics[offset + i], chain: f.emissionScopes[offset + i], event,
+    })).filter(({ topic }) => topic === initial.binding.topic), []);
+  } finally { await f.controller.dispose(); }
+});
 
 for (const [sourceId, receiverId, reown] of [
   ['syscoin-nevm', 'zksys', false], ['zksys', 'syscoin-nevm', false], ['ethereum', 'zksys', false],
