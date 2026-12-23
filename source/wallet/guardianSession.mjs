@@ -442,6 +442,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
           async share() {
             // A stale or offline QR must leave the last receipt intact.
             const frames = await share(grant);
+            // Another window may already have saved the signed transaction ID.
+            if (await submitted(approval.signingHash, approval.nonce)) return frames;
             await save('receipt/' + address, { review: approval, summary, ownerProof: keccak256(grant.signature) });
             return frames;
           },
@@ -509,24 +511,23 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     let overview, pinnedHandoff;
     async function handoffReceipt(fromHome = false, expectedId, expectedDigest) {
       const latest = await read('receipt/' + address);
-      // Another window can finish the selected QR with the local approval key.
-      // Follow only that request and keep any previously displayed hash pinned.
-      if (
-        expectedDigest &&
-        typeof latest === 'string' &&
-        (!expectedId || latest === expectedId)
-      ) {
-        const signedRecord = await receipt(latest);
-        if (
-          signedRecord.review.signingHash === expectedDigest &&
-          signedRecord.summary.authorization === 'dual'
-        ) {
-          // Only the local transaction screen can offer a resend.
-          const result = await localReceipt(signedRecord, false);
-          return { ...result, handoff: true };
-        }
+      if (expectedDigest && typeof latest === 'string') {
+        const local = await localHandoff(latest, expectedDigest, expectedId);
+        if (local) return local;
       }
       return verifyHandoff(latest, fromHome, expectedId, expectedDigest);
+    }
+    async function localHandoff(id, digest, expectedId, nonce) {
+      if (typeof id !== 'string' || (expectedId && expectedId !== id)) return;
+      const signedRecord = await receipt(id);
+      if (
+        signedRecord.review.signingHash !== digest ||
+        (nonce !== undefined && signedRecord.review.nonce !== nonce) ||
+        signedRecord.summary.authorization !== 'dual'
+      ) return;
+      // Only the local transaction screen can offer a resend.
+      const result = await localReceipt(signedRecord, false);
+      return { ...result, handoff: true };
     }
     async function verifyHandoff(saved, fromHome, expectedId, expectedDigest) {
       if (expectedDigest && (!saved?.ownerProof || saved.review.signingHash !== expectedDigest))
@@ -542,7 +543,21 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       try {
         // The sender index can point to a pending or replacement transaction.
         // Recheck the signed bytes, receipt and canonical state on every reopen.
-        const found = await request('eth_getTransactionBySenderAndNonce', [address, toQuantity(review.nonce)]);
+        let found, indexUnavailable = false;
+        try {
+          found = await request('eth_getTransactionBySenderAndNonce', [address, toQuantity(review.nonce)]);
+        } catch {
+          check();
+          indexUnavailable = true;
+        }
+        // A QR write can finish after a concurrent local submission. Its signed
+        // attempt survives at the original nonce even after the account advances.
+        if (!found?.blockHash) {
+          const attempt = await read(entry('attempt', review.nonce));
+          const local = await localHandoff(attempt, review.signingHash, expectedId, review.nonce);
+          if (local?.result) return local;
+          if (indexUnavailable) return unavailable;
+        }
         // Sharing the next request replaces this journal entry. Without a mined
         // result, only a previously matched handoff can supply a pinned hash's details.
         const marker = packGuardian(saved);
@@ -672,9 +687,10 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     // A rewind can expose the owner's saved partial at a nonce where both
     // keys already signed. Only the identical request should use that receipt.
-    async function submitted(digest) {
-      const id = await read(entry('attempt', state.nonce));
-      return id && (await read(entry('signed', id)))?.review.signingHash === digest;
+    async function submitted(digest, nonce = state.nonce) {
+      const id = await read(entry('attempt', nonce));
+      const signed = id && (await read(entry('signed', id)));
+      return signed?.review.nonce === nonce && signed.review.signingHash === digest;
     }
     async function pending(supplied, explicitPermission) {
       const { actor, permission } = explicitPermission
