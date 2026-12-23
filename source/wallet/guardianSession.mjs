@@ -555,7 +555,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
         if (!found?.blockHash) {
           const attempt = await read(entry('attempt', review.nonce));
           const local = await localHandoff(attempt, review.signingHash, expectedId, review.nonce);
-          if (local?.result) return local;
+          // Keep the local inclusion warning or read error distinct from a pending receipt.
+          if (local?.result || local?.inclusion || local?.unavailable) return local;
           if (indexUnavailable) return unavailable;
         }
         // Sharing the next request replaces this journal entry. Without a mined

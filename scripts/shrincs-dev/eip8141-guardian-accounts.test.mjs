@@ -813,6 +813,8 @@ for (const [paired, refresh] of [
       const partial = await (await owner.prepare(transfer)).authorize();
       const frames = paired ? await partial.share() : undefined;
 
+      let indexOffline = false;
+      let receiptOffline = false;
       function open(wallet, vault = wallet.connected.vault) {
         return createGuardianFlow(
           {
@@ -829,10 +831,14 @@ for (const [paired, refresh] of [
           wallet.journal,
           {
             genesis,
-            request: (method, params) =>
-              method === 'eth_getTransactionBySenderAndNonce'
-                ? null
-                : request(method, params),
+            async request(method, params) {
+              if (receiptOffline && method === 'eth_getTransactionReceipt')
+                throw Error('Receipt unavailable');
+              if (method !== 'eth_getTransactionBySenderAndNonce')
+                return request(method, params);
+              if (indexOffline) throw Error('Sender index unavailable');
+              return null;
+            },
           }
         );
       }
@@ -920,6 +926,58 @@ for (const [paired, refresh] of [
         // A QR write already in flight can still finish last. The sender index
         // is missing, but the receipt by hash is now confirmed.
         await app.save(key, marker);
+
+        // The account can advance again in the inclusion block. A delayed QR
+        // must preserve the same warning shown by the local transaction ID.
+        s.commitment = bytes(79);
+        const direct = await owner.lookup(s.accepted);
+        assert.equal(direct.inclusion.id, s.accepted);
+        const warningView = await (await panel()).open();
+        const warning = await warningView.lookup(undefined, true);
+        assert.deepEqual(warning.inclusion, direct.inclusion);
+        assert.equal(warning.result, undefined);
+        assert.equal(warning.handoff, true);
+        for (const offline of [false, true]) {
+          indexOffline = offline;
+          const page = await click(first, 'Check again');
+          const value = (label) =>
+            page.rows.find((row) => row.label === label)?.value;
+          assert.equal(page.title, 'Included · Account state unverified');
+          assert.match(page.notice, /Do not resend or sign again/);
+          assert.equal(value('Owner account'), app.primary.address);
+          assert.equal(value('Hash'), s.accepted);
+          assert.equal(value('Application'), 'Succeeded');
+          assert.deepEqual(
+            page.actions.map((item) => item.label),
+            ['Check again']
+          );
+        }
+        indexOffline = false;
+        assert.equal(
+          (await owner.handoffReceipt(false, bytes(88), digest)).inclusion,
+          undefined
+        );
+        assert.equal(
+          (await owner.handoffReceipt(false, s.accepted, bytes(87))).inclusion,
+          undefined
+        );
+        await assert.rejects(
+          owner.retry(s.accepted),
+          /Review the saved Guardian transaction again/
+        );
+        s.commitment = confirmed.commitment;
+        receiptOffline = true;
+        const unavailable = await click(first, 'Check again');
+        assert.equal(unavailable.title, 'Receipt unavailable');
+        assert.equal(
+          unavailable.rows.find((row) => row.label === 'Hash').value,
+          s.accepted
+        );
+        assert.deepEqual(
+          unavailable.actions.map((item) => item.label),
+          ['Check again']
+        );
+        receiptOffline = false;
         const included = await click(first, 'Check again');
         assert.equal(included.title, 'Transaction confirmed');
         assert.equal(
