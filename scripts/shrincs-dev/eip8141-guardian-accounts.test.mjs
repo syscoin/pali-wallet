@@ -1915,8 +1915,11 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   const signedCount = surviving.signatures();
   async function raceResend(title, beforeResend = () => {}) {
     const confirmed = s.receipt;
+    const included = slots.get(original.address);
     s.receipt = null;
+    slots.set(original.address, before);
     assert.equal((await click('Check again')).title, 'No receipt yet');
+    slots.set(original.address, included);
     s.receipt = confirmed;
     beforeResend();
     const page = await click('Resend signed transaction');
@@ -2000,8 +2003,8 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   // A refresh must keep the old hash without offering an impossible retry.
   await journal.save(attempt, other);
   assert.equal((await click('Resend signed transaction')).title, 'Receipt unavailable');
-  const olderReceipt = async () => {
-    const page = await click('Check again');
+  const olderReceipt = async (label = 'Check again') => {
+    const page = await click(label);
     assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
     assert.equal(row('Account'), original.address);
     assert.equal(row('Hash'), id);
@@ -2013,8 +2016,30 @@ test('Guardian receipt: a paired approver alone recovers, then rechecks and retr
   await journal.save('receipt/' + original.address, other);
   await journal.save(attempt, null);
   await olderReceipt();
-  // A rewind can select this exact attempt again despite a later saved receipt.
+  // Advancing the nonce while this page is open must match reopening it.
   await journal.save(attempt, id);
+  const live = slots.get(original.address);
+  live.nonce++;
+  await olderReceipt();
+  await journal.save('receipt/' + original.address, id);
+  // The latest hash alone cannot make a consumed nonce eligible.
+  await olderReceipt();
+  await journal.save('attempt/' + original.address + '/' + live.nonce, other);
+  await olderReceipt();
+  await flow.act({ rev: flow.view().rev, op: 'back' });
+  await click('Recovery');
+  await olderReceipt('Recovery decision receipt');
+  ownerOffline = true;
+  const unavailable = await click('Check again');
+  assert.equal(unavailable.title, 'Receipt unavailable');
+  assert.equal(row('Owner account'), original.address);
+  assert.equal(row('Hash'), id);
+  assert.deepEqual(unavailable.actions.map(a => a.label), ['Check again']);
+  ownerOffline = false;
+  await olderReceipt();
+  // A rewind can select this exact attempt again despite a later saved receipt.
+  await journal.save('receipt/' + original.address, other);
+  live.nonce = before.nonce;
   const pending = await click('Check again');
   assert.equal(pending.title, 'No receipt yet');
   assert.deepEqual(pending.actions.map(a => a.label), ['Check again', 'Resend signed transaction']);
