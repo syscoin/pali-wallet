@@ -1099,6 +1099,9 @@ export class NativeConnectionsController {
           const selectedSession = connection?.session;
           const grant = engine.get(origin);
           if (!selectedSession) return;
+          // A Frame sender belongs to its approved chain. Publishing a wallet
+          // display change here would switch the provider on an unrelated topic.
+          if (id === 'pali_chainChanged' && grant?.frameAccount) return;
           const guard = () => {
             if (
               !current() ||
