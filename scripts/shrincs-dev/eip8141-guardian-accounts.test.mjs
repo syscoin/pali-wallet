@@ -766,6 +766,73 @@ test('the encrypted request survives panel close until a separate two-key releas
   assert.equal(local.signatures(), 3);
 });
 
+test('a paired receipt never mixes its pinned hash with the next payment', async t => {
+  const a = await session(t), b = await session(t, 2);
+  const { panel, s, request } = await onChain(a, b.accounts.get());
+  const owner = await panel(), approver = await panel(b.connected);
+  const { address, initCodeHash } = owner.primary;
+  async function scan(reader, codes) {
+    let record;
+    const live = reader(value => { record = value; });
+    for (const code of codes) await live.push(code);
+    return record;
+  }
+  async function share(target, value) {
+    const sender = await owner.open(owner.primary, undefined, 'paired');
+    const peer = await approver.open({ address, initCodeHash });
+    await sender.rememberPair(await scan(sender.scanPair, (await peer.showCard('approver')).frames));
+    const payment = await sender.prepare({ action: { ...transfer.action, target, value } });
+    const grant = await (await payment.authorize()).share();
+    return { peer, grant, digest: payment.summary.signingHash };
+  }
+  const first = await share(transfer.action.target, 42n);
+  const record = await scan(done => first.peer.scanTransfer('plan', done), first.grant);
+  await (await first.peer.importTransfer(record)).authorize(record.grant);
+  const id = s.accepted;
+  s.receipt.logs = [{ address, transactionHash: id, blockHash: block, data: ZeroHash,
+    topics: ['0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2', toBeHex(3, 32), first.digest] }];
+  s.canonical = { ...header, transactions: s.transactions };
+  let indexed = { hash: id, blockHash: block, raw: s.raw };
+  const flow = await createGuardianFlow({
+    ...a.connected, primary: owner.primary, vault: () => a.connected.vault,
+    check() { assert.ok(a.connected.current()); }, close() { a.accounts.close(); },
+  }, a.journal, { genesis, async request(method, params) {
+    if (method === 'eth_getTransactionBySenderAndNonce') return params[1] === '0x1' ? indexed : null;
+    return request(method, params);
+  } });
+  t.after(flow.close);
+  const row = label => flow.view().rows.find(r => r.label === label)?.value;
+  async function click(label) {
+    const { rev, actions } = flow.view();
+    const index = actions.findIndex(a => a.label === label);
+    assert.notEqual(index, -1, flow.view().title + ' missing ' + label);
+    return flow.act({ rev, op: 'action', index });
+  }
+  assert.equal((await click('Recent transaction')).title, 'Transaction confirmed');
+  assert.equal(row('Hash'), id);
+  assert.equal(row('Recipient'), transfer.action.target);
+  const original = await owner.read('receipt/' + address);
+  const later = bytes(9, 20);
+  await share(later, 77n);
+  for (let i = 0; i < 2; ++i) {
+    const page = await click('Check again');
+    assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')], [id, undefined, undefined]);
+    assert.equal(page.title, 'Receipt unavailable');
+    assert.equal(row('Owner account'), address);
+    assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
+  }
+  const newer = await owner.read('receipt/' + address);
+  await owner.save('receipt/' + address, original);
+  indexed = null;
+  assert.equal((await click('Check again')).title, 'No receipt yet');
+  assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')], [id, transfer.action.target, formatEther(42n) + ' SYS']);
+  await owner.save('receipt/' + address, newer);
+  await flow.act({ rev: flow.view().rev, op: 'back' });
+  assert.equal((await click('Recent transaction')).title, 'No receipt yet');
+  assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')], [undefined, later, formatEther(77n) + ' SYS']);
+  assert.deepEqual([a.signatures(), b.signatures(), s.sends], [2, 1, 1]);
+});
+
 for (const asset of ['SYS', 'zkSYS']) test('two account controllers exchange a grant and confirm ' + asset + ' without a return scan', async t => {
   const a = await session(t);
   const b = await session(t, 2);
