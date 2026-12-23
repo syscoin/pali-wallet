@@ -388,20 +388,23 @@ export async function createGuardianFlow(access, storage, transport) {
     }
     return receipt(sender, decision.id);
   }
-  async function receipt(sender, submittedId, fromHome = false, handoff = false, resendFailed = false) {
+  async function receipt(sender, submittedId, fromHome = false, handoffDigest, resendFailed = false) {
     const owner = sender.info.address;
     let saved;
     try {
-      saved = handoff
-        ? await sender.handoffReceipt(false, submittedId)
+      saved = handoffDigest
+        ? await sender.handoffReceipt(false, submittedId, handoffDigest)
         : await sender.lookup(submittedId, fromHome);
     } catch {
       check();
-      saved = { unavailable: true, handoff };
+      saved = { unavailable: true };
     }
-    if (!saved && !submittedId) return show('No saved transaction', { back: backHome });
+    if (!saved && !submittedId && !handoffDigest) return show('No saved transaction', { back: backHome });
     const id = saved?.id ?? submittedId;
-    const again = () => receipt(sender, id, false, Boolean(handoff || saved?.handoff));
+    // Before the approver submits, the signing digest already identifies the
+    // selected payment. Keep it across failed checks as well as successful ones.
+    const selected = handoffDigest ?? (saved?.handoff ? saved.summary?.signingHash : undefined);
+    const again = () => receipt(sender, id, false, selected);
     // Retry may have seen inclusion just before this read returned null.
     // Only a fresh user check can offer another resend.
     if (!saved || saved.unavailable || saved.inclusion || (resendFailed && !saved.result))
@@ -428,7 +431,7 @@ export async function createGuardianFlow(access, storage, transport) {
           } catch {
             check();
             // Inclusion can win the race with resend. Recheck this hash, even if a newer attempt exists.
-            return receipt(sender, id, false, false, true);
+            return receipt(sender, id, false, undefined, true);
           }
           sent(id, sender);
         }),
