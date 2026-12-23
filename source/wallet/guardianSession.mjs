@@ -506,8 +506,10 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     // Reuse only the state verified for this open account's overview.
     let overview, pinnedHandoff;
-    async function handoffReceipt(fromHome = false, expectedId) {
+    async function handoffReceipt(fromHome = false, expectedId, expectedDigest) {
       const saved = await read('receipt/' + address);
+      if (expectedDigest && (!saved?.ownerProof || saved.review.signingHash !== expectedDigest))
+        return { handoff: true, id: expectedId, unavailable: true };
       if (!saved?.ownerProof) return;
       const { ownerProof, review, summary } = saved;
       if (review.sender !== getAddress(address) || review.initCodeHash !== info.initCodeHash ||

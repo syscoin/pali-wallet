@@ -766,7 +766,9 @@ test('the encrypted request survives panel close until a separate two-key releas
   assert.equal(local.signatures(), 3);
 });
 
-test('a paired receipt never mixes its pinned hash with the next payment', async t => {
+for (const delayed of [false, true]) test(delayed
+  ? 'a pending paired receipt stays on the selected payment before its hash is known'
+  : 'a paired receipt never mixes its pinned hash with the next payment', async t => {
   const a = await session(t), b = await session(t, 2);
   const { panel, s, request } = await onChain(a, b.accounts.get());
   const owner = await panel(), approver = await panel(b.connected);
@@ -792,7 +794,8 @@ test('a paired receipt never mixes its pinned hash with the next payment', async
   s.receipt.logs = [{ address, transactionHash: id, blockHash: block, data: ZeroHash,
     topics: ['0x23ee1e819117f96581d1919c1e508bd1ad5df4e8cc728a68aef5b5b9133d72d2', toBeHex(3, 32), first.digest] }];
   s.canonical = { ...header, transactions: s.transactions };
-  let indexed = { hash: id, blockHash: block, raw: s.raw };
+  const mined = { hash: id, blockHash: block, raw: s.raw };
+  let indexed = delayed ? null : mined;
   const flow = await createGuardianFlow({
     ...a.connected, primary: owner.primary, vault: () => a.connected.vault,
     check() { assert.ok(a.connected.current()); }, close() { a.accounts.close(); },
@@ -808,20 +811,37 @@ test('a paired receipt never mixes its pinned hash with the next payment', async
     assert.notEqual(index, -1, flow.view().title + ' missing ' + label);
     return flow.act({ rev, op: 'action', index });
   }
-  assert.equal((await click('Recent transaction')).title, 'Transaction confirmed');
-  assert.equal(row('Hash'), id);
-  assert.equal(row('Recipient'), transfer.action.target);
-  const original = await owner.read('receipt/' + address);
-  const later = bytes(9, 20);
-  await share(later, 77n);
-  for (let i = 0; i < 2; ++i) {
+  const unavailable = async hash => {
     const page = await click('Check again');
-    assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')], [id, undefined, undefined]);
+    assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')], [hash, undefined, undefined]);
     assert.equal(page.title, 'Receipt unavailable');
     assert.equal(row('Owner account'), address);
     assert.deepEqual(page.actions.map(a => a.label), ['Check again']);
-  }
+  };
+  // The sender index may lag even after the account has advanced to the next nonce.
+  assert.equal((await click('Recent transaction')).title, delayed ? 'No receipt yet' : 'Transaction confirmed');
+  assert.deepEqual([row('Hash'), row('Recipient'), row('Amount')],
+    [delayed ? undefined : id, transfer.action.target, formatEther(42n) + ' SYS']);
+  const original = await owner.read('receipt/' + address);
+  const later = bytes(9, 20);
+  await share(later, 77n);
   const newer = await owner.read('receipt/' + address);
+  if (delayed) {
+    await unavailable();
+    await unavailable();
+    await owner.save('receipt/' + address, null);
+    await unavailable();
+    await owner.save('receipt/' + address, original);
+    assert.equal((await click('Check again')).title, 'No receipt yet');
+    assert.equal(row('Recipient'), transfer.action.target);
+    indexed = mined;
+    assert.equal((await click('Check again')).title, 'Transaction confirmed');
+    assert.equal(row('Hash'), id);
+    assert.equal(row('Recipient'), transfer.action.target);
+    await owner.save('receipt/' + address, newer);
+  }
+  await unavailable(id);
+  await unavailable(id);
   await owner.save('receipt/' + address, original);
   indexed = null;
   assert.equal((await click('Check again')).title, 'No receipt yet');
