@@ -231,7 +231,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     const saved = config ?? await read('recovery/' + address);
     // Removing a guardian advances the epoch. An earlier enrollment must
     // not reappear as unfinished setup on this device.
-    const state = await base.readAccount(address, undefined, true, undefined, undefined, !!saved);
+    const readState = () => base.readAccount(address, undefined, true, undefined, undefined, !!saved);
+    const state = await readState();
     const g = state.guardian;
     const draft = saved?.epoch === g.recoveryEpoch ? saved : undefined;
     check();
@@ -491,11 +492,11 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     // After a rewind, first offer the exact attempt at the restored nonce.
     // A later attempt must not destroy the preceding authorization.
-    async function currentReceiptId() {
-      return await read(entry('attempt', state.nonce)) ?? await read('receipt/' + address);
+    async function currentReceiptId(nonce) {
+      return await read(entry('attempt', nonce)) ?? await read('receipt/' + address);
     }
-    async function receipt(submittedId) {
-      const id = submittedId ?? await currentReceiptId();
+    async function receipt(submittedId, nonce = state.nonce) {
+      const id = submittedId ?? await currentReceiptId(nonce);
       if (typeof id !== 'string') return;
       const saved = await read(entry('signed', id));
       const { ref, raw, review, summary } = saved;
@@ -563,10 +564,13 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       const { ref, raw, review, summary } = saved;
       try {
         const result = await client.lookupSaved(ref, review, raw);
-        // The displayed hash stays pinned, but retry selects the current attempt.
-        // Read the journal after the RPC in case another submission replaced it.
-        if (result === null)
-          return { id: ref.id, result, summary, currentAttempt: ref.id === await currentReceiptId() };
+        // Keep the displayed hash pinned. Both the nonce and its journal entry
+        // can change while the receipt is open, including after a rewind.
+        if (result === null) {
+          const { nonce } = await readState();
+          const currentAttempt = review.nonce === nonce && ref.id === await currentReceiptId(nonce);
+          return { id: ref.id, result, summary, currentAttempt };
+        }
         return { id: ref.id, result, summary };
       } catch (error) {
         if (error instanceof UnverifiedFrameInclusion && error.inclusion.id === ref.id)
@@ -575,7 +579,8 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       } finally { check(); }
     }
     async function retry(id) {
-      const saved = await receipt();
+      const { nonce } = await readState();
+      const saved = await receipt(undefined, nonce);
       if (!saved || saved.ref.id !== id)
         throw Error('Review the saved Guardian transaction again.');
       const { ref, raw, review } = saved;
