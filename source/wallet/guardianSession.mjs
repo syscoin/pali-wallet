@@ -509,6 +509,23 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     let overview, pinnedHandoff;
     async function handoffReceipt(fromHome = false, expectedId, expectedDigest) {
       const latest = await read('receipt/' + address);
+      // Another window can finish the selected QR with the local approval key.
+      // Follow only that request and keep any previously displayed hash pinned.
+      if (
+        expectedDigest &&
+        typeof latest === 'string' &&
+        (!expectedId || latest === expectedId)
+      ) {
+        const signedRecord = await receipt(latest);
+        if (
+          signedRecord.review.signingHash === expectedDigest &&
+          signedRecord.summary.authorization === 'dual'
+        ) {
+          // Only the local transaction screen can offer a resend.
+          const result = await localReceipt(signedRecord, false);
+          return { ...result, handoff: true };
+        }
+      }
       return verifyHandoff(latest, fromHome, expectedId, expectedDigest);
     }
     async function verifyHandoff(saved, fromHome, expectedId, expectedDigest) {
@@ -588,15 +605,19 @@ export async function guardianSession(host, expectedGenesisHash, current) {
         if (typeof id !== 'string') return verifyHandoff(id, fromHome);
       }
       const saved = await receipt(id);
-      if (!saved) return;
-      const { ref, raw, review, summary } = saved;
+      if (saved) return localReceipt(saved);
+    }
+    async function localReceipt(signedRecord, checkResend = true) {
+      const { ref, raw, review: signedReview, summary } = signedRecord;
       try {
-        const result = await client.lookupSaved(ref, review, raw);
+        const result = await client.lookupSaved(ref, signedReview, raw);
         // Keep the displayed hash pinned. Both the nonce and its journal entry
         // can change while the receipt is open, including after a rewind.
-        if (result === null) {
+        if (result === null && checkResend) {
           const { nonce } = await readState();
-          const currentAttempt = review.nonce === nonce && ref.id === await currentReceiptId(nonce);
+          const currentAttempt =
+            signedReview.nonce === nonce &&
+            ref.id === (await currentReceiptId(nonce));
           return { id: ref.id, result, summary, currentAttempt };
         }
         return { id: ref.id, result, summary };

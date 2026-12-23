@@ -780,9 +780,16 @@ test('the encrypted request survives panel close until a separate two-key releas
   assert.equal(local.signatures(), 3);
 });
 
-for (const paired of [false, true])
+for (const [paired, refresh] of [
+  [false, false],
+  [true, false],
+  [true, true],
+])
   test(
-    'Recent transaction follows a concurrent local approval, paired=' + paired,
+    refresh
+      ? 'An open QR receipt follows local approval of the same request'
+      : 'Recent transaction follows a concurrent local approval, paired=' +
+          paired,
     async (t) => {
       const a = await session(t),
         b = await session(t, 1, a.records);
@@ -865,8 +872,64 @@ for (const paired of [false, true])
         },
       });
       t.after(first.close);
-      submit = true;
-      const selected = await click(first, 'Recent transaction');
+      if (refresh) {
+        const waiting = await click(first, 'Recent transaction');
+        const digest = partial.summary.signingHash;
+        assert.equal(waiting.title, 'No receipt yet');
+        assert.equal(
+          waiting.rows.find((row) => row.label === 'Transaction digest').value,
+          digest
+        );
+        const before = { ...s };
+        await click(second, 'Sign and send');
+        const confirmed = { ...s };
+        const hidden = { handoff: true, unavailable: true };
+        assert.deepEqual(
+          await owner.handoffReceipt(false, undefined, bytes(87)),
+          { ...hidden, id: undefined }
+        );
+        assert.deepEqual(await owner.handoffReceipt(false, bytes(88), digest), {
+          ...hidden,
+          id: bytes(88),
+        });
+
+        // The open QR is a read-only view, even when this device can resend
+        // from Recent transaction after a local submission.
+        Object.assign(s, before, {
+          sends: s.sends,
+          accepted: s.accepted,
+          receipt: null,
+        });
+        const pending = await click(first, 'Check again');
+        assert.equal(pending.title, 'No receipt yet');
+        assert.equal(
+          pending.rows.find((row) => row.label === 'Hash').value,
+          s.accepted
+        );
+        assert.deepEqual(
+          pending.actions.map((item) => item.label),
+          ['Check again']
+        );
+        Object.assign(s, confirmed);
+        assert.equal(
+          (await owner.handoffReceipt(false, s.accepted, digest)).result.action,
+          '0x1'
+        );
+        // An unrelated submission must not replace the displayed transaction.
+        const key = 'receipt/' + app.primary.address;
+        await app.save(key, bytes(88));
+        const changed = await click(first, 'Check again');
+        assert.equal(changed.title, 'Receipt unavailable');
+        assert.equal(
+          changed.rows.find((row) => row.label === 'Hash').value,
+          s.accepted
+        );
+        await app.save(key, s.accepted);
+      } else submit = true;
+      const selected = await click(
+        first,
+        refresh ? 'Check again' : 'Recent transaction'
+      );
       assert.equal(s.sends, 1);
       assert.equal(selected.title, 'Transaction confirmed');
       assert.equal(
