@@ -495,8 +495,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     async function currentReceiptId(nonce) {
       return await read(entry('attempt', nonce)) ?? await read('receipt/' + address);
     }
-    async function receipt(submittedId, nonce = state.nonce) {
-      const id = submittedId ?? await currentReceiptId(nonce);
+    async function receipt(id) {
       if (typeof id !== 'string') return;
       const saved = await read(entry('signed', id));
       const { ref, raw, review, summary } = saved;
@@ -559,7 +558,18 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       } finally { check(); }
     }
     async function lookup(submittedId, fromHome = false) {
-      const saved = await receipt(submittedId);
+      // A menu can stay open across a nonce change. Only an explicit hash
+      // should bypass current selection, including on subsequent refreshes.
+      let id = submittedId;
+      if (id == null) {
+        try {
+          id = await currentReceiptId(await base.readNonce(address));
+        } catch {
+          check();
+          return { unavailable: true };
+        }
+      }
+      const saved = await receipt(id);
       if (!saved) return submittedId ? undefined : handoffReceipt(fromHome);
       const { ref, raw, review, summary } = saved;
       try {
@@ -580,7 +590,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
     }
     async function retry(id) {
       const { nonce } = await readState();
-      const saved = await receipt(undefined, nonce);
+      const saved = await receipt(await currentReceiptId(nonce));
       if (!saved || saved.ref.id !== id)
         throw Error('Review the saved Guardian transaction again.');
       const { ref, raw, review } = saved;

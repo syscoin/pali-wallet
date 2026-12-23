@@ -615,6 +615,14 @@ function pairFrameRpc(
   return {
     genesis,
     readAccount,
+    async readNonce(sender) {
+      const { hash, canonical } = await accountBlock();
+      const count = await request('eth_getTransactionCount', [
+        getAddress(sender),
+        { blockHash: hash, requireCanonical: true },
+      ]);
+      return canonical(ethQuantity(count));
+    },
     async checkBlock(hash, timestamp) {
       const { header, canonical } = await accountBlock(hash);
       if (ethQuantity(header.timestamp) !== timestamp)
