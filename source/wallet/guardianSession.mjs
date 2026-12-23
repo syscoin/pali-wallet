@@ -505,7 +505,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
       return saved;
     }
     // Reuse only the state verified for this open account's overview.
-    let overview;
+    let overview, pinnedHandoff;
     async function handoffReceipt(fromHome = false, expectedId) {
       const saved = await read('receipt/' + address);
       if (!saved?.ownerProof) return;
@@ -520,15 +520,23 @@ export async function guardianSession(host, expectedGenesisHash, current) {
         // The sender index can point to a pending or replacement transaction.
         // Recheck the signed bytes, receipt and canonical state on every reopen.
         const found = await request('eth_getTransactionBySenderAndNonce', [address, toQuantity(review.nonce)]);
+        // Sharing the next request replaces this journal entry. Without a mined
+        // result, only a previously matched handoff can supply a pinned hash's details.
+        const marker = packGuardian(saved);
+        if (expectedId) {
+          const id = found?.blockHash ? found.hash :
+            pinnedHandoff?.marker === marker ? pinnedHandoff.id : undefined;
+          if (id !== expectedId) return { handoff: true, id: expectedId, unavailable: true };
+        }
         if (!found?.blockHash) return waiting;
-        if (expectedId && found.hash !== expectedId) return { ...unavailable, id: expectedId };
         const raw = found.raw ?? await request('eth_getRawTransactionByHash', [found.hash]);
         const ref = reference(found.hash, review);
         const tx = recoverSignedFrame(ref, raw, genesis, chainId);
         if (keccak256(dataSlice(tx.frames[0].data, 112)) !== ownerProof) return unavailable;
         matched = { id: ref.id, hash: found.blockHash };
+        pinnedHandoff = { id: ref.id, marker };
         if (fromHome && overview?.id === ref.id && overview.block === found.blockHash &&
-            overview.marker === packGuardian(saved)) {
+            overview.marker === marker) {
           const result = unpackGuardian(overview.verified);
           const { blockHash, blockNumber, transactionIndex } = result.receipt;
           const [network, first, current, header] = await Promise.all([
@@ -547,7 +555,7 @@ export async function guardianSession(host, expectedGenesisHash, current) {
         if (result === null) return waiting;
         if (result.receipt.blockHash !== found.blockHash || !await handoffEffect(request, saved, result))
           return unavailable;
-        overview = { id: ref.id, block: found.blockHash, marker: packGuardian(saved), verified: packGuardian(result) };
+        overview = { id: ref.id, block: found.blockHash, marker, verified: packGuardian(result) };
         return { ...waiting, id: ref.id, result };
       } catch (error) {
         if (matched && error instanceof UnverifiedFrameInclusion &&
