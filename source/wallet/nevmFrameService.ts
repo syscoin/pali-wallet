@@ -97,7 +97,7 @@ function frameReview(
       : []),
   ];
   const { action } = review;
-  const symbol = origin ? 'SYS' : walletSymbol(account.chainId);
+  const symbol = walletSymbol(account.chainId);
   const sys = (amount: bigint) => formatEther(amount) + ' ' + symbol;
   let title: string, description: string, button: string;
   if (action.kind === 'payment' && origin === null) {
@@ -111,10 +111,12 @@ function frameReview(
       row('Amount', sys(action.value))
     );
   } else if (action.kind === 'deposit') {
-    title = 'Deposit SYS to the Bridge';
+    title = 'Deposit ' + symbol + ' to the Bridge';
     description =
-      'The vault locks this SYS for the displayed Syscoin payment address. Confirm the address before you sign. Claiming on Syscoin is a separate step.';
-    button = 'Sign and deposit SYS';
+      'The vault locks this ' +
+      symbol +
+      ' for the displayed Syscoin payment address. Confirm the address before you sign. Claiming on Syscoin is a separate step.';
+    button = 'Sign and deposit ' + symbol;
     rows.push(
       row('P2MR recipient', action.address),
       row('Payment commitment', action.commitment)

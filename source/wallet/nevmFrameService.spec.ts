@@ -82,7 +82,11 @@ const pins = {
   relayCodeHash: keccak256('0x6002'),
 };
 
-function setup(balance = BigInt('100000000000000000000'), pending = '0x0') {
+function setup(
+  balance = BigInt('100000000000000000000'),
+  pending = '0x0',
+  chain = { chainId: network.chainId, genesisHash }
+) {
   const store = new Map<string, string>();
   const journal: NevmHistoryJournal = {
     crypto: webcrypto as unknown as Crypto,
@@ -104,12 +108,12 @@ function setup(balance = BigInt('100000000000000000000'), pending = '0x0') {
   function rpc(method: string, params: any[]) {
     switch (method) {
       case 'eth_chainId':
-        return '0x39';
+        return toQuantity(chain.chainId);
       case 'eth_getFrameStatus':
         return {
           active: true,
-          chainId: '0x39',
-          genesisHash,
+          chainId: toQuantity(chain.chainId),
+          genesisHash: chain.genesisHash,
           blockHash,
           blockNumber: '0x1',
           frameFeeAsset: { kind: 'nativeSys' },
@@ -118,7 +122,7 @@ function setup(balance = BigInt('100000000000000000000'), pending = '0x0') {
         };
       case 'eth_getBlockByNumber':
         return params[0] === '0x0'
-          ? { number: '0x0', hash: genesisHash }
+          ? { number: '0x0', hash: chain.genesisHash }
           : { number: '0x1', hash: blockHash, baseFeePerGas: '0x3b9aca00' };
       case 'eth_getStorageAt':
         return word(params[0] === vault ? 1 : 2);
@@ -665,6 +669,41 @@ function registerBridge() {
     .spyOn(networkPolicy, 'nevmWalletNetwork')
     .mockReturnValue({ pins, url: network.url });
 }
+
+it('labels the deposit and all native fees in tSYS on Tanenbaum', async () => {
+  const testnet = {
+    ...pins,
+    chainId: 5700 as const,
+    genesisHash:
+      '0x5fb22cd4425cea75d2ddaf5fbafb247bb682f407575c599d954b811214c3617c',
+  };
+  const url = 'https://rpc.tanenbaum.io';
+  const registration = { pins: testnet, url };
+  jest.spyOn(networkPolicy, 'nevmFrameNetwork').mockReturnValue(registration);
+  jest.spyOn(networkPolicy, 'nevmWalletNetwork').mockReturnValue(registration);
+  const { options, sent } = setup(undefined, undefined, testnet);
+  options.network = { ...network, chainId: testnet.chainId, url };
+  const share = await openFrameSite(options);
+  const sender = await share.confirm();
+  const review = await openFrameSite({
+    ...options,
+    transaction: { ...options, sender, params: [deposit(sender)] },
+  });
+  const rows = Object.fromEntries(
+    review.view.rows.map(({ label, value }) => [label, value])
+  );
+  expect(rows.Network).toBe('Tanenbaum NEVM · 5700');
+  expect(rows['P2MR recipient']).toMatch(/^tsys1z/);
+  expect(rows['Call value']).toBe('1.0 tSYS');
+  expect(rows['Maximum network fee']).toMatch(/ tSYS$/);
+  expect(rows['Maximum total']).toMatch(/ tSYS$/);
+  expect(rows['Priority fee per gas']).toBe('0.000000001 tSYS');
+  expect(review.view.title).toBe('Deposit tSYS to the Bridge');
+  expect(review.view.button).toBe('Sign and deposit tSYS');
+  expect(review.view.description).toContain('locks this tSYS');
+  review.close();
+  expect(sent).toHaveLength(0);
+});
 
 it('uses the connected Frame address and a live standard transaction approval for a deposit', async () => {
   registerBridge();
