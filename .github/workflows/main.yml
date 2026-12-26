@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: bff9b02f55a77b42db92e3fed2607239454023c3
+          ref: 793b0441872f6bc4f5b86679d69ca57df042516a
           path: .recovery-backend-fixture
           persist-credentials: false
       - name: Install backend fixture dependencies
