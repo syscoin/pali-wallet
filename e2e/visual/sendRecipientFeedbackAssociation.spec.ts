@@ -13,7 +13,10 @@ import {
   isAnsweredImportAbort,
 } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
-import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
+import {
+  createIsolatedVaultFixture,
+  matchesInitialNevmHistory,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -780,22 +783,10 @@ for (const viewport of [
           url.origin === 'https://explorer.tanenbaum.io' &&
           url.pathname === '/api'
         ) {
-          const action = url.searchParams.get('action') || '',
-            pending = action === 'pendingtxlist';
+          const action = url.searchParams.get('action') || '';
           if (
-            ['txlist', 'tokentx', 'pendingtxlist'].includes(action) &&
-            url.searchParams.get('module') === 'account' &&
             url.searchParams.get('address')?.toLowerCase() === owner &&
-            (pending ||
-              (url.searchParams.get('sort') === 'desc' &&
-                url.searchParams.get('page') === '1' &&
-                url.searchParams.get('offset') === '30')) &&
-            exactKeys([
-              'module',
-              'action',
-              'address',
-              ...(pending ? [] : ['sort', 'page', 'offset']),
-            ])
+            matchesInitialNevmHistory(url)
           )
             body = {
               status: '0',

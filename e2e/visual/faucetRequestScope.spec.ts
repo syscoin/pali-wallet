@@ -14,6 +14,7 @@ import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
+  matchesInitialNevmHistory,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -302,23 +303,11 @@ async function runFaucetScope(
         (owner) =>
           owner.toLowerCase() === url.searchParams.get('address')?.toLowerCase()
       );
-      const pending = action === 'pendingtxlist';
-      const expectedKeys = pending
-        ? ['action', 'address', 'module']
-        : ['action', 'address', 'module', 'offset', 'page', 'sort'];
       if (
         route.request().method() !== 'GET' ||
         url.origin !== MAINNET_EXPLORER ||
-        url.pathname !== '/api' ||
-        url.searchParams.get('module') !== 'account' ||
-        !['txlist', 'tokentx', 'pendingtxlist'].includes(action) ||
         !address ||
-        [...url.searchParams.keys()].sort().join(',') !==
-          expectedKeys.join(',') ||
-        (!pending && url.searchParams.get('sort') !== 'desc') ||
-        (!pending &&
-          (url.searchParams.get('page') !== '1' ||
-            url.searchParams.get('offset') !== '30'))
+        !matchesInitialNevmHistory(url)
       ) {
         deniedMainnetExplorer.push(url.href);
         return route.abort('blockedbyclient');

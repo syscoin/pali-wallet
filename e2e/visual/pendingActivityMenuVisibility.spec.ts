@@ -17,7 +17,10 @@ import {
   isAnsweredImportAbort,
 } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
-import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
+import {
+  createIsolatedVaultFixture,
+  matchesInitialNevmHistory,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -634,24 +637,7 @@ for (const viewport of [
         ) {
           const action = url.searchParams.get('action') || '';
           const address = (url.searchParams.get('address') || '').toLowerCase();
-          const pendingAction = action === 'pendingtxlist';
-          const paged = url.searchParams.has('page');
-          if (
-            ['txlist', 'tokentx', 'pendingtxlist'].includes(action) &&
-            owners.includes(address) &&
-            url.searchParams.get('module') === 'account' &&
-            (pendingAction || url.searchParams.get('sort') === 'desc') &&
-            (!paged ||
-              (url.searchParams.get('page') === '1' &&
-                url.searchParams.get('offset') === '30')) &&
-            exactKeys([
-              'module',
-              'action',
-              'address',
-              ...(pendingAction ? [] : ['sort']),
-              ...(paged ? ['page', 'offset'] : []),
-            ])
-          ) {
+          if (owners.includes(address) && matchesInitialNevmHistory(url)) {
             const rows =
               address === owner
                 ? action === 'txlist'

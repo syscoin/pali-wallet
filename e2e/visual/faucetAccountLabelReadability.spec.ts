@@ -18,6 +18,7 @@ import {
   isAnsweredImportAbort,
 } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
+import { matchesInitialNevmHistory } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -1152,26 +1153,9 @@ for (const viewport of [
         )
           body = { syscoin: { usd: 1, ['usd_24h_change']: 0 } };
         if (url.origin + url.pathname === API) {
-          const action = url.searchParams.get('action') || '',
-            pending = action === 'pendingtxlist',
-            paged = url.searchParams.has('page');
+          const action = url.searchParams.get('action') || '';
           const address = (url.searchParams.get('address') || '').toLowerCase();
-          if (
-            ['txlist', 'tokentx', 'pendingtxlist'].includes(action) &&
-            address === ownerLower &&
-            url.searchParams.get('module') === 'account' &&
-            (pending || url.searchParams.get('sort') === 'desc') &&
-            (!paged ||
-              (url.searchParams.get('page') === '1' &&
-                url.searchParams.get('offset') === '30')) &&
-            exactKeys([
-              'module',
-              'action',
-              'address',
-              ...(pending ? [] : ['sort']),
-              ...(paged ? ['page', 'offset'] : []),
-            ])
-          )
+          if (address === ownerLower && matchesInitialNevmHistory(url))
             body = { status: '1', message: 'OK', result: [] };
           if (
             action === 'tokenlist' &&

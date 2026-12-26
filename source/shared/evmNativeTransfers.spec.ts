@@ -62,12 +62,11 @@ it.each([
       chain === 57057 ? null : '1'
     );
     expect(url.searchParams.get('page')).toBe('2');
-    for (const action of ['tokentx', 'pendingtxlist'])
-      expect(
-        buildAccountHistoryUrl(api, owner, action).searchParams.has(
-          'frame_transfers'
-        )
-      ).toBe(false);
+    for (const action of ['tokentx', 'pendingtxlist', 'tokenlist']) {
+      const query = buildAccountHistoryUrl(api, owner, action).searchParams;
+      expect(query.has('frame_transfers')).toBe(false);
+      expect(query.has('frame_candidates')).toBe(false);
+    }
 
     const tx = mapEvmAccountTransaction(frame, chain, owner);
     expect(tx).toMatchObject({

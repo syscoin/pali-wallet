@@ -252,6 +252,11 @@ export function observedHistoryCancellation(
 
 const ETH_EXPLORER =
   'https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api';
+const NEVM_EXPLORERS = [
+  'https://explorer.syscoin.org/api',
+  'https://explorer.tanenbaum.io/api',
+];
+
 // Independent wire expectations for the first explorer poll. Only confirmed
 // feeds are paginated. Routescan does not serve Blockscout's pending feed.
 export function initialAccountReads(endpoint: string, owner: string) {
@@ -262,6 +267,10 @@ export function initialAccountReads(endpoint: string, owner: string) {
     url.searchParams.set('module', 'account');
     url.searchParams.set('action', action);
     url.searchParams.set('address', owner);
+    if (action === 'txlist' && NEVM_EXPLORERS.includes(endpoint)) {
+      url.searchParams.set('frame_transfers', '1');
+      url.searchParams.set('frame_candidates', '1');
+    }
     if (action === 'txlist' || action === 'tokentx') {
       url.searchParams.set('sort', 'desc');
       url.searchParams.set('page', '1');
@@ -269,6 +278,23 @@ export function initialAccountReads(endpoint: string, owner: string) {
     }
     return { action, url };
   });
+}
+
+// The caller checks the owner. Compare the entire query, including duplicate
+// keys, so token and pending feeds cannot pick up the native Frame flags.
+export function matchesInitialNevmHistory(url: URL) {
+  const endpoint = url.origin + url.pathname;
+  const owner = url.searchParams.get('address');
+  if (!owner || !NEVM_EXPLORERS.includes(endpoint)) return false;
+  const query = new URLSearchParams(url.search);
+  query.sort();
+  return initialAccountReads(endpoint, owner).some(
+    ({ action, url: expected }) => {
+      if (action === 'tokenlist') return false;
+      expected.searchParams.sort();
+      return expected.search === '?' + query.toString();
+    }
+  );
 }
 
 export const networkRequestKey = (url: URL) => {

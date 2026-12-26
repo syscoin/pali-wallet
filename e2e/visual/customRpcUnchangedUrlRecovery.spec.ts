@@ -14,6 +14,7 @@ import {
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
+  initialAccountReads,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
@@ -323,13 +324,10 @@ for (const scenario of ['edited-url', 'same-url'] as const) {
       'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
       { syscoin: { usd: 1, ['usd_24h_change']: 0 } }
     );
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', fixture.evmAddresses[0]);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      fixture.evmAddresses[0]
+    )) {
       addAuxiliary(url.href, {
         status: action === 'tokenlist' ? '1' : '0',
         message: action === 'tokenlist' ? 'OK' : 'No transactions found',
