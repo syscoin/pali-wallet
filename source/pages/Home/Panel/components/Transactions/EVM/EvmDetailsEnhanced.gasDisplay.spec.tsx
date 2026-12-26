@@ -34,6 +34,7 @@ afterEach(() => {
 
 import { retryableFetch } from '@sidhujag/sysweb3-network';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { JsonRpcProvider } from 'ethers/providers';
 import React from 'react';
 
 // Replay has separate actual consent tests; isolate unrelated detail decoding here.
@@ -59,6 +60,9 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   KeyringManager: jest.fn(),
   CustomJsonRpcProvider: jest.fn(),
   PsbtUtils: {},
+  wrapTransactionResponse: jest.requireActual(
+    '@sidhujag/sysweb3-keyring/cjs/providers'
+  ).wrapTransactionResponse,
 }));
 jest.mock('@sidhujag/sysweb3-network', () => ({
   ...jest.requireActual('@sidhujag/sysweb3-network'),
@@ -190,20 +194,35 @@ const renderProviderTransaction = async (
           return { status: 'fulfilled', value: '0x1644' };
         })
     ),
-    getTransaction: jest.fn(async () => ({
-      hash,
-      from: ACCOUNT,
-      to: TARGET,
-      value: BigInt('1000000000000000000'),
-      chainId: BigInt(5700),
-      data: '0x',
-      gasPrice,
-      gasLimit: BigInt(21000),
-      maxFeePerGas: maxFee,
-      maxPriorityFeePerGas: priority,
-      nonce: 1,
-      type: 2,
-    })),
+    _wrapTransactionResponse: Reflect.get(
+      JsonRpcProvider.prototype,
+      '_wrapTransactionResponse'
+    ),
+    send: jest.fn(async (method, [requested]) => {
+      if (method !== 'eth_getTransactionByHash' || requested !== hash)
+        throw Error('Unexpected transaction RPC');
+      return {
+        hash,
+        from: ACCOUNT,
+        to: TARGET,
+        value: '0xde0b6b3a7640000',
+        chainId: '0x1644',
+        input: '0x',
+        gasPrice: '0x' + gasPrice.toString(16),
+        gas: '0x5208',
+        maxFeePerGas: '0x' + maxFee.toString(16),
+        maxPriorityFeePerGas: '0x' + priority.toString(16),
+        nonce: '0x1',
+        type: '0x2',
+        blockHash: `0x${'33'.repeat(32)}`,
+        blockNumber: '0x2a',
+        transactionIndex: '0x0',
+        accessList: [],
+        r: '0x1',
+        s: '0x2',
+        v: '0x0',
+      };
+    }),
     getTransactionReceipt: jest.fn(async () => ({
       transactionHash: hash,
       from: ACCOUNT,
@@ -274,13 +293,19 @@ it('shows mined placement with an unknown execution outcome for a historical RPC
   expect(screen.getByTestId('Gas Used').textContent).toBe('21,000');
 });
 
-it.each([true, false])(
-  'shows only the provider-reported Frame fee and payer (present %s)',
-  async (present) => {
-    mockState.vault.activeNetwork.chainId = 5757;
+it.each([
+  [5757, 'zkSYS', ACCOUNT],
+  [5757, null, ACCOUNT],
+  [57, 'SYS', TARGET],
+  [5700, 'TSYS', TARGET],
+  [57, null, TARGET],
+] as const)(
+  'shows only the provider-reported Frame fee and payer on %s (%s)',
+  async (chainId, asset, payer) => {
+    mockState.vault.activeNetwork.chainId = chainId;
     const row = {
       hash: nextHash(),
-      chainId: 5757,
+      chainId,
       from: ACCOUNT,
       to: null,
       type: 6,
@@ -297,8 +322,8 @@ it.each([true, false])(
         status: 'success',
         gasUsed: '4',
         effectiveGasPrice: '2',
-        ...(present && {
-          reportedFrameFee: { units: '9', asset: 'zkSYS', payer: ACCOUNT },
+        ...(asset && {
+          reportedFrameFee: { units: '9', asset, payer },
         }),
       };
     });
@@ -312,10 +337,10 @@ it.each([true, false])(
     );
     await screen.findByTestId('Gas Used');
     expect(screen.queryByTestId('Fees')?.textContent).toBe(
-      present ? '0.000000000000000009 zkSYS' : undefined
+      asset ? '0.000000000000000009 ' + asset : undefined
     );
     expect(screen.queryByTestId('transactions.feePayer')?.textContent).toBe(
-      present ? ACCOUNT : undefined
+      asset ? payer : undefined
     );
     const replaced = {
       ...summary,

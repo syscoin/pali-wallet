@@ -1,4 +1,4 @@
-import { CHAIN_IDS } from './evmNetworks.ts';
+import { isFrameHistoryChain, supportsFrameCandidates } from './evmNetworks.ts';
 import { isTransactionInBlock as isHistoryTransactionInBlock } from './transactionBlockStatus.ts';
 
 // EIP-7708 native transfers use the same event signature as ERC-20 transfers.
@@ -6,13 +6,9 @@ export const NATIVE_TRANSFER_EMITTER =
   '0xfffffffffffffffffffffffffffffffffffffffe';
 
 /** A Frame can have no unique external call target without deploying a contract. */
-export const isZkSysHistoryFrame = (tx?: {
-  chainId?: unknown;
-  type?: unknown;
-}) =>
-  (tx?.chainId === CHAIN_IDS.ZKSYS_MAINNET ||
-    tx?.chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET) &&
-  (tx.type === 6 || tx.type === '6' || tx.type === '0x6');
+export const isEvmHistoryFrame = (tx?: { chainId?: unknown; type?: unknown }) =>
+  isFrameHistoryChain(tx?.chainId) &&
+  (tx?.type === 6 || tx?.type === '6' || tx?.type === '0x6');
 
 export const EVM_ACTIVITY_CURSOR_STALE = 'EVM_ACTIVITY_CURSOR_STALE';
 
@@ -277,7 +273,7 @@ export function isSuccessfulFramePayment<T extends NativePlacement>(
   tx: T
 ): tx is T & { blockHash: string; hash: string } {
   return (
-    isZkSysHistoryFrame(tx) &&
+    isEvmHistoryFrame(tx) &&
     isMinedPlacement(tx) &&
     mapExplorerReceiptStatus(tx).isError === '0'
   );
@@ -326,7 +322,7 @@ export function displacedNativePayment(
       old.blockNumber === previous.blockNumber
     );
   if (
-    !isZkSysHistoryFrame(fresh) ||
+    !isEvmHistoryFrame(fresh) ||
     !isMinedPlacement(fresh) ||
     fresh.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction
   )
@@ -364,7 +360,7 @@ function readFrameTransfers(
   if (
     !Array.isArray(input) ||
     !input.length ||
-    !isZkSysHistoryFrame(tx) ||
+    !isEvmHistoryFrame(tx) ||
     !isMinedPlacement(tx) ||
     mapExplorerReceiptStatus(tx).isError !== (partial ? '1' : '0') ||
     (partial === true && !logs) ||
@@ -488,7 +484,7 @@ export function mapEvmAccountTransaction(
   owner: string
 ) {
   const tx = mapEvmExplorerTransaction(item, chainId);
-  if (item.nativeTransfers && isZkSysHistoryFrame(tx)) {
+  if (item.nativeTransfers && isEvmHistoryFrame(tx)) {
     const nativeTransfers = readFrameTransfers(
       { ...tx, nativeTransfers: item.nativeTransfers },
       owner
@@ -502,7 +498,7 @@ export function mapEvmAccountTransaction(
   }
   // A failed Frame can contain completed transfers. Keep only the lookup
   // scope until the provider confirms the individual execution results.
-  if (chainId === CHAIN_IDS.ZKSYS_MAINNET && item.nativeTransferCandidates) {
+  if (supportsFrameCandidates(chainId) && item.nativeTransferCandidates) {
     const candidates = readFrameTransfers(
       { ...tx, nativeTransfers: item.nativeTransferCandidates },
       owner,
@@ -696,7 +692,7 @@ export function mergeEvmExplorerTransactions<
   const merged = baseRows.map((tx) => {
     const event = byHash.get(String(tx.hash || '').toLowerCase());
     if (!event) return tx;
-    if (isZkSysHistoryFrame(tx as NativePlacement))
+    if (isEvmHistoryFrame(tx as NativePlacement))
       return withFrameToken(
         tx,
         event,
@@ -782,8 +778,8 @@ export function belongsToEvmHistoryAccount(
     getEvmHistoryDirection(tx, owner) !== 'unknown' ||
     (tx.frameCandidateFor === owner.toLowerCase() &&
       (isSuccessfulFramePayment(tx) ||
-        (tx.chainId === CHAIN_IDS.ZKSYS_MAINNET &&
-          isZkSysHistoryFrame(tx) &&
+        (supportsFrameCandidates(tx.chainId) &&
+          isEvmHistoryFrame(tx) &&
           isMinedPlacement(tx) &&
           mapExplorerReceiptStatus(tx).isError === '1'))) ||
     tx.tokenRecipient?.toLowerCase() === owner.toLowerCase() ||
@@ -931,7 +927,7 @@ export const selectEvmHistoryRepresentatives = <
       // Never keep payment effects from a failed inclusion.
       if (
         sameTransaction &&
-        isZkSysHistoryFrame(tx) &&
+        isEvmHistoryFrame(tx) &&
         isMinedPlacement(tx) &&
         existing.blockHash === tx.blockHash &&
         Number(existing.blockNumber) === Number(tx.blockNumber)

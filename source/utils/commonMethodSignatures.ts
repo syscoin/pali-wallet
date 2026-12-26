@@ -1,4 +1,4 @@
-import { isZkSysHistoryFrame } from '../shared/evmHistory';
+import { isEvmHistoryFrame } from '../shared/evmHistory';
 
 // Common ERC-20 method signatures
 export const ERC20_METHOD_SIGNATURES = {
@@ -236,7 +236,7 @@ export const getTransactionTypeLabel = (
   isSent: boolean
 ): string => {
   if (!tx.to) {
-    return isZkSysHistoryFrame(tx) ? 'Frame' : 'Contract Deploy';
+    return isEvmHistoryFrame(tx) ? 'Frame' : 'Contract Deploy';
   }
 
   if (isContractInteraction(tx)) {

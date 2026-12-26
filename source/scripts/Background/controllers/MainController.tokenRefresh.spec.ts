@@ -705,43 +705,48 @@ it('enriches a newly confirmed router history row with one receipt before refres
   expect(balanceOf).toHaveBeenCalledTimes(1);
 });
 
-it('refreshes both local Frame participants from history without requesting a native emitter token balance', async () => {
-  const chainId = 5757;
-  const hash = `0x${'cc'.repeat(32)}`;
-  const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
-  state.vault.activeNetwork.chainId = chainId;
-  state.vault.accounts[type][1] = { address: U };
-  for (const accountId of [0, 1]) {
-    state.vault.accountAssets[type][accountId] = {
-      ethereum: [emitter, T].map((address) => ({ ...asset(address), chainId })),
-      syscoin: [],
-    };
-  }
-  const transfer =
-    '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-  const topic = (address: string) => `0x${'0'.repeat(24)}${address.slice(2)}`;
-  provider.getTransactionReceipt = jest.fn().mockResolvedValue({
-    hash,
-    type: 6,
-    blockNumber: 10,
-    logs: [
-      { address: emitter, topics: [transfer, topic(A), topic(U)] },
-      { address: T, topics: [transfer, topic(T), topic(U)] },
-    ],
-  });
+it.each([5757, 57, 5700])(
+  'refreshes both local Frame participants on %i without requesting a native emitter token balance',
+  async (chainId) => {
+    const hash = `0x${'cc'.repeat(32)}`;
+    const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
+    state.vault.activeNetwork.chainId = chainId;
+    state.vault.accounts[type][1] = { address: U };
+    for (const accountId of [0, 1]) {
+      state.vault.accountAssets[type][accountId] = {
+        ethereum: [emitter, T].map((address) => ({
+          ...asset(address),
+          chainId,
+        })),
+        syscoin: [],
+      };
+    }
+    const transfer =
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const topic = (address: string) => `0x${'0'.repeat(24)}${address.slice(2)}`;
+    provider.getTransactionReceipt = jest.fn().mockResolvedValue({
+      hash,
+      type: 6,
+      blockNumber: 10,
+      logs: [
+        { address: emitter, topics: [transfer, topic(A), topic(U)] },
+        { address: T, topics: [transfer, topic(T), topic(U)] },
+      ],
+    });
 
-  controller.refreshBalancesAfterHistory({ hash, blockNumber: 10 });
-  await jest.advanceTimersByTimeAsync(300);
-  expect(provider.getTransactionReceipt).toHaveBeenCalledTimes(1);
-  expect(provider.getBalance).toHaveBeenCalledTimes(2);
-  expect(provider.getBalance).toHaveBeenCalledWith(A, 11);
-  expect(provider.getBalance).toHaveBeenCalledWith(U, 11);
-  expect(balanceOf).toHaveBeenCalledTimes(1);
-  expect(balanceOf).toHaveBeenCalledWith(U, { blockTag: 11 });
-  expect(state.vault.accountAssets[type][1].ethereum[0].balance).toBe(5);
-  expect(state.vault.accountAssets[type][1].ethereum[1].balance).toBe(9);
-  expect(provider.send).toHaveBeenCalledTimes(1);
-});
+    controller.refreshBalancesAfterHistory({ hash, blockNumber: 10 });
+    await jest.advanceTimersByTimeAsync(300);
+    expect(provider.getTransactionReceipt).toHaveBeenCalledTimes(1);
+    expect(provider.getBalance).toHaveBeenCalledTimes(2);
+    expect(provider.getBalance).toHaveBeenCalledWith(A, 11);
+    expect(provider.getBalance).toHaveBeenCalledWith(U, 11);
+    expect(balanceOf).toHaveBeenCalledTimes(1);
+    expect(balanceOf).toHaveBeenCalledWith(U, { blockTag: 11 });
+    expect(state.vault.accountAssets[type][1].ethereum[0].balance).toBe(5);
+    expect(state.vault.accountAssets[type][1].ethereum[1].balance).toBe(9);
+    expect(provider.send).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('preserves all local AA refresh hints when explorer history confirms the outer transaction', async () => {
   const hash = `0x${'dd'.repeat(32)}`;

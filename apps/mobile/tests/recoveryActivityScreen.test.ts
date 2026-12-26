@@ -481,8 +481,14 @@ test('Activity waits for a ready scope and drops a late result after unmount', a
 });
 
 
+const frameNetworks = [
+  ['zksys', 'SYS', 'zkSYS'],
+  ['syscoin-nevm', 'SYS', 'SYS'],
+  ['syscoin-nevm-testnet', 'TSYS', 'TSYS'],
+] as const;
 for (const partial of [false, true])
-test(`recipient-only Frame list replaces explorer hints and clears stale receipt effects (partial: ${partial})`, async () => {
+for (const [network, symbol, feeAsset] of frameNetworks)
+test(`recipient-only Frame list on ${network} replaces explorer hints and clears stale receipt effects (partial: ${partial})`, async () => {
   const to = '0x' + '22'.repeat(20), caller = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
   const hint = { from: '0x' + '55'.repeat(20), to, value: '1000000000000000001', logIndex: '13' };
   const blockHash = '0x' + 'ab'.repeat(32);
@@ -491,14 +497,14 @@ test(`recipient-only Frame list replaces explorer hints and clears stale receipt
   let reads = 0, release!: () => void, finish!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const retryGate = new Promise<void>(resolve => { finish = resolve; });
-  const { controller, requests } = await indexedHistory(body, undefined, [], 'zksys', {
+  const { controller, requests } = await indexedHistory(body, undefined, [], network, {
     async read() {
       reads++;
       await gate;
       if (reads > 1) { await retryGate; return null; }
       return { hash, from: caller, to: null, status: partial ? 'reverted' : 'confirmed', valueUnits: '0', block: { number: '3', hash: blockHash },
         timestamp: 1700000000000, nonce: '0', feeUnits: null,
-        ...(partial && { partialFrame: true, frameFee: { payer: caller, asset: 'zkSYS' as const, units: '9' } }),
+        ...(partial && { partialFrame: true, frameFee: { payer: caller, asset: feeAsset, units: '9' } }),
         events: [
           { id: hash + ':13', logIndex: '13', contractAddress: null, from, to, amountUnits: '1250000000000000000' },
         ] };
@@ -512,7 +518,7 @@ test(`recipient-only Frame list replaces explorer hints and clears stale receipt
     assert.ok(row);
     const preview = tree().find(node => node.type === 'FlatList')!.props.renderItem({ item: row, index: 0 }).props;
     assert.equal(preview.title, 'Received');
-    assert.match(preview.label, /1\.000000000000000001 SYS/);
+    assert(preview.label.includes(`1.000000000000000001 ${symbol}`));
     assert.equal(reads, 0);
     const pages = requests.length;
     assert.deepEqual(requests.map(url => new URL(url).searchParams)
@@ -521,11 +527,11 @@ test(`recipient-only Frame list replaces explorer hints and clears stale receipt
     assert.equal(controller.getSnapshot().rows[0]?.indexedStatus, undefined);
     release(); await settle();
     const result = detail();
-    assert.equal(result.amount, '+1.25 SYS');
+    assert.equal(result.amount, `+1.25 ${symbol}`);
     assert.equal(result.status, englishI18n.t(partial ? 'send.partiallyReverted' : 'send.confirmed'));
     assert.equal(result.tone, partial ? 'failed' : 'confirmed');
     if (partial) {
-      assert(result.rows.some((r: { value: string }) => r.value === '0.000000000000000009 zkSYS'));
+      assert(result.rows.some((r: { value: string }) => r.value === `0.000000000000000009 ${feeAsset}`));
       assert(result.rows.some((r: { value: string }) => r.value === caller));
       const item = tree().find(n => n.type === 'FlatList')!.props.renderItem({ item: controller.getSnapshot().rows[0], index: 0 });
       assert(item.props.label.includes(englishI18n.t('send.partiallyReverted')));
@@ -544,15 +550,16 @@ test(`recipient-only Frame list replaces explorer hints and clears stale receipt
     assert.equal(retry?.unavailable, true);
     assert.equal(retry?.indexedStatus, undefined);
     assert.equal(retry?.display, undefined);
-    assert.notEqual(detail().amount, '+1.25 SYS');
+    assert.notEqual(detail().amount, `+1.25 ${symbol}`);
     assert.notEqual(detail().status, englishI18n.t('send.partiallyReverted'));
-    assert(!detail().rows.some((r: { value: string }) => r.value === '0.000000000000000009 zkSYS'));
+    assert(!detail().rows.some((r: { value: string }) => r.value === `0.000000000000000009 ${feeAsset}`));
     assert.equal(reads, 2);
     assert.equal(requests.length, pages);
   } finally { release(); finish(); f.dispose(); }
 });
 
-test('failed Frame hints are inspectable without payment claims until this exact placement verifies', async () => {
+for (const [network, symbol, feeAsset] of frameNetworks)
+test(`failed Frame hints are inspectable without payment claims until this exact placement verifies on ${network}`, async () => {
   const owner = '0x' + '22'.repeat(20), payer = '0x' + '33'.repeat(20), from = '0x' + '44'.repeat(20);
   const blockHash = '0x' + 'ab'.repeat(32);
   const body = { hash, blockHash, from: payer, to: '', type: '6', value: '0', blockNumber: '3', confirmations: '4',
@@ -561,9 +568,9 @@ test('failed Frame hints are inspectable without payment claims until this exact
   const credit = { id: hash + ':2', logIndex: '2', from, to: owner, amountUnits: '1250000000000000000', contractAddress: null };
   const receipt: ActivityTransactionObservation = { hash, from: payer, to: null, status: 'reverted', partialFrame: true,
     transactionIndex: 0, block: { number: '3', hash: blockHash }, timestamp: 1700000000000, nonce: '0', valueUnits: '0',
-    feeUnits: null, frameFee: { payer, asset: 'zkSYS', units: '9' }, events: [credit] };
+    feeUnits: null, frameFee: { payer, asset: feeAsset, units: '9' }, events: [credit] };
   let reads = 0, result: ActivityTransactionObservation | null = receipt;
-  const { controller, requests } = await indexedHistory(body, undefined, [], 'zksys', {
+  const { controller, requests } = await indexedHistory(body, undefined, [], network, {
     async read() { reads++; return result; },
   });
   const f = fixture(undefined, false, { controller, externallyConnected: true });
@@ -576,14 +583,15 @@ test('failed Frame hints are inspectable without payment claims until this exact
     assert.equal(row().display, undefined);
     assert.equal(activityRowDirection(row(), owner), 'unknown');
     assert.equal(preview().amount, '');
-    assert.doesNotMatch(preview().label, /Sent|Received|9 SYS/);
+    assert.doesNotMatch(preview().label, /Sent|Received|9 T?SYS/);
     assert.equal(reads, 0);
     assert.deepEqual(requests.map(url => new URL(url).searchParams)
       .filter(q => q.get('frame_candidates') === '1' && q.get('frame_transfers') === '1')
       .map(q => q.get('action')), ['txlist']);
     preview().onPress(); await settle();
     assert.equal(reads, 1);
-    assert.equal(detail().amount, '+1.25 SYS');
+    assert.equal(detail().amount, `+1.25 ${symbol}`);
+    assert(detail().rows.some((r: { value: string }) => r.value === `0.000000000000000009 ${feeAsset}`));
     assert.equal(detail().direction, 'Received');
     assert.equal(detail().status, englishI18n.t('send.partiallyReverted'));
     assert(detail().rows.some((r: { value: string }) => r.value === payer));
@@ -804,7 +812,7 @@ test('common Activity accessibility labels retain localized direction with visib
 });
 
 test('a Frame without a unique target leaves the recipient unavailable in Activity details', async () => {
-  for (const chainId of [5757, 57057, 1]) {
+  for (const chainId of [57, 5700, 5757, 57057, 1]) {
     const indexed = evmHistory.mapEvmExplorerTransaction({ hash, from: '0x' + '22'.repeat(20), to: '', type: '6',
       blockNumber: '123', timeStamp: '1700000000', nonce: '0', isError: '0', value: '0', input: '0x' }, chainId);
     const row = { hash, indexed, indexedStatus: 'confirmed', checking: false, unavailable: false };

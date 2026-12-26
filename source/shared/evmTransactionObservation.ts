@@ -3,7 +3,11 @@ import { getAddress } from 'ethers/address';
 import { matchesFrameReceiptFee } from '../wallet/frameReceiptFee.mjs';
 
 import { MAX_FRAME_RECEIPT_LOGS } from './evmHistory.ts';
-import { findRegisteredEvmNetwork } from './evmNetworks.ts';
+import {
+  findFrameHistoryNetwork,
+  isFrameHistoryChain,
+  isNevmFrameChainId,
+} from './evmNetworks.ts';
 
 export type EvmObservationRequest = Readonly<{
   chainId: string;
@@ -66,8 +70,43 @@ const object = (value: unknown): Record<string, unknown> =>
 
 const hasValue = (value: unknown) => value !== null && value !== undefined;
 
+// Sysgeth emits three zero-valued ECDSA fields for a Frame. Its sender
+// is explicit and the projected outer value can span multiple transfers.
+export function isFrameHistoryBody(
+  raw: Record<string, unknown>,
+  chainId: bigint
+): raw is Record<string, unknown> & { from: string } {
+  try {
+    return (
+      isFrameHistoryChain(Number(chainId)) &&
+      raw.type === '0x6' &&
+      raw.frameProfile === 'eip8141' &&
+      quantity(raw.chainId) === chainId &&
+      typeof raw.from === 'string' &&
+      raw.to === null &&
+      raw.input === '0x' &&
+      typeof raw.raw === 'string' &&
+      /^0x06(?:[0-9a-f]{2})+$/i.test(raw.raw) &&
+      Array.isArray(raw.frames) &&
+      raw.frames.length > 0 &&
+      raw.frames.length <= 64 &&
+      !('signature' in raw) &&
+      !('yParity' in raw) &&
+      (isNevmFrameChainId(Number(chainId))
+        ? typeof raw.sender === 'string' &&
+          getAddress(raw.sender) === getAddress(raw.from) &&
+          raw.r === '0x0' &&
+          raw.s === '0x0' &&
+          raw.v === '0x0'
+        : !('r' in raw || 's' in raw || 'v' in raw))
+    );
+  } catch {
+    return false;
+  }
+}
+
 // A failed Frame envelope can retain logs from successful frames. Accept only
-// their ordered projection, after the caller has identified a zkSYS Frame.
+// their ordered projection, after the caller has identified a Frame.
 export function hasSurvivingFrameLogs(value: unknown): boolean {
   try {
     const receipt = object(value);
@@ -139,7 +178,7 @@ export function hasSurvivingFrameLogs(value: unknown): boolean {
 }
 
 export type ReportedFrameFee = Readonly<{
-  asset: 'SYS' | 'zkSYS';
+  asset: 'SYS' | 'TSYS' | 'zkSYS';
   payer: string;
   units: string;
 }>;
@@ -160,23 +199,30 @@ export function readReportedFrameFee(
   rpcUrl: string,
   baseFee?: bigint
 ): ReportedFrameFee | undefined {
-  if (
-    !Number.isSafeInteger(tx.index) ||
-    tx.index < 0 ||
-    !findRegisteredEvmNetwork({ id: 'zksys', chainId, rpcUrl })
-  )
-    return;
+  const definition = findFrameHistoryNetwork(chainId, rpcUrl);
+  if (!definition || !Number.isSafeInteger(tx.index) || tx.index < 0) return;
+  const nevm = isNevmFrameChainId(definition.network.chainId);
+  if (!nevm && definition.id !== 'zksys') return;
   try {
     const receipt = object(value);
+    if (
+      nevm &&
+      (typeof receipt.payer !== 'string' ||
+        !/^0x[0-9a-f]{40}$/i.test(receipt.payer))
+    )
+      return;
     const payer = getAddress(receipt.payer as string);
+    const sender = getAddress(tx.from);
     const paid = quantity(receipt.frameFeePaid);
     const gas = quantity(receipt.gasUsed);
     if (
-      (hasValue(receipt.type) && quantity(receipt.type) !== BigInt(6)) ||
+      (nevm
+        ? receipt.type !== '0x6'
+        : hasValue(receipt.type) && quantity(receipt.type) !== BigInt(6)) ||
       hash(receipt.transactionHash) !== hash(tx.hash) ||
       quantity(receipt.transactionIndex) !== BigInt(tx.index) ||
-      payer !== getAddress(tx.from) ||
-      payer !== getAddress(receipt.from as string) ||
+      sender !== getAddress(receipt.from as string) ||
+      (!nevm && payer !== sender) ||
       !/^(0|[1-9][0-9]{0,77})$/.test(tx.maxTotalFee) ||
       !matchesFrameReceiptFee({
         paid,
@@ -201,8 +247,13 @@ export function readReportedFrameFee(
     const fields = Object.keys(asset).length;
     const units = paid.toString();
     if (asset.kind === 'nativeSys' && fields === 1)
-      return { units, asset: 'SYS', payer };
+      return {
+        units,
+        asset: definition.network.currency === 'tsys' ? 'TSYS' : 'SYS',
+        payer,
+      };
     if (
+      !nevm &&
       asset.kind === 'prepaidZkSys' &&
       fields === 2 &&
       getAddress(asset.tank as string).toLowerCase() ===

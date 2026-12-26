@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isZkSysHistoryFrame } from '../../../source/shared/evmHistory.ts';
+import { isEvmHistoryFrame } from '../../../source/shared/evmHistory.ts';
 import { buildAccountHistoryUrl } from '../../../source/shared/evmExplorer.ts';
 import { ActivityExplorerReader, decodeActivityPage, ACTIVITY_PAGE_SIZE } from '../src/activity/explorerReader.ts';
 import { createActivityScope } from '../src/activity/types.ts';
@@ -30,16 +30,16 @@ test('no unique destination on zkSYS does not turn a Frame into a deployment', (
   assert.ok(candidate);
   assert.equal(candidate.indexed.to, '');
   assert.equal(candidate.indexed.type, 6);
-  assert.ok(isZkSysHistoryFrame(candidate.indexed));
-  assert.ok(isZkSysHistoryFrame({ ...candidate.indexed, chainId: 57057 }));
-  assert.ok(!isZkSysHistoryFrame({ ...candidate.indexed, chainId: 1 }));
+  assert.ok(isEvmHistoryFrame(candidate.indexed));
+  assert.ok(isEvmHistoryFrame({ ...candidate.indexed, chainId: 57057 }));
+  assert.ok(!isEvmHistoryFrame({ ...candidate.indexed, chainId: 1 }));
 });
 
 test('recipient-only Frame history accepts blank or null targets only on confirmed transaction pages', () => {
   const move = { from: OTHER, to: OWNER, value: '1000000000000000001', logIndex: '13' };
   for (const to of ['', null]) {
     const tx = row({ to, blockHash: hash(3), type: '6', isError: '0', txreceipt_status: '1', value: '0', nativeTransfers: [move] });
-    for (const chain of [5757, 57057]) {
+    for (const chain of [57, 5700, 5757, 57057]) {
       const [item] = decodeActivityPage(envelope([tx]), 'txlist', OWNER, chain);
       assert.equal(item?.indexed.to, to);
       assert.equal(item?.indexed.value, '0');

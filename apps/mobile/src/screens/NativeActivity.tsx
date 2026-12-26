@@ -23,7 +23,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Button, Card, colors, Header, IconButton, Notice, SegmentedControl, styles, Text } from '../ui';
 import { formatBaseUnits } from '../core/amounts';
 import { formatTokenUnits } from '../../../../source/shared/erc20';
-import { EVM_TRANSACTION_HISTORY_SOURCE, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory';
+import { EVM_TRANSACTION_HISTORY_SOURCE, isEvmHistoryFrame } from '../../../../source/shared/evmHistory';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
 import { activityRowDirection as direction, frameTokenSide, matchesActivityView, singleNativeTransfer, zeroOnlyActivity as zeroOnly } from '../activity/activityFiltering';
 import { compactActivityAmountLabel } from '../activity/activityAmountLabel';
@@ -528,7 +528,7 @@ function NativeActivityContent({
   const retained = chosen?.retainedObservation;
   const chosenRecipient = chosen && recipient(chosen);
   const recipientLabel = chosenRecipient ?? (
-    !isZkSysHistoryFrame(chosen?.indexed) &&
+    !isEvmHistoryFrame(chosen?.indexed) &&
     (chosen?.indexed?.to === null || chosen?.indexed?.to === '' || chosen?.local?.recipient === null)
       ? t('transactions.replay.creation')
       : t('mobile.activityViews.nativeActivity.notAvailable')

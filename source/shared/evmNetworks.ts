@@ -263,6 +263,27 @@ export function findRegisteredEvmNetwork({
   );
 }
 
+// History capabilities are independent of wallet signing and activation policy.
+export const isNevmFrameChainId = (chainId: unknown) =>
+  chainId === CHAIN_IDS.SYSCOIN_MAINNET ||
+  chainId === CHAIN_IDS.SYSCOIN_NEVM_TESTNET;
+
+export const supportsFrameCandidates = (chainId: unknown) =>
+  isNevmFrameChainId(chainId) || chainId === CHAIN_IDS.ZKSYS_MAINNET;
+
+export const isFrameHistoryChain = (chainId: unknown) =>
+  supportsFrameCandidates(chainId) ||
+  chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET;
+
+export function findFrameHistoryNetwork(chainId: string, rpcUrl: string) {
+  return EVM_NETWORK_DEFINITIONS.find(
+    ({ network }) =>
+      isFrameHistoryChain(network.chainId) &&
+      String(network.chainId) === chainId &&
+      network.url === rpcUrl
+  );
+}
+
 /** Extension callers retain their existing mutable registration object shape. */
 export function createExtensionEvmNetworks() {
   return Object.fromEntries(

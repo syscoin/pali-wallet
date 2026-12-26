@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { NATIVE_TRANSFER_EMITTER } from '../../../source/shared/evmHistory.ts';
 import { ActivityReceiptReader } from '../src/activity/receiptReader.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { formatBaseUnits } from '../src/core/amounts.ts';
@@ -606,6 +607,55 @@ const frameReceipt = { transactionIndex: '0x0', type: '0x6', to: null, payer: OW
   frameFeePaid: '0x9', gasUsed: '0x4', effectiveGasPrice: '0x2',
   frameFeeAsset: { kind: 'prepaidZkSys', tank: '0xb49943ea232624dd4aa63e18186076c6c99a68ef' } };
 const frameHeader = { number: '0x50', hash: BLOCK, gasLimit: '0x1c9c380', transactions: [HASH] };
+
+for (const [networkId, asset] of [['syscoin-nevm', 'SYS'], ['syscoin-nevm-testnet', 'TSYS']] as const)
+test(`NEVM log-only recipients see surviving payments and the actual payer's capped ${asset} fee`, async () => {
+  const network = getNativeNetwork(networkId);
+  const sender = OWNER, payer = TOKEN;
+  const body = { ...frameBody, chainId: `0x${BigInt(network.chainId).toString(16)}`, sender,
+    r: '0x0', s: '0x0', v: '0x0', input: '0x', raw: '0x06abcd', frames: [{}, {}],
+    gas: '0x5', maxTotalFee: '0xb', maxPriorityFeePerGas: '0x4' };
+  const event = log({ transactionIndex: '0x0', address: NATIVE_TRANSFER_EMITTER,
+    topics: [TRANSFER, topic(sender), topic(OTHER)] });
+  const success = { status: '0x1', logs: [event] }, failure = { status: '0x0', logs: [] };
+  const included = { ...frameReceipt, payer, frameFeeAsset: { kind: 'nativeSys' }, gasUsed: '0x3',
+    frameFeePaid: '0xb', logs: [event], frameReceipts: [success, { status: '0x1', logs: [] }] };
+  const partial = { status: '0x0', frameReceipts: [success, failure] };
+  const read = (fields = {}, transaction = {}, header = {}) => fixture(call =>
+    call.method === 'eth_getTransactionByHash' ? tx({ ...body, ...transaction }) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ ...included, ...fields }) :
+    call.method === 'eth_getBlockByNumber' ? { ...frameHeader, baseFeePerGas: '0x1', ...header } : undefined,
+    undefined, network).reader.read(HASH, OTHER, signal(), () => undefined, network);
+  for (const fields of [{}, partial]) {
+    const detail = await read(fields);
+    assert.equal(detail?.status, fields === partial ? 'reverted' : 'confirmed');
+    assert.equal(detail?.partialFrame, fields === partial ? true : undefined);
+    assert.equal(detail?.transactionIndex, 0);
+    assert.deepEqual(detail?.events, [{ id: HASH + ':3', logIndex: '3', contractAddress: null,
+      from: sender, to: OTHER, amountUnits: '43981' }]);
+    assert.deepEqual(detail?.frameFee, { asset, payer, units: '11' });
+    assert.equal(detail?.feeUnits, null);
+  }
+  for (const fields of [{ frameFeeAsset: frameReceipt.frameFeeAsset }, { frameFeePaid: '0x6' }, { payer: null }]) {
+    const detail = await read(fields);
+    assert.equal(detail?.events[0]?.contractAddress, null);
+    assert.equal(detail?.frameFee, undefined);
+    assert.equal(detail?.feeUnits, null);
+  }
+  for (const badBody of [{ chainId: '0x1' }, { sender: OTHER }, { type: '0x2' }, { frameProfile: undefined }])
+    await assert.rejects(read(partial, badBody), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(read({ ...partial, type: undefined }), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(read({ ...partial, frameReceipts: [failure, failure] }), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(read(partial, {}, { transactions: [BLOCK] }), { code: 'CONTEXT_CHANGED' });
+
+  const ordinary = fixture(call => call.method === 'eth_getTransactionByHash' ? tx({ type: '0x2' }) :
+    call.method === 'eth_getTransactionReceipt' ? receipt({ type: '0x2', logs: [log()] }) : undefined,
+    undefined, network);
+  const detail = await ordinary.reader.read(HASH, OTHER, signal(), () => undefined, network);
+  assert.equal(detail?.events[0]?.contractAddress, TOKEN);
+  assert.equal(detail?.feeUnits, '210000');
+  assert.equal(detail?.frameFee, undefined);
+});
 
 test('a capped Frame shows the exact paid amount even when GASPRICE is lower than the average', async () => {
   const network = getNativeNetwork('zksys');

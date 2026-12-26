@@ -17,8 +17,11 @@ import {
   markEvmHistoryOrphaned,
   selectEvmHistoryRepresentatives,
 } from '../../../../shared/evmHistory';
-import { CHAIN_IDS } from '../../../../shared/evmNetworks';
-import { readEvmRpcQuantity } from '../../../../shared/evmTransactionObservation';
+import { isFrameHistoryChain } from '../../../../shared/evmNetworks';
+import {
+  isFrameHistoryBody,
+  readEvmRpcQuantity,
+} from '../../../../shared/evmTransactionObservation';
 import { isTransactionInBlock } from '../../../../shared/transactionBlockStatus';
 import store from 'state/store';
 import { TransactionsType } from 'state/vault/types';
@@ -68,27 +71,12 @@ function isTypeFour(transaction: { type?: unknown }) {
   return transaction.type === 4 || transaction.type === '0x4';
 }
 
-const isFrameChain = (id: bigint) =>
-  id === BigInt(CHAIN_IDS.ZKSYS_MAINNET) ||
-  id === BigInt(CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET);
-
 // The outer Frame has no ECDSA signature or single call target. Ethers
 // requires r/s/v, so project only display fields, never a signable object.
 function frameHistory(raw: Record<string, unknown>, chainId: bigint) {
   const pending = raw.blockHash === null;
   if (
-    raw.type !== '0x6' ||
-    raw.frameProfile !== 'eip8141' ||
-    readEvmRpcQuantity(raw.chainId) !== chainId ||
-    typeof raw.from !== 'string' ||
-    raw.to !== null ||
-    raw.input !== '0x' ||
-    typeof raw.raw !== 'string' ||
-    !/^0x06(?:[0-9a-f]{2})+$/i.test(raw.raw) ||
-    !Array.isArray(raw.frames) ||
-    !raw.frames.length ||
-    raw.frames.length > 64 ||
-    ['signature', 'r', 's', 'v', 'yParity'].some((field) => field in raw) ||
+    !isFrameHistoryBody(raw, chainId) ||
     (pending && (raw.blockNumber !== null || raw.transactionIndex !== null))
   )
     throw new Error('Invalid Frame transaction');
@@ -124,7 +112,7 @@ function formatHistoryTransaction(
 ) {
   const raw = transaction as { authorizationList?: unknown; type?: unknown };
   if (
-    isFrameChain(chainId) &&
+    isFrameHistoryChain(Number(chainId)) &&
     (Number(raw.type) === 6 || 'frameProfile' in raw)
   )
     return frameHistory(raw, chainId);
@@ -147,7 +135,8 @@ export async function getHistoryTransaction(
 ) {
   let raw;
   try {
-    if (!isFrameChain(chainId)) return await provider.getTransaction(hash);
+    if (!isFrameHistoryChain(Number(chainId)))
+      return await provider.getTransaction(hash);
     // Inspect the type before ethers parses the signature, without a second read.
     raw = await provider.send('eth_getTransactionByHash', [hash]);
     assertCurrent();

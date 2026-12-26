@@ -769,9 +769,13 @@ it.each([
   'pending',
   'failed',
   'unavailable',
+  'nevm-incoming',
+  'nevm-candidate',
 ])(
   'Frame native payment via %s keeps one original envelope',
-  async (source) => {
+  async (scenario) => {
+    const nevm = scenario.startsWith('nevm-');
+    const source = scenario.replace(/^nevm-/, '');
     const paged = [
       'outgoing',
       'mixed',
@@ -779,11 +783,12 @@ it.each([
       'pending',
       'failed',
     ].includes(source);
-    const chainId = paged ? 57057 : 5757;
-    const apiUrl = paged
-      ? 'https://explorer-zk.tanenbaum.io/api'
-      : 'https://explorer-zk.syscoin.org/api';
-    const symbol = paged ? 'TSYS' : 'SYS';
+    const testnet = paged || scenario === 'nevm-candidate';
+    const chainId = nevm ? (testnet ? 5700 : 57) : paged ? 57057 : 5757;
+    const hostname = testnet ? 'tanenbaum.io' : 'syscoin.org';
+    const apiUrl =
+      'https://explorer' + (nevm ? '' : '-zk') + '.' + hostname + '/api';
+    const symbol = testnet ? 'TSYS' : 'SYS';
     Object.assign(mockState.vault.activeNetwork, {
       chainId,
       currency: symbol.toLowerCase(),
@@ -870,6 +875,9 @@ it.each([
       const base = url.searchParams.get('action') === 'txlist';
       expect(url.origin + url.pathname).toBe(apiUrl);
       expect(url.searchParams.get('frame_transfers')).toBe(base ? '1' : null);
+      expect(url.searchParams.get('frame_candidates')).toBe(
+        base && chainId !== 57057 ? '1' : null
+      );
       const result = base ? (tokenOnly ? [] : [wire]) : token ? [event] : [];
       return {
         ok: true,

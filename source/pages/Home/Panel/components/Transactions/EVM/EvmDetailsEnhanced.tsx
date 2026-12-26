@@ -4,7 +4,7 @@ import { shallowEqual, useSelector } from 'react-redux';
 
 import {
   getEvmFrameTransfers,
-  isZkSysHistoryFrame,
+  isEvmHistoryFrame,
 } from '../../../../../../shared/evmHistory';
 import {
   type EvmTransactionDisplayInfo,
@@ -158,7 +158,7 @@ const mergeTransactionDetails = (
   if (
     fromProvider &&
     enhanced &&
-    isZkSysHistoryFrame(merged) &&
+    isEvmHistoryFrame(merged) &&
     !preferSummaryStatus
   ) {
     for (const field of [...BLOCK_FIELDS, ...STATUS_FIELDS, 'logs'])
@@ -289,7 +289,7 @@ export const EvmTransactionDetailsEnhanced = ({
     tx?.hash?.toLowerCase() === normalizedHash && matchesChain(tx)
       ? tx
       : undefined;
-  const frameLookup = isZkSysHistoryFrame(matchingTx);
+  const frameLookup = isEvmHistoryFrame(matchingTx);
   const matchesHash = (data: any) =>
     typeof data?.hash === 'string' &&
     data.hash.toLowerCase() === normalizedHash &&
@@ -437,7 +437,7 @@ export const EvmTransactionDetailsEnhanced = ({
     const input = String(
       mergedTransaction.input || mergedTransaction.data || ''
     );
-    if (isZkSysHistoryFrame(mergedTransaction)) {
+    if (isEvmHistoryFrame(mergedTransaction)) {
       // An indexed hint is enough for the list. Never reinstate it over
       // a missing or contradicted receipt on the review screen.
       const placed =
@@ -783,7 +783,7 @@ export const EvmTransactionDetailsEnhanced = ({
         if (!isCurrent()) return;
         if (
           !usableLookup(enhancedData) ||
-          isZkSysHistoryFrame({ chainId, type: enhancedData?.type }) ||
+          isEvmHistoryFrame({ chainId, type: enhancedData?.type }) ||
           isEntryPointBundle(enhancedData, entryPoint)
         ) {
           enhancedData = await controllerEmitter(

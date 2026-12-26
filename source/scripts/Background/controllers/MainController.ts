@@ -107,7 +107,10 @@ import {
   markEvmSmartOutcome,
   needsVisibleEvmPlacementCheck,
 } from '../../../shared/evmHistory';
-import { findRegisteredEvmNetwork } from '../../../shared/evmNetworks';
+import {
+  findFrameHistoryNetwork,
+  isNevmFrameChainId,
+} from '../../../shared/evmNetworks';
 import {
   readFreshEvmState,
   verifyEvmCanonicalBlock,
@@ -16435,17 +16438,19 @@ class MainController {
           reportUnavailable === true &&
           tx.type === 6 &&
           provider._getConnection().url === url &&
-          findRegisteredEvmNetwork({
-            id: Number(chainId) === 5757 ? 'zksys' : 'zksys-testnet',
-            chainId: String(chainId),
-            rpcUrl: url,
-          })
+          findFrameHistoryNetwork(String(chainId), url)
         ) {
           // Ethers drops Frame settlement fields. Normalize the same response
           // so status and log indices retain their usual provider semantics.
           rawFrameReceipt = await provider.send('eth_getTransactionReceipt', [
             hash,
           ]);
+          if (
+            rawFrameReceipt &&
+            isNevmFrameChainId(Number(chainId)) &&
+            rawFrameReceipt.type !== '0x6'
+          )
+            throw new Error('Unexpected NEVM Frame receipt type');
           if (rawFrameReceipt)
             receipt = provider._wrapTransactionReceipt(
               {

@@ -1,7 +1,8 @@
 import { JsonRpcReadClient, RpcReadCapabilities } from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
 import { getAddress } from 'ethers/address';
-import { EVM_TRANSFER_TOPIC, MAX_FRAME_RECEIPT_LOGS, NATIVE_TRANSFER_EMITTER, isZkSysHistoryFrame } from '../../../../source/shared/evmHistory.ts';
-import { hasSurvivingFrameLogs, observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, readReportedFrameFee, type EvmObservationRequest, type EvmTransactionObservation, type ReportedFrameFee } from '../../../../source/shared/evmTransactionObservation.ts';
+import { isNevmFrameChainId } from '../../../../source/shared/evmNetworks.ts';
+import { EVM_TRANSFER_TOPIC, MAX_FRAME_RECEIPT_LOGS, NATIVE_TRANSFER_EMITTER, isEvmHistoryFrame } from '../../../../source/shared/evmHistory.ts';
+import { hasSurvivingFrameLogs, isFrameHistoryBody, observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, readReportedFrameFee, type EvmObservationRequest, type EvmTransactionObservation, type ReportedFrameFee } from '../../../../source/shared/evmTransactionObservation.ts';
 import { boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
 import { createBoundedRpcFetch } from '../custody/boundedRpcFetch.ts';
 import { snapshotNativeNetwork, type NativeNetworkRegistration } from '../custody/networkContext.ts';
@@ -220,10 +221,14 @@ function readReceipt(
     catch { return fail('INVALID_RESPONSE'); }
   }
   if (status !== null && status !== 0n && status !== 1n) return fail('INVALID_RESPONSE');
-  const transactionFrame = isZkSysHistoryFrame({ chainId: Number(chainId), type: body.type });
+  const transactionFrame = isEvmHistoryFrame({ chainId: Number(chainId), type: body.type });
   const frame = raw.type === undefined || raw.type === null
     ? transactionFrame
-    : isZkSysHistoryFrame({ chainId: Number(chainId), type: raw.type });
+    : isEvmHistoryFrame({ chainId: Number(chainId), type: raw.type });
+  // The native emitter alone does not identify a Frame on NEVM.
+  if (isNevmFrameChainId(Number(chainId)) && (transactionFrame || frame) &&
+      (raw.type !== '0x6' || !isFrameHistoryBody(body, BigInt(chainId))))
+    return fail('INVALID_RESPONSE');
   const limit = frame && transactionFrame ? MAX_FRAME_RECEIPT_LOGS : MAX_LOGS;
   if (!Array.isArray(raw.logs) || raw.logs.length > limit)
     return fail('INVALID_RESPONSE');
@@ -337,11 +342,11 @@ function includedDetails(
   const placement = { transactionIndex: index, ...(partialFrame && { partialFrame: true }) };
   const raw = object(body);
   const status = object(receipt).status;
-  if (network.chainId !== '5757' || raw.type !== '0x6' || raw.frameProfile !== 'eip8141' ||
+  if (raw.type !== '0x6' || raw.frameProfile !== 'eip8141' ||
       (status !== '0x0' && status !== '0x1'))
     return placement;
   try {
-    if (quantity(raw.chainId) !== 5757n) return placement;
+    if (quantity(raw.chainId) !== BigInt(network.chainId)) return placement;
     const frameFee = readReportedFrameFee(receipt, {
       from: tx.from, maxTotalFee: quantity(raw.maxTotalFee).toString(), index, hash: tx.hash,
       gasLimit: raw.gas == null ? undefined : quantity(raw.gas),

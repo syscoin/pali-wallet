@@ -2,7 +2,7 @@ import { formatErc20Balance } from '../../../../shared/erc20';
 import {
   EVM_TRANSFER_TOPIC,
   NATIVE_TRANSFER_EMITTER,
-  isZkSysHistoryFrame,
+  isEvmHistoryFrame,
 } from '../../../../shared/evmHistory';
 import { ITokenEthProps } from 'types/tokens';
 import { Contract, id } from 'utils/ethersV6Compat';
@@ -158,7 +158,7 @@ export const receiptBalanceTargets = (
   tx: any,
   chainId = Number(tx.chainId)
 ) => {
-  const frame = isZkSysHistoryFrame({
+  const frame = isEvmHistoryFrame({
     chainId,
     type: tx.receipt?.type || tx.type,
   });
@@ -177,7 +177,8 @@ export const receiptBalanceTargets = (
   }
   add(owners, tx.smartAccountExecutionFrom);
   add(owners, tx.tokenRecipient);
-  add(native, tx.from); // the actual outer EOA gas payer, also on failed receipts
+  add(native, tx.from); // refresh the sender even on a failed receipt
+  if (frame) add(native, tx.reportedFrameFee?.payer);
   add(native, tx.smartAccountExecutionFrom); // inner value and account-paid fees
   try {
     if (BigInt(tx.value || 0) > BigInt(0) && !tx.contractAddress)

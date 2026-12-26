@@ -18,11 +18,12 @@ import {
   activityCandidateSummary,
 } from './types.ts';
 import type { ActivityHistorySnapshot } from './historyStore.ts';
+import { supportsFrameCandidates } from '../../../../source/shared/evmNetworks.ts';
 import {
   EVM_ACTIVITY_CURSOR_STALE,
   EVM_TRANSACTION_HISTORY_SOURCE,
   isSuccessfulFramePayment,
-  isZkSysHistoryFrame,
+  isEvmHistoryFrame,
   parseEvmInteger,
   selectEvmHistoryRepresentatives,
   mergeEvmExplorerTransactions,
@@ -189,13 +190,13 @@ type RetainedObservationWork = {
   retry?: ReturnType<typeof setTimeout>;
 };
 const isIndexedFramePayment = (row?: IndexedActivityTransaction) =>
-  isZkSysHistoryFrame(row) && Boolean(row?.nativeTransfers?.length || row?.tokenTransfer);
+  isEvmHistoryFrame(row) && Boolean(row?.nativeTransfers?.length || row?.tokenTransfer);
 function matchesFrameCandidate(hint: IndexedActivityTransaction, receipt: ActivityTransactionObservation, scope: EvmActivityReadScope | null) {
   const owner = hint.frameCandidateFor;
   if (!scope || scope.network.chainId !== String(hint.chainId) || owner !== scope.address.toLowerCase()) return false;
   const matchesStatus = isSuccessfulFramePayment(hint)
     ? receipt.status === 'confirmed'
-    : scope.network.chainId === '5757' && receipt.status === 'reverted' && receipt.partialFrame;
+    : supportsFrameCandidates(Number(scope.network.chainId)) && receipt.status === 'reverted' && receipt.partialFrame;
   return matchesStatus && receipt.transactionIndex !== undefined &&
     receipt.hash === hint.hash.toLowerCase() && receipt.from.toLowerCase() === hint.from.toLowerCase() &&
     receipt.block?.hash === hint.blockHash?.toLowerCase() && receipt.block?.number === String(hint.blockNumber) &&

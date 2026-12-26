@@ -276,7 +276,7 @@ describe('explorer token-event representative identity', () => {
 });
 
 describe('activity visible only via a Frame receipt', () => {
-  it.each([5757, 57057])(
+  it.each([5757, 57057, 57, 5700])(
     'retires only the explicitly displaced receipt on %i',
     (chainId) => {
       const type = KeyringAccountType.HDAccount;

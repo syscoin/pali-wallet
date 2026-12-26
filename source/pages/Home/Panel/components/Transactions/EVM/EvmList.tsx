@@ -15,7 +15,7 @@ import {
   type EvmNativeTransfer,
   getEvmHistoryDirection,
   isSuccessfulFramePayment,
-  isZkSysHistoryFrame,
+  isEvmHistoryFrame,
   mergeEvmExplorerTransactions,
 } from '../../../../../../shared/evmHistory';
 import {
@@ -211,7 +211,7 @@ const EvmTransactionItem = React.memo(
         : undefined;
     // Load More rows can bypass the vault. The fee payer may be the recipient.
     const txDirection =
-      currentAddress && isZkSysHistoryFrame(tx)
+      currentAddress && isEvmHistoryFrame(tx)
         ? getEvmHistoryDirection(tx, currentAddress)
         : (displayTx as any)?.direction;
     const isTxSent =
@@ -542,7 +542,7 @@ const EvmTransactionItem = React.memo(
     const candidate =
       currentAddress &&
       tx.frameCandidateFor === currentAddress &&
-      isZkSysHistoryFrame(tx);
+      isEvmHistoryFrame(tx);
     if (isFailed || candidate) {
       return (
         <div

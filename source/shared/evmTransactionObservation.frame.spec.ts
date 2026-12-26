@@ -72,6 +72,40 @@ it('uses the signed budget and included base fee for a capped Frame', () => {
   ).toBeUndefined();
 });
 
+it.each([
+  ['57', 'https://rpc.syscoin.org', 'SYS'],
+  ['5700', 'https://rpc.tanenbaum.io', 'TSYS'],
+] as const)(
+  'binds a native-only receipt on %s to the sender, actual payer and network',
+  (chainId, rpcUrl, asset) => {
+    const payer = '0x' + '22'.repeat(20);
+    const receipt = { ...raw, payer, frameFeeAsset: { kind: 'nativeSys' } };
+    const read = (changes: Record<string, unknown>) =>
+      readReportedFrameFee({ ...receipt, ...changes }, tx, chainId, rpcUrl);
+    expect(read({})).toEqual({ payer, units: '9', asset });
+    expect(readEvmReceiptFeeUnits(receipt, chainId)).toBeNull();
+    expect(readReportedFrameFee(receipt, tx, chainId, url)).toBeUndefined();
+    expect(
+      readReportedFrameFee(receipt, tx, chainId, rpcUrl + '/proxy')
+    ).toBeUndefined();
+    for (const change of [
+      { type: undefined },
+      { type: '0x2' },
+      { from: payer },
+      { payer: undefined },
+      { payer: '0x12' },
+      { payer: payer.slice(2) },
+      { frameFeeAsset: raw.frameFeeAsset },
+      { frameFeeAsset: { kind: 'nativeSys', tank: payer } },
+      { frameFeePaid: '0xa' },
+      { transactionIndex: '0x1' },
+      { transactionHash: '0x' + '12'.repeat(32) },
+    ])
+      expect(read(change)).toBeUndefined();
+    expect(fee({ payer })).toBeUndefined();
+  }
+);
+
 it('reports no fee for a different endpoint, network, position or charge', () => {
   expect(
     readReportedFrameFee(raw, tx, '5757', 'https://rpc.invalid')

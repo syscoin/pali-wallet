@@ -294,6 +294,8 @@ function frameFixture(
     maxPriorityFeePerGas: '0x0',
     maxTotalFee: '0xa410',
   });
+  if (chain === 57 || chain === 5700)
+    Object.assign(f.raw, { sender: FROM, r: '0x0', s: '0x0', v: '0x0' });
   f.setReceipt({
     to: null,
     logs: [
@@ -314,9 +316,16 @@ function frameFixture(
   return f;
 }
 
-test.each([true, false])(
-  'a partial Frame requires a matching canonical slot (%s)',
-  async (included) => {
+test.each([
+  [5757, 'https://rpc-zk.syscoin.org', true],
+  [5757, 'https://rpc-zk.syscoin.org', false],
+  [57, 'https://rpc.syscoin.org', true],
+  [5700, 'https://rpc.tanenbaum.io', true],
+  [57, 'https://rpc.syscoin.org', false],
+  [5700, 'https://rpc.tanenbaum.io', false],
+] as const)(
+  'a partial Frame requires a matching canonical slot on %i (%s, %s)',
+  async (chain, url, included) => {
     const log = {
       address: FROM,
       topics: [],
@@ -328,7 +337,7 @@ test.each([true, false])(
       blockNumber: '0x2a',
       removed: false,
     };
-    const f = frameFixture(5757, 'https://rpc-zk.syscoin.org', {
+    const f = frameFixture(chain, url, {
       status: '0x0',
       logs: [log],
       frameReceipts: [
@@ -422,8 +431,8 @@ test('Frame Activity uses the inclusion base fee without a second receipt reques
   }
 });
 
-test.each([5757, 57057])(
-  'Frame detail and block history on %i do not require ECDSA fields',
+test.each([57, 5700, 5757, 57057])(
+  'Frame detail and block history on %i do not construct an ECDSA signature',
   async (chain) => {
     const f = frameFixture(chain);
     try {
@@ -507,7 +516,7 @@ test('pending Frame keeps its null placement without a forged signature', async 
     f.provider.destroy();
   }
 });
-test('non-zkSYS lookups leave unsigned transactions to ethers', async () => {
+test('other network lookups leave unsigned transactions to ethers', async () => {
   const f = frameFixture(1);
   try {
     await expect(
@@ -557,19 +566,92 @@ test('a Frame cannot move to a different block during a raw scan', async () => {
     f.provider.destroy();
   }
 });
-test('zkSYS ordinary transactions keep ethers signatures and the optional type-four fallback in one read each', async () => {
-  const f = fixture('0x167d', '0x1b', 'owner', 5757);
-  const read = () =>
-    getHistoryTransaction(f.provider, HASH, BigInt(5757), jest.fn());
+test.each([5757, 57, 5700])(
+  'ordinary transactions on %i keep ethers signatures and the optional type-four fallback in one read each',
+  async (chainId) => {
+    const f = fixture('0x' + chainId.toString(16), '0x1b', 'owner', chainId);
+    const read = () =>
+      getHistoryTransaction(f.provider, HASH, BigInt(chainId), jest.fn());
+    try {
+      expect((await read()).signature.r).toBe(f.raw.r);
+      Object.assign(f.raw, { type: '0x2', authorizationList: undefined });
+      const standard = await read();
+      expect(standard.signature.r).toBe(f.raw.r);
+      expect(standard.gasLimit.toString()).toBe('21000');
+      delete f.raw.r;
+      await expect(read()).rejects.toThrow('missing r');
+      expect(f.methods).toEqual(Array(3).fill('eth_getTransactionByHash'));
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+
+test.each([
+  [57, 'https://rpc.syscoin.org', 'SYS'],
+  [5700, 'https://rpc.tanenbaum.io', 'TSYS'],
+] as const)(
+  'NEVM %i binds the actual payer and capped native fee to the typed receipt',
+  async (chain, url, asset) => {
+    const f = frameFixture(chain, url, {
+      gasUsed: '0x3',
+      effectiveGasPrice: '0x2',
+      payer: TO,
+      frameFeePaid: '0xb',
+      frameFeeAsset: { kind: 'nativeSys' },
+    });
+    try {
+      f.hashes.push(HASH);
+      f.header.baseFeePerGas = '0x1';
+      Object.assign(f.raw, {
+        gas: '0x5',
+        maxTotalFee: '0xb',
+        maxPriorityFeePerGas: '0x4',
+      });
+      const result = await f.wallet.getEvmTransactionFromProvider(HASH, true);
+      expect(result.reportedFrameFee).toEqual({
+        units: '11',
+        asset,
+        payer: TO,
+      });
+      expect(result.from).toBe(FROM);
+      expect(
+        f.methods.filter((m) => m === 'eth_getTransactionReceipt')
+      ).toHaveLength(1);
+      for (const type of ['0x2', undefined]) {
+        f.setReceipt({ to: null, type });
+        await expect(
+          f.wallet.getEvmTransactionFromProvider(HASH, true)
+        ).rejects.toThrow('EVM_TRANSACTION_LOOKUP_UNAVAILABLE');
+      }
+    } finally {
+      f.provider.destroy();
+    }
+  }
+);
+
+test('NEVM requires the Sysgeth sender and unsigned placeholders before requesting a receipt', async () => {
+  const f = frameFixture(57, 'https://rpc.syscoin.org');
   try {
-    expect((await read()).signature.r).toBe(f.raw.r);
-    Object.assign(f.raw, { type: '0x2', authorizationList: undefined });
-    const standard = await read();
-    expect(standard.signature.r).toBe(f.raw.r);
-    expect(standard.gasLimit.toString()).toBe('21000');
-    delete f.raw.r;
-    await expect(read()).rejects.toThrow('missing r');
-    expect(f.methods).toEqual(Array(3).fill('eth_getTransactionByHash'));
+    for (const fields of [
+      { sender: TO },
+      { sender: undefined },
+      { chainId: '0x1' },
+      { frameProfile: 'other' },
+      { r: '0x1' },
+      { s: '0x1' },
+      { v: '0x1' },
+      { r: undefined },
+      { yParity: '0x0' },
+    ]) {
+      const original = { ...f.raw };
+      Object.assign(f.raw, fields);
+      await expect(
+        f.wallet.getEvmTransactionFromProvider(HASH, true)
+      ).rejects.toThrow('EVM_TRANSACTION_LOOKUP_UNAVAILABLE');
+      Object.assign(f.raw, original);
+    }
+    expect(f.methods).not.toContain('eth_getTransactionReceipt');
   } finally {
     f.provider.destroy();
   }

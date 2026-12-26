@@ -207,7 +207,7 @@ describe('receipt affected-key planning', () => {
     expect(result.owners.has(B)).toBe(true);
     expect(result.tokens.has(T)).toBe(true);
   });
-  it.each([5757, 57057])(
+  it.each([57, 5700, 5757, 57057])(
     'routes only EIP-7708 Frame participants to native balances on %i',
     (chainId) => {
       const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
@@ -245,6 +245,19 @@ describe('receipt affected-key planning', () => {
       }
     }
   );
+  it('includes the NEVM Frame fee payer even when there are no transfer logs', () => {
+    const tx = {
+      chainId: 57,
+      from: A,
+      reportedFrameFee: { asset: 'SYS', units: '11', payer: B },
+      logs: [],
+    };
+    expect([...receiptBalanceTargets({ ...tx, type: 6 }).native]).toEqual([
+      A,
+      B,
+    ]);
+    expect([...receiptBalanceTargets({ ...tx, type: 2 }).native]).toEqual([A]);
+  });
   it('handles AA inner token/native targets and the actual outer payer', () => {
     const result = receiptBalanceTargets({
       from: A,
