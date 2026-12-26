@@ -2401,10 +2401,10 @@
   resolved "https://registry.npmjs.org/@sidhujag/sysweb3-core/-/sysweb3-core-1.0.30.tgz#b13e85229a1aeb727a9616719ea4ba8bed14e691"
   integrity sha512-KQY33lqKuP6XiRE2fX0iEqa+4tYAUNuASgBdTSbGkqOnopAqZPlIYWAlAqc0i6+K08Fl8vNmff7SIFm33XlNpg==
 
-"@sidhujag/sysweb3-keyring@https://raw.githubusercontent.com/sidhujag/sysweb3/a0d8dba52ce4f45232a5a18e0302c67828207bde/sidhujag-sysweb3-keyring-2.1.29-rc.1.tgz":
-  version "2.1.29-rc.1"
-  resolved "https://raw.githubusercontent.com/sidhujag/sysweb3/a0d8dba52ce4f45232a5a18e0302c67828207bde/sidhujag-sysweb3-keyring-2.1.29-rc.1.tgz#09cfa3327a417a072afb9acaba1e0d4f4a9f8829"
-  integrity sha512-RwgH7brE2x6SzGdWp+mnKVQqIniE6pnHxK3DOPFe1PmGpIkOePRauFrJTuiTKAcvYW36qZ7hyp2z4fXu7VGbUA==
+"@sidhujag/sysweb3-keyring@2.1.29":
+  version "2.1.29"
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-keyring/-/sysweb3-keyring-2.1.29.tgz#7fc6c94dade66d203e2d5c6a7675e5bc7a95e2d3"
+  integrity sha512-xok1odkWs/lLijHz5+NfIfvQqJGX+rOqiF3lNMjl43UxH/uooOHwyC/j8VvIUM/gia3gZrwkL4IfG6XlkxkOqg==
   dependencies:
     "@bitcoinerlab/secp256k1" "^1.2.0"
     "@ledgerhq/context-module" "2.8.0"
@@ -2414,7 +2414,7 @@
     "@metamask/eth-sig-util" "^8.2.0"
     "@sidhujag/sysweb3-core" "1.0.30"
     "@sidhujag/sysweb3-network" "2.0.3"
-    "@sidhujag/sysweb3-sentry" "0.1.7-rc.1"
+    "@sidhujag/sysweb3-sentry" "0.1.7"
     "@sidhujag/sysweb3-utils" "1.1.285"
     "@trezor/connect-webextension" "10.0.1"
     bip32 "^5.0.1"
@@ -2436,10 +2436,10 @@
     eth-chains "^1.0.0"
     ethers "^6.17.0"
 
-"@sidhujag/sysweb3-sentry@0.1.7-rc.1":
-  version "0.1.7-rc.1"
-  resolved "https://raw.githubusercontent.com/sidhujag/sysweb3/7b34685804da8e7057712f155e5744c783a10372/sidhujag-sysweb3-sentry-0.1.7-rc.1.tgz#b794f801e8ff7618e8eceba726dacea37970c697"
-  integrity sha512-9YgMDAEH0OSJ6cQVUYEknyzjn9CyHMbSj2r3DEHe1PJ+vrLWLVEJlrxLM9hYClJnOcNz33fcOCG2tCuYrXU5jQ==
+"@sidhujag/sysweb3-sentry@0.1.7":
+  version "0.1.7"
+  resolved "https://registry.npmjs.org/@sidhujag/sysweb3-sentry/-/sysweb3-sentry-0.1.7.tgz#344779fa2c013ec009fd4dca2661ad19efe0d231"
+  integrity sha512-V92Tzlgc/oIF00QoUySXFcsvYWtPuqDWdRMptLaEGLtiVcjqy76/oDJR4GtciG4WXr9wNwr6ymk0LXHFT3Pcew==
   dependencies:
     "@noble/curves" "2.5.0"
     "@noble/hashes" "2.5.0"
