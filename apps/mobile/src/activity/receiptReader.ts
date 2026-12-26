@@ -1,9 +1,9 @@
 import { JsonRpcReadClient, RpcReadCapabilities } from '@sidhujag/sysweb3-keyring/cjs/rpc-read-client.js';
 import { getAddress } from 'ethers/address';
-import { isNevmFrameChainId } from '../../../../source/shared/evmNetworks.ts';
+import { isFrameHistoryChain, isNevmFrameChainId } from '../../../../source/shared/evmNetworks.ts';
 import { EVM_TRANSFER_TOPIC, MAX_FRAME_RECEIPT_LOGS, NATIVE_TRANSFER_EMITTER, isEvmHistoryFrame } from '../../../../source/shared/evmHistory.ts';
 import { hasSurvivingFrameLogs, isFrameHistoryBody, observeEvmTransaction, readEvmReceiptFeeUnits, readHistoricalEvmReceiptRoot, readReportedFrameFee, type EvmObservationRequest, type EvmTransactionObservation, type ReportedFrameFee } from '../../../../source/shared/evmTransactionObservation.ts';
-import { boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
+import { ResponseSizeLimitError, boundedResponseText, cancelResponseBody, parseRpcQuantity, utf8ByteLength } from '../platformRpc.ts';
 import { createBoundedRpcFetch } from '../custody/boundedRpcFetch.ts';
 import { snapshotNativeNetwork, type NativeNetworkRegistration } from '../custody/networkContext.ts';
 
@@ -47,6 +47,7 @@ export type ActivityTransactionObservation = Readonly<{
 }>;
 export class ActivityReceiptError extends Error {
   readonly code:
+    | 'DETAIL_LIMIT'
     | 'INVALID_INPUT'
     | 'INVALID_RESPONSE'
     | 'UNAVAILABLE'
@@ -57,6 +58,22 @@ export class ActivityReceiptError extends Error {
     super(code);
     this.name = 'ActivityReceiptError';
     this.code = code;
+  }
+}
+
+// Placement is display-only. It cannot establish a payment or a nonce decision.
+export type ActivityFrameSummary = Readonly<{
+  hash: string;
+  from: string;
+  block: Readonly<{ hash: string; number: string }>;
+  transactionIndex: number;
+  status: 'confirmed' | 'reverted' | 'unknown';
+}>;
+export class ActivityFrameLimitError extends ActivityReceiptError {
+  readonly summary: ActivityFrameSummary | null;
+  constructor(summary: ActivityFrameSummary | null) {
+    super('DETAIL_LIMIT');
+    this.summary = summary;
   }
 }
 
@@ -198,13 +215,7 @@ function topicAddress(value: string): string {
   if (!/^0x0{24}[0-9a-f]{40}$/.test(value)) return fail('INVALID_RESPONSE');
   return address(`0x${value.slice(26)}`);
 }
-function readReceipt(
-  value: unknown,
-  expectedHash: string,
-  owner: string,
-  chainId: string,
-  body: Record<string, unknown>
-): Receipt {
+function receiptHeader(value: unknown, expectedHash: string, chainId: string) {
   const raw = object(value);
   if (hash(raw.transactionHash) !== expectedHash)
     return fail('INVALID_RESPONSE');
@@ -221,6 +232,17 @@ function readReceipt(
     catch { return fail('INVALID_RESPONSE'); }
   }
   if (status !== null && status !== 0n && status !== 1n) return fail('INVALID_RESPONSE');
+  return { raw, block, status, stateRoot };
+}
+
+function readReceipt(
+  value: unknown,
+  expectedHash: string,
+  owner: string,
+  chainId: string,
+  body: Record<string, unknown>
+): Receipt {
+  const { raw, block, status, stateRoot } = receiptHeader(value, expectedHash, chainId);
   const transactionFrame = isEvmHistoryFrame({ chainId: Number(chainId), type: body.type });
   const frame = raw.type === undefined || raw.type === null
     ? transactionFrame
@@ -311,7 +333,7 @@ function readReceipt(
     ]),
   });
 }
-function assertPair(transaction: Transaction, receipt: Receipt) {
+function assertPair(transaction: Transaction, receipt: Pick<Receipt, 'from' | 'to' | 'block'>) {
   if (
     transaction.from !== receipt.from ||
     !sameAddress(transaction.to, receipt.to) ||
@@ -321,6 +343,41 @@ function assertPair(transaction: Transaction, receipt: Receipt) {
     transaction.block.transactionIndex !== receipt.block.transactionIndex
   )
     fail('CONTEXT_CHANGED');
+}
+
+const tooLarge = Symbol('activity detail limit');
+function sizeOnly(error: unknown) {
+  if (error instanceof ResponseSizeLimitError) return tooLarge;
+  throw error;
+}
+
+// Keep the same read budgets on retries. A transaction without a receipt
+// can establish inclusion, but only a receipt can establish execution status.
+async function limitedFrame(
+  read: Read, chainId: string, expectedHash: string, body: unknown, result: unknown
+): Promise<ActivityFrameSummary | null> {
+  const tx = body === tooLarge || body === null ? null : readTransaction(body, expectedHash);
+  const receipt = result === tooLarge || result === null ? null : receiptHeader(result, expectedHash, chainId);
+  if (!tx && !receipt) return null;
+  if (tx && !isFrameHistoryBody(object(body), BigInt(chainId))) fail('INVALID_RESPONSE');
+  if (receipt && (receipt.raw.type !== '0x6' || receipt.raw.to !== null ||
+      !Array.isArray(receipt.raw.logs) || receipt.status === null)) fail('INVALID_RESPONSE');
+  const from = receipt ? address(receipt.raw.from) : tx!.from;
+  if (tx && receipt) assertPair(tx, { from, to: null, block: receipt.block });
+  const placement = receipt?.block ?? tx?.block;
+  if (!placement) return null;
+  const header = await read('eth_getBlockByNumber', [tag(placement.number), false]);
+  const block = readBlock(header);
+  const index = Number(placement.transactionIndex);
+  const hashes = object(header).transactions;
+  if (block.hash !== placement.hash || block.number !== placement.number ||
+      !Number.isSafeInteger(index) || index < 0 || !Array.isArray(hashes) ||
+      typeof hashes[index] !== 'string' || hashes[index].toLowerCase() !== expectedHash)
+    fail('CONTEXT_CHANGED');
+  return Object.freeze({
+    hash: expectedHash, from, block: Object.freeze({ hash: block.hash, number: block.number }),
+    transactionIndex: index, status: !receipt ? 'unknown' : receipt.status === 1n ? 'confirmed' : 'reverted',
+  });
 }
 
 function includedDetails(
@@ -833,10 +890,23 @@ export class ActivityReceiptReader {
         try {
           await checkChain();
           let [rawTransaction, rawReceipt] = await Promise.all([
-            read('eth_getTransactionByHash', [expectedHash]),
-            read('eth_getTransactionReceipt', [expectedHash]),
+            read('eth_getTransactionByHash', [expectedHash]).catch(sizeOnly),
+            read('eth_getTransactionReceipt', [expectedHash]).catch(sizeOnly),
           ]);
           check();
+          const overBytes = rawTransaction === tooLarge || rawReceipt === tooLarge;
+          const logs = rawReceipt !== tooLarge && rawReceipt !== null ? object(rawReceipt).logs : null;
+          if (overBytes || (Array.isArray(logs) && logs.length > MAX_FRAME_RECEIPT_LOGS)) {
+            const known = rawTransaction !== tooLarge && rawTransaction !== null ? rawTransaction : rawReceipt;
+            if (isFrameHistoryChain(Number(registration.chainId)) &&
+                (known === tooLarge || (known !== null && object(known).type === '0x6'))) {
+              const summary = await limitedFrame(read, registration.chainId, expectedHash, rawTransaction, rawReceipt);
+              await checkChain();
+              check();
+              throw new ActivityFrameLimitError(summary);
+            }
+            if (overBytes) return fail('UNAVAILABLE');
+          }
           if (rawTransaction === null && rawReceipt !== null)
             rawTransaction = await read('eth_getTransactionByHash', [
               expectedHash,

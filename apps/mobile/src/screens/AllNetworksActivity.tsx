@@ -193,7 +193,7 @@ export function AllNetworksActivity({ controller, accountLabel, frameHistory, na
           heading={first ? display.date.label : undefined} title={display.title} subtitle={display.statusSummary}
           networkBadge={snapshot.filter === 'all' ? item.choice.networkName : undefined} networkId={item.choice.scope.network.id} networkSymbol={item.choice.symbol}
           direction={display.direction} amount={display.amount} time={display.date.time}
-          asset={activityAssetIcon(item.row, String(item.choice.scope.network.chainId), 'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined)}
+          asset={item.row.frameDetailLimit === undefined ? activityAssetIcon(item.row, String(item.choice.scope.network.chainId), 'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined) : undefined}
           registrationHash={'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined} assetSymbol={item.row.display?.displaySymbol ?? item.row.local?.token?.symbol}
           label={t('mobile.activityViews.allNetworksActivity.networkRowLabel', { description: display.label, network: item.choice.networkName })} disabled={busy} onPress={() => { retireArrival(); rememberScroll(); setError(''); setSelection(item); }} />;
       }}

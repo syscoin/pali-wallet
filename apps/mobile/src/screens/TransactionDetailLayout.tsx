@@ -10,6 +10,7 @@ export type TransactionDetailRow = Readonly<{
   label: string;
   value: string;
   displayValue?: string;
+  showFullValue?: boolean;
   actionLabel?: string;
   disabled?: boolean;
   onPress?(): void;
@@ -45,7 +46,9 @@ export function TransactionDetailLayout({ amount, direction, status, tone, rows,
       {rows.map((row, index) => {
         const content = <>
           <Text style={s.label}>{row.label}</Text>
-          <View style={s.valueGroup}><Text style={s.value} accessibilityLabel={row.value} numberOfLines={2}>{row.displayValue ?? bounded(row.value)}</Text>
+          <View style={s.valueGroup}>
+            <Text style={s.value} accessibilityLabel={row.value} selectable={row.showFullValue}
+              numberOfLines={row.showFullValue ? undefined : 2}>{row.showFullValue ? row.value : row.displayValue ?? bounded(row.value)}</Text>
             {row.onPress && <Icon name="copy" size={14} color={colors.muted} />}</View>
         </>;
         const style = [s.row, index < rows.length - 1 && s.divider];

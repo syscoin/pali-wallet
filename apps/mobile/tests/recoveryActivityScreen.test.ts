@@ -12,7 +12,7 @@ import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.
 import { createActivityScope, DEFAULT_ACTIVITY_VIEW } from '../src/activity/types.ts';
 import { activityRowKey, activityRowTimestamp, findActivityRow, NativeActivity, type ActivityReceiptPort, type NativeActivityRuntime } from '../src/activity/nativeActivity.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
-import type { ActivityTransactionObservation } from '../src/activity/receiptReader.ts';
+import { ActivityFrameLimitError, type ActivityTransactionObservation } from '../src/activity/receiptReader.ts';
 import { activityAssetIcon } from '../src/activity/assetIcon.ts';
 import { getEvmTransactionDisplayInfo, type EvmDisplayTokenMetadata } from '../../../source/shared/evmTransactionDisplay.ts';
 import * as evmHistory from '../../../source/shared/evmHistory.ts';
@@ -97,6 +97,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
     replays = 0,
     backs = 0,
     release!: () => void;
+  const explored: string[] = [];
   const inspected: string[] = [];
   const inspectedOperations: string[] = [];
   const gate = new Promise<void>((resolve) => {
@@ -139,7 +140,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
       ...native,
       BackHandler: { addEventListener: (_name: string, handler: () => boolean) => { hardwareBack = handler; return { remove() { if (hardwareBack === handler) hardwareBack = undefined; } }; } },
       StyleSheet: { create: (value: unknown) => value },
-      Linking: {},
+      Linking: { async openURL(url: string) { explored.push(url); } },
       AppState: { currentState: 'active' },
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
@@ -214,6 +215,7 @@ function fixture(initialHash?: string, held = false, props: Record<string, unkno
     back: () => { assert(hardwareBack); return hardwareBack(); },
     snapshot: () => snapshot,
     loaded: () => loaded,
+    explored: () => explored,
     inspected: () => inspected,
     inspectedOperations: () => inspectedOperations,
     replays: () => replays,
@@ -1598,4 +1600,58 @@ test('an oversized indexed Frame stays inspectable when the receipt is unavailab
     assert.equal(activityRowDirection(row(), owner), 'received');
     assert.equal(singleNativeTransfer(row())?.amountUnits, '5');
   } finally { f.dispose(); }
+});
+
+for (const network of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys', 'zksys-testnet'])
+test(`a Frame over the detail limit only shows the verified transaction status on ${network}`, async () => {
+  const owner = '0x' + '22'.repeat(20), from = '0x' + '33'.repeat(20);
+  const block = { number: '3', hash: '0x' + 'ab'.repeat(32) };
+  const body = { hash, blockHash: block.hash, blockNumber: block.number, from, to: '', type: '6', value: '0',
+    timeStamp: '1700000000', isError: '0', txreceipt_status: '1',
+    nativeTransfers: [{ from, to: owner, value: '9000000000000000000', logIndex: '13' }] };
+  for (const [status, label] of [
+    ['confirmed', 'mobile.connections.transactionConfirmed'],
+    ['reverted', 'mobile.activityViews.nativeActivity.frameReverted'],
+    ['unknown', 'mobile.activityViews.nativeActivity.frameIncluded'],
+    [null, 'mobile.activityViews.nativeActivity.currentStatusUnavailable'],
+  ] as const) {
+    let reads = 0;
+    const { controller } = await indexedHistory(body, undefined, [], network, {
+      async read() {
+        reads++;
+        throw new ActivityFrameLimitError(status && { hash, from, block, transactionIndex: 1, status });
+      },
+    });
+    const f = fixture(undefined, false, { controller, externallyConnected: true, onNavigateToReview: assert.fail });
+    try {
+      const preview = () => {
+        const list = all(f.render()).find(node => node.type === 'FlatList')!;
+        return list.props.renderItem({ item: list.props.data[0], index: 0 }).props;
+      };
+      assert.equal(preview().title, 'Received');
+      await preview().onPress(); await settle();
+      const nodes = all(f.render());
+      const detail = nodes.find(node => node.type === 'TransactionDetailLayout')!.props;
+      assert.equal(detail.status, englishI18n.t(label));
+      assert.equal(detail.tone, 'unknown');
+      assert.equal(detail.direction, undefined);
+      assert.equal(detail.amount, 'Network activity');
+      assert.equal(detail.rows.length, 1);
+      assert.equal(detail.rows[0].value, hash);
+      assert.equal(detail.rows[0].showFullValue, true);
+      assert(nodes.some(node => node.children.includes(englishI18n.t('mobile.activityViews.nativeActivity.frameDetailsTooLarge'))));
+      assert(!nodes.some(node => node.type === 'Button'));
+      const item = preview();
+      assert.equal(item.direction, 'unknown');
+      assert.equal(item.amount, '');
+      assert(item.subtitle.includes(englishI18n.t(label)));
+      assert.doesNotMatch(item.label, /Sent|Received|9 T?SYS/);
+      detail.onExplorer();
+      const explorer = controller.getSnapshot().explorerUrl!;
+      assert.deepEqual(f.explored(), [`${explorer.replace(/\/$/, '')}/tx/${hash}`]);
+      f.back();
+      await preview().onPress(); await settle();
+      assert.equal(reads, 1);
+    } finally { f.dispose(); }
+  }
 });

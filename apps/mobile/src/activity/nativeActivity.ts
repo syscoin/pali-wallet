@@ -4,7 +4,9 @@ import {
   type ActivityFeed,
 } from './explorerReader.ts';
 import {
+  ActivityFrameLimitError,
   ActivityReceiptReader,
+  type ActivityFrameSummary,
   type ActivityTransactionObservation,
 } from './receiptReader.ts';
 import {
@@ -18,7 +20,7 @@ import {
   activityCandidateSummary,
 } from './types.ts';
 import type { ActivityHistorySnapshot } from './historyStore.ts';
-import { supportsFrameCandidates } from '../../../../source/shared/evmNetworks.ts';
+import { isFrameHistoryChain, supportsFrameCandidates } from '../../../../source/shared/evmNetworks.ts';
 import {
   EVM_ACTIVITY_CURSOR_STALE,
   EVM_TRANSACTION_HISTORY_SOURCE,
@@ -128,6 +130,8 @@ export type ActivityRow = Readonly<{
   local?: LocalActivityRecord;
   candidate?: ActivityCandidate;
   observation?: ActivityTransactionObservation;
+  /** Outer placement only. A null summary still signals unavailable Frame details. */
+  frameDetailLimit?: ActivityFrameSummary | null;
   indexed?: IndexedActivityTransaction;
   display?: EvmTransactionDisplayInfo;
   indexedStatus?: EvmSettlementStatus;
@@ -191,6 +195,18 @@ type RetainedObservationWork = {
 };
 const isIndexedFramePayment = (row?: IndexedActivityTransaction) =>
   isEvmHistoryFrame(row) && Boolean(row?.nativeTransfers?.length || row?.tokenTransfer);
+function matchesFrameSummary(summary: ActivityFrameSummary, row: ActivityRow, hint?: IndexedActivityTransaction) {
+  // A hash-only cache inspection can finish before the live page arrives.
+  // Token rows identify the event sender, not the transaction sender.
+  return summary.hash.toLowerCase() === row.hash &&
+    Number.isSafeInteger(summary.transactionIndex) && summary.transactionIndex >= 0 &&
+    (!row.candidate || row.candidate.blockNumber === summary.block.number) &&
+    (!hint || (hint.hash.toLowerCase() === row.hash &&
+      (!hint.blockHash || hint.blockHash.toLowerCase() === summary.block.hash) &&
+      (hint.blockNumber === undefined || String(hint.blockNumber) === summary.block.number) &&
+      (hint.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer ||
+        hint.from.toLowerCase() === summary.from.toLowerCase())));
+}
 function matchesFrameCandidate(hint: IndexedActivityTransaction, receipt: ActivityTransactionObservation, scope: EvmActivityReadScope | null) {
   const owner = hint.frameCandidateFor;
   if (!scope || scope.network.chainId !== String(hint.chainId) || owner !== scope.address.toLowerCase()) return false;
@@ -242,7 +258,8 @@ export class NativeActivity {
   private generation = 0;
   private visible = 20;
   private indexed = new Map<string, IndexedActivityTransaction>();
-  private partialFrames = new Set<string>();
+  private suppressedFrameHints = new Set<string>();
+  private frameDetailLimits = new Map<string, ActivityFrameSummary | null>();
   private pendingRows: readonly ActivityRow[] = [];
   private displays = new Map<string, EvmTransactionDisplayInfo>();
   private tokenEvents = new Map<string, Readonly<Record<string, unknown>>>();
@@ -350,6 +367,8 @@ export class NativeActivity {
     this.retainedWork = undefined;
     this.hydration = [];
     this.checking.clear();
+    this.frameDetailLimits.clear();
+    this.suppressedFrameHints.clear();
   }
   private guard(
     generation: number,
@@ -378,7 +397,6 @@ export class NativeActivity {
     this.feeds = { txlist: this.feed(), tokentx: this.feed() };
     this.tokenEvents.clear();
     this.indexed.clear();
-    this.partialFrames.clear();
     this.displays.clear();
     this.retainedObservations.clear();
     this.orphanedPlacements.clear();
@@ -397,7 +415,8 @@ export class NativeActivity {
     const previousOrphans = previous ? [...this.orphanedPlacements] : [];
     this.reset();
     const previousTransactions = previous?.rows.filter(row =>
-      !row.authorizationOnly && !row.observation?.partialFrame && row.indexed?.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
+      !row.authorizationOnly && !row.observation?.partialFrame && row.frameDetailLimit === undefined &&
+      row.indexed?.historySource !== EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending
     ) ?? [];
     this.refreshingRows = previous && new Map(previousTransactions.map(row => [row.hash, row]));
     const generation = this.generation;
@@ -858,15 +877,26 @@ export class NativeActivity {
         unavailable: false,
       });
     const mined = buildEvmMinedNonceIndex(
-      [...this.indexed.values()],
+      [...this.indexed.values()].filter(row => !this.frameDetailLimits.has(row.hash.toLowerCase())),
       Number(this.scope?.network.chainId)
     );
     const observeRow = (row: ActivityRow, includeIndex = true): ActivityRow => {
       const previous = includeIndex ? this.refreshingRows?.get(row.hash) : undefined;
       const checking = this.checking.has(row.hash);
+      const suppressed = this.suppressedFrameHints.has(row.hash);
+      const candidate = suppressed && row.candidate?.tokenHint ? { ...row.candidate, tokenHint: false } : row.candidate;
+      const summary = this.frameDetailLimits.get(row.hash);
+      if (summary !== undefined && !row.local) {
+        // No account involvement, payment, or replacement evidence follows
+        // from the outer transaction's outcome alone.
+        return {
+          hash: row.hash, candidate, checking, unavailable: true,
+          frameDetailLimit: summary && matchesFrameSummary(summary, row, this.indexed.get(row.hash)) ? summary : null,
+        };
+      }
       // Presentation only: a healthy same-scope refresh need not erase its last
       // display while hash-only cache hints load. Fresh facts always replace it.
-      if (previous && !isIndexedFramePayment(previous.indexed) && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
+      if (previous && !suppressed && !isIndexedFramePayment(previous.indexed) && !this.freshCandidates.has(row.hash) && !this.observations.has(row.hash) &&
           !this.retainedObservations.has(row.hash) && !this.orphanedPlacements.has(row.hash) && !this.unavailable.has(row.hash) &&
           JSON.stringify(row.local) === JSON.stringify(previous.local))
         return { ...previous, ...(previous.smartAuthorizations ? { smartAuthorizations: undefined } : {}), checking };
@@ -882,10 +912,11 @@ export class NativeActivity {
       // explorer payment while the new receipt is queued, loading or unavailable.
       const verifying = !row.local && isIndexedFramePayment(hint) &&
         (observation || unavailable || checking || this.hydration.some(request => request.hash === row.hash));
-      const indexed = verifying || hint?.frameCandidateFor || this.partialFrames.has(row.hash) ? undefined : hint;
+      const indexed = verifying || hint?.frameCandidateFor || suppressed ? undefined : hint;
       const display = indexed ? this.displays.get(row.hash) : undefined;
       return {
         ...row,
+        candidate,
         observation,
         indexed,
         display,
@@ -967,6 +998,10 @@ export class NativeActivity {
       // A cached hash locates a transaction but cannot attest to its placement.
       // Keep stronger observations and rows filtered by nonce selection intact.
       const current = byHash.get(row.hash);
+      if (this.suppressedFrameHints.has(row.hash)) {
+        if (!current) byHash.set(row.hash, observeRow({ hash: row.hash, checking: false, unavailable: false }, false));
+        continue;
+      }
       const cachedOnly = current?.candidate && !current.indexed && !current.local &&
         !current.observation && !current.retainedObservation && !current.orphanedPlacement;
       if (this.indexed.has(row.hash) || (!cachedOnly && (records.has(row.hash) || current))) continue;
@@ -1012,6 +1047,7 @@ export class NativeActivity {
       request, signal, guard, scope.network, this.receiptScope(scope, generation)) : undefined;
   }
   private invalidatePlacement(hash: string) {
+    this.frameDetailLimits.delete(hash);
     this.orphanedPlacements.add(hash);
     this.retainedWork?.seen.add(hash);
     this.retainedObservations.delete(hash);
@@ -1093,11 +1129,22 @@ export class NativeActivity {
               BigInt(observation.latestNonce) > BigInt(local.nonce) ||
               local.transactionType !== 0 && local.transactionType !== 2) return;
         }
-        const observation = await this.receipts.read(hash, scope.address, signal, guard, scope.network, this.receiptScope(scope, generation));
+        let observation: ActivityTransactionObservation | null;
+        try {
+          observation = await this.receipts.read(hash, scope.address, signal, guard, scope.network, this.receiptScope(scope, generation));
+        } catch (error) {
+          guard();
+          if (!(error instanceof ActivityFrameLimitError) || local || !isFrameHistoryChain(Number(scope.network.chainId)))
+            throw error;
+          this.suppressedFrameHints.add(hash);
+          this.frameDetailLimits.set(hash, error.summary);
+          this.unavailable.add(hash);
+          return;
+        }
         guard();
         if (observation) {
           // A token-only hint must not reappear during a later receipt retry.
-          if (observation.partialFrame) this.partialFrames.add(hash);
+          if (observation.partialFrame) this.suppressedFrameHints.add(hash);
           this.observations.set(hash, {
             ...observation,
             events: observation.events.map((event) => ({
@@ -1129,6 +1176,7 @@ export class NativeActivity {
   inspect(hash: string) {
     if (this.snapshot.rows.some((row) => !row.authorizationOnly && row.hash === hash)) {
       this.observations.delete(hash);
+      this.frameDetailLimits.delete(hash);
       this.unavailable.delete(hash);
       const prior = this.retainedObservations.get(hash);
       const keepPlacement = this.locals.get(hash)?.smartAccount && prior?.status === 'mined' && prior.outcome === 'confirmed';

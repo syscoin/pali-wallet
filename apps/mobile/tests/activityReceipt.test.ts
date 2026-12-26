@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NATIVE_TRANSFER_EMITTER } from '../../../source/shared/evmHistory.ts';
-import { ActivityReceiptReader } from '../src/activity/receiptReader.ts';
+import { ActivityFrameLimitError, ActivityReceiptReader } from '../src/activity/receiptReader.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { formatBaseUnits } from '../src/core/amounts.ts';
 
@@ -917,4 +917,47 @@ test('a sparse Frame receipt can place its only credit after 512 unrelated logs'
   assert.equal(result?.events.length, 1);
   assert.equal(result?.events[0]?.logIndex, '512');
   assert.equal(result?.events[0]?.contractAddress, null);
+});
+
+for (const id of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys', 'zksys-testnet'] as const)
+test(`${id} over-limit details preserve only the independently checked outer placement`, async () => {
+  const network = getNativeNetwork(id);
+  const body = tx({
+    ...frameBody, chainId: '0x' + Number(network.chainId).toString(16),
+    raw: '0x06abcd', frames: [{}], input: '0x',
+    ...(id.startsWith('syscoin') && { sender: OWNER, r: '0x0', s: '0x0', v: '0x0' }),
+  });
+  const included = receipt({ ...frameReceipt, frameFeeAsset: { kind: 'nativeSys' } });
+  const oversized = { padding: 'a'.repeat(256 * 1024) };
+  const placement = { hash: HASH, block: { number: '80', hash: BLOCK }, from: OWNER, transactionIndex: 0 };
+  const inspect = (transaction: unknown, result: unknown, header: unknown = frameHeader, changeChain = false) => {
+    let checks = 0;
+    const f = fixture(call => {
+      if (call.method === 'eth_chainId' && ++checks > 1 && changeChain) return '0x1';
+      if (call.method === 'eth_getTransactionByHash') return transaction;
+      if (call.method === 'eth_getTransactionReceipt') return result;
+      if (call.method === 'eth_getBlockByNumber') return header;
+    }, undefined, network);
+    return f.reader.read(HASH, OTHER, signal(), () => undefined, network);
+  };
+  const limited = async (request: Promise<unknown>, status: 'confirmed' | 'reverted' | 'unknown' | null) =>
+    assert.rejects(request, (error: unknown) => {
+      assert.ok(error instanceof ActivityFrameLimitError);
+      assert.deepEqual(error.summary, status && { ...placement, status });
+      return true;
+    });
+
+  // A compact synthetic log array isolates the count cap from the HTTP cap.
+  const logs = Array.from({ length: 1025 }, () => ({ topics: [], data: '0x' }));
+  await limited(inspect(body, { ...included, logs }), 'confirmed');
+  await limited(inspect(body, { ...included, logs, status: '0x0' }), 'reverted');
+  await limited(inspect(oversized, included), 'confirmed');
+  await limited(inspect(body, oversized), 'unknown');
+  await limited(inspect(oversized, oversized), null);
+  await assert.rejects(inspect(oversized, included, { ...frameHeader, transactions: [FINAL_BLOCK] }), { code: 'CONTEXT_CHANGED' });
+  await assert.rejects(inspect(body, oversized, { ...frameHeader, hash: FINAL_BLOCK }), { code: 'CONTEXT_CHANGED' });
+  await assert.rejects(inspect(body, oversized, frameHeader, true), { code: 'CONTEXT_CHANGED' });
+  await assert.rejects(inspect(body, { ...included, logs, from: OTHER }), { code: 'CONTEXT_CHANGED' });
+  await assert.rejects(inspect(oversized, { ...included, transactionHash: FINAL_BLOCK }), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(inspect(oversized, { ...included, status: '0x2' }), { code: 'INVALID_RESPONSE' });
 });
