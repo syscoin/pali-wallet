@@ -120,7 +120,7 @@ beforeEach(async () => {
   })) as any;
   i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: 'en',
     fallbackLng: 'en',
     resources: { en: { translation: en } },

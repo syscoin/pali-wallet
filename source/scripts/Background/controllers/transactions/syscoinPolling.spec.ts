@@ -1096,3 +1096,61 @@ describe('SysTransactionController validated history responses', () => {
     expect(fetchBackendAccountCachedMock).toHaveBeenCalledTimes(1);
   });
 });
+
+it('merges verified descendant-only SYS activity and sums the two perspectives on the original payment once', async () => {
+  const xpub = 'p2mrw1:test';
+  const change = 'verified-change';
+  vaultState = {
+    ...buildVaultState([]),
+    activeNetwork: { url: URL },
+    accounts: {
+      HDAccount: {
+        0: {
+          xpub,
+          paymentProfile: 'p2mr-hd-v1',
+          paymentKeyDerivation: 'slip27-shrincs-v1',
+        },
+      },
+    },
+  };
+  const original = {
+    txid: '12'.repeat(32),
+    confirmations: 1,
+    blockHeight: 2,
+    addressValueIn: '100',
+    addressValueOut: '0',
+  };
+  const spend = {
+    ...original,
+    txid: '34'.repeat(32),
+    blockHeight: 3,
+    addressValueIn: '50',
+  };
+  fetchBackendAccountCachedMock.mockImplementation(async (_url, identifier) =>
+    txsResponse({
+      address: identifier,
+      page: 1,
+      totalPages: 1,
+      transactions:
+        identifier === xpub
+          ? [original]
+          : [
+              { ...original, addressValueIn: '0', addressValueOut: '50' },
+              spend,
+            ],
+    })
+  );
+  const controller = SysTransactionController(async () => [change, change]);
+  const result = await controller.getInitialUserTransactionsByXpub(xpub, URL);
+  expect(
+    result.map((row) => [row.txid, row.addressValueIn, row.addressValueOut])
+  ).toEqual([
+    [spend.txid, '50', '0'],
+    [original.txid, '100', '50'],
+  ]);
+  expect(
+    fetchBackendAccountCachedMock.mock.calls.filter(
+      ([, address]) => address === change
+    )
+  ).toHaveLength(1);
+});

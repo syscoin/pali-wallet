@@ -150,6 +150,82 @@ test('collectibles reuse the registered holdings reader without ERC20 or media r
   assert.equal(result.limited, false);
 });
 
+test('collectible pagination stops at a 21st eligible item before grouped ERC-721 rows', async () => {
+  const item = { chainId: 1, tokenAddress: contract(1), balance: '1' };
+  const ids = Array.from({ length: 20 }, (_, id) => String(id));
+  const calls: string[] = [];
+  const read = createOwnedTokenReader(async (url) => {
+    const endpoint = new URL(url);
+    const cursor = endpoint.searchParams.get('next');
+    calls.push(cursor ?? endpoint.pathname.split('/').at(-1)!);
+    if (endpoint.pathname.endsWith('/erc721-holdings'))
+      return Response.json({ items: [{ ...item, tokenId: '8' }] });
+    if (!cursor)
+      return Response.json({
+        items: [
+          ...ids.map((tokenId) => ({ ...item, tokenId })),
+          { ...item, tokenId: '0001' },
+          { ...item, tokenId: '20', balance: '0' },
+          { ...item, tokenId: '21', chainId: 2 },
+        ],
+        link: { nextToken: 'second' },
+      });
+    assert.equal(cursor, 'second');
+    return Response.json({
+      items: [{ ...item, tokenId: '20' }],
+      link: { nextToken: 'unused' },
+    });
+  });
+  const result = await read(
+    { ...scope, collectiblesOnly: true },
+    new Set(),
+    new AbortController().signal,
+    current
+  );
+  assert.deepEqual(calls, ['erc721-holdings', 'erc1155-holdings', 'second']);
+  assert.deepEqual(result.collectibles?.map((row) => row.tokenId), ids);
+  assert.equal(result.limited, true);
+});
+
+for (const outcome of ['complete', 'ineligible', 'repeated cursor']) {
+  test(`collectible preview with a next cursor on ERC-1155 page ten: ${outcome}`, async (t) => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => (now += 1000));
+    let pages = 0;
+    const item = { chainId: 1, tokenAddress: contract(1), balance: '1' };
+    const read = createOwnedTokenReader(async (url) => {
+      const endpoint = new URL(url);
+      if (endpoint.pathname.endsWith('/erc721-holdings'))
+        return Response.json({ items: [{ ...item, tokenId: '8' }] });
+      assert.ok(endpoint.pathname.endsWith('/erc1155-holdings'));
+      assert.ok(++pages <= 10);
+      assert.equal(endpoint.searchParams.get('next'), pages === 1 ? null : String(pages));
+      const items = [2 * pages - 2, 2 * pages - 1].map((id) => ({ ...item, tokenId: String(id) }));
+      if (pages === 10) {
+        items.push({ ...item, tokenId: '0001' }, { ...item, tokenId: '20', balance: '0' });
+        if (outcome !== 'ineligible') items.push({ ...item, tokenId: '20' });
+      }
+      const repeat = pages === 10 && outcome === 'repeated cursor';
+      return Response.json({ items, link: { nextToken: String(repeat ? pages : pages + 1) } });
+    });
+    const load = read(
+      { ...scope, collectiblesOnly: true },
+      new Set(),
+      new AbortController().signal,
+      current
+    );
+    if (outcome === 'complete') {
+      const result = await load;
+      assert.equal(result.limited, true);
+      assert.deepEqual(
+        result.collectibles?.map((row) => row.tokenId),
+        Array.from({ length: 20 }, (_, id) => String(id))
+      );
+    } else await assert.rejects(load, /pagination limit/);
+    assert.equal(pages, 10);
+  });
+}
+
 test('untyped explorer quantities cannot be coerced into collectible counts', async () => {
   const apiUrl = 'https://explorer.invalid/api';
   const reader = createOwnedTokenReader(async (url) => {

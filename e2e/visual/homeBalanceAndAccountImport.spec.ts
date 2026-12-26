@@ -36,13 +36,14 @@ async function withWallet(
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createUtxoFixture('99999999990000');
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture('99999999990000'),
+      fixture,
       server.url
     );
     await wallet.importSeedAndCreatePassword();
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.restoreLegacyTestnet(fixture.userAddress);
     await wallet.ensureOnHome();
     await run(wallet);
     expect(routes.deniedWrites).toEqual([]);

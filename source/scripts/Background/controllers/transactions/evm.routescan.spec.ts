@@ -5,6 +5,14 @@ import { fetchRoutescan } from 'utils/tokenDiscovery';
 
 import EvmTransactionsController from './evm';
 
+const originalFetch = global.fetch;
+beforeEach(() => {
+  global.fetch = jest.mocked(retryableFetch) as unknown as typeof fetch;
+});
+afterAll(() => {
+  global.fetch = originalFetch;
+});
+
 let mockVault: any;
 jest.mock('state/store', () => ({
   __esModule: true,

@@ -22,6 +22,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -37,7 +38,7 @@ test('BLS management links the node and preserves operator authorization through
     cwd: backendRoot,
     encoding: 'utf8',
   }).trim();
-  expect(backendRevision).toBe('4312e660cfa9a06a03a398cecf40a87c904bb095');
+  expect(backendRevision).toBe('48d83de0aada29870b15bfda862c34f9271ece4f');
   const { createSentryAdapter } = require(path.join(
     backendRoot,
     'lib/sentryAdapter'
@@ -153,6 +154,7 @@ test('BLS management links the node and preserves operator authorization through
           collateralHash: fixture.parentTxs[1].getId(),
           collateralIndex: 0,
           state: {
+            registeredHeight: 80,
             pubKeyOperator: operator.publicKey,
             ownerAddress: addressFor(owner),
             votingAddress: fixture.userAddress,
@@ -226,10 +228,12 @@ test('BLS management links the node and preserves operator authorization through
             })
         );
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
+        await registerUtxoFixture(page, server.url);
         await wallet!.ensureOnHome();
         await wallet!.gotoRoute('#/settings/sentry');
         await page.getByRole('button', { name: 'Import Sentry key' }).click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page
           .getByLabel('Key label')
           .fill('Synthetic management operator');
@@ -246,6 +250,7 @@ test('BLS management links the node and preserves operator authorization through
         ] as const) {
           await page.getByRole('button', { name: 'Import Sentry key' }).click();
           await page.getByLabel('Key role').selectOption(role);
+          await page.getByLabel('Key type').selectOption('secp256k1');
           await page.getByLabel('Key label').fill(`Synthetic ${role}`);
           await page
             .getByLabel('Sentry private key (hex or WIF)')
@@ -271,26 +276,6 @@ test('BLS management links the node and preserves operator authorization through
         await expect(
           page.getByText('Trusted service settings saved.')
         ).toBeVisible();
-        await page.evaluate(async (url) => {
-          const call = (method: string, params: unknown[]) =>
-            new Promise<any>((resolve, reject) =>
-              chrome.runtime.sendMessage(
-                {
-                  type: 'CONTROLLER_ACTION',
-                  data: { methods: ['wallet', method], params },
-                },
-                (result) =>
-                  result?.error
-                    ? reject(new Error(String(result.error)))
-                    : resolve(result)
-              )
-            );
-          const state = await call('getState', []);
-          await call('setActiveNetwork', [
-            { ...state.vault.activeNetwork, url },
-            true,
-          ]);
-        }, server.url);
         trustedContext = await adapter.context('testnet', proTxHash);
         await page.goto(server.url);
         await page.waitForFunction(() => Boolean((window as any).pali));

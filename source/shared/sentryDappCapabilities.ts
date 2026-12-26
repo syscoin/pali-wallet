@@ -1,5 +1,8 @@
 /** Typed protocol capabilities shared by extension discovery and native session admission. */
-export const sentryDappCapabilities = () => ({
+export const sentryDappCapabilities = (
+  shrincsOwner = false,
+  hdRegistration = false
+) => ({
   version: 1,
   operations: [
     'register',
@@ -10,9 +13,24 @@ export const sentryDappCapabilities = () => ({
     'revoke',
   ],
   linkNode: true,
-  governanceVote: { scheme: 'secp256k1', signal: 'funding', maxNodes: 20 },
+  fundedRegistration: true,
+  boundCollateralRegistration: true,
+  selectedFundingRegistration: true,
+  collateralRollover: true,
+  rolloverCollateralInputScripts: ['p2wpkh'],
+  governanceVote: {
+    scheme: 'secp256k1',
+    schemes: ['secp256k1', ...(shrincsOwner ? ['shrincs-sha256'] : [])],
+    signal: 'funding',
+    maxNodes: 20,
+  },
   eras: ['legacy-v3', 'pq-v4'],
-  schemes: ['secp256k1', 'bls-basic', 'slh-dsa-shake-128s'],
+  schemes: [
+    'secp256k1',
+    'bls-basic',
+    ...(shrincsOwner ? ['shrincs-sha256'] : []),
+  ],
+  ...(shrincsOwner && hdRegistration && { nativeFunding: 'p2mr-address-v1' }),
   roles: ['owner', 'operator', 'collateral', 'voting'],
   keySelection: 'wallet-approval',
   result: 'operator-authorized-transaction',

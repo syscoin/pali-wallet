@@ -13,7 +13,26 @@ export const TYPED_DATA_WORK_LIMITS = {
   depth: 16,
 } as const;
 
-/** Bound semantic/schema traversal and reject bool coercion, including domain fields. */
+const fixedBytesWidth = (type: string): number | null => {
+  const match = /^bytes([1-9]|[12][0-9]|3[0-2])(?:\[[0-9]*\])*$/.exec(type);
+  return match ? Number(match[1]) : null;
+};
+
+const assertFixedBytes = (value: unknown, width: number): void => {
+  // eth-sig-util can pad or truncate bytesN. Ledger's typed-data parser
+  // also requires lowercase 0x for prefixed hex. Never rewrite reviewed data.
+  if (
+    typeof value !== 'string' ||
+    value.length !== 2 + width * 2 ||
+    !/^0x[0-9a-fA-F]+$/.test(value)
+  ) {
+    throw payloadBudgetError(
+      'typed-data fixed-byte values must match their declared width'
+    );
+  }
+};
+
+/** Bound schema traversal and reject bool and fixed-byte coercion, including domain fields. */
 export const assertTypedDataWorkBudget = (data: any): void => {
   assertJsonWorkBudget(data, DAPP_REQUEST_LIMITS.signingBytes);
   const legacy = Array.isArray(data);
@@ -64,7 +83,8 @@ export const assertTypedDataWorkBudget = (data: any): void => {
     for (const field of data) {
       if (
         typeof field?.type === 'string' &&
-        /^bool(?:\[[0-9]*\])*$/.test(field.type)
+        (/^bool(?:\[[0-9]*\])*$/.test(field.type) ||
+          fixedBytesWidth(field.type) !== null)
       )
         pending.push({ type: field.type, value: field.value, depth: 0 });
     }
@@ -94,6 +114,7 @@ export const assertTypedDataWorkBudget = (data: any): void => {
   };
   while (pending.length) {
     const item = pending.pop()!;
+    const width = fixedBytesWidth(item.type);
     if (item.type === 'bool') {
       if (typeof item.value !== 'boolean')
         throw payloadBudgetError('typed-data bool values must be boolean');
@@ -101,12 +122,18 @@ export const assertTypedDataWorkBudget = (data: any): void => {
       if (!Array.isArray(item.value)) {
         if (item.type.startsWith('bool['))
           throw payloadBudgetError('typed-data bool values must be boolean');
+        if (width !== null)
+          throw payloadBudgetError(
+            'typed-data fixed-byte values must be arrays'
+          );
         continue; // Existing validation handles other array shapes.
       }
       const type = item.type.replace(/\[[0-9]*\]$/, '');
       for (const value of item.value) {
         push({ type, value, depth: item.depth + 1 });
       }
+    } else if (width !== null) {
+      assertFixedBytes(item.value, width);
     } else if (Object.prototype.hasOwnProperty.call(definitions, item.type)) {
       // V4 hashes a null custom struct as zero without encoding its fields.
       if (item.value === null || item.value === undefined) continue;

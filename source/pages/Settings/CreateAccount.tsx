@@ -1,10 +1,13 @@
 import { Form, Input } from 'antd';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useNavigate, useLocation } from 'react-router-dom';
 
-import { Button, Icon, PageActionFooter } from 'components/index';
+import { p2mrPaymentNetwork } from '../../shared/p2mrPaymentAddress';
+import { supportsLegacyEvmWalletAccount } from '../../shared/syscoinNetworkPolicy';
+import { usePaymentAccountType } from '../../shared/usePaymentAccountType';
+import { Button, PageActionFooter } from 'components/index';
 import { CreatedAccountSuccessfully } from 'components/Modal/WarningBaseModal';
 import { useController } from 'hooks/useController';
 import { usePageLoadingState } from 'hooks/usePageLoadingState';
@@ -13,9 +16,11 @@ import { INetworkType } from 'types/network';
 import { navigateBack } from 'utils/navigationState';
 
 const CreateAccount = () => {
+  const [evmType, setEvmType] = useState<'pq' | 'legacy'>('pq');
   const [address, setAddress] = useState<string | undefined>();
   const [loading, setLoading] = useState<boolean>(false);
   const [accountName, setAccountName] = useState<string>('');
+  const [legacyIndex, setLegacyIndex] = useState('0');
   const [error, setError] = useState<string>('');
   const creationPending = useRef(false);
   const { t } = useTranslation();
@@ -27,21 +32,65 @@ const CreateAccount = () => {
   const activeNetwork = useSelector(
     (state: RootState) => state.vault.activeNetwork
   );
-  const isSmartAccountSupported = activeNetwork.kind === INetworkType.Ethereum;
+  const isEvm = activeNetwork.kind === INetworkType.Ethereum;
+  const legacyAvailable =
+    isEvm && supportsLegacyEvmWalletAccount(activeNetwork);
+  const legacySelected = legacyAvailable && evmType === 'legacy';
+  const isP2MRPaymentSupported =
+    !smartAccountOnly &&
+    activeNetwork.kind === INetworkType.Syscoin &&
+    !!p2mrPaymentNetwork(activeNetwork);
+  const checkActivation = useCallback(async () => {
+    if (!p2mrPaymentNetwork(activeNetwork)) return false;
+    const result = await controllerEmitter(['wallet', 'getP2MRPaymentActive']);
+    if (typeof result !== 'boolean') throw new Error('Invalid P2MR status');
+    return result;
+  }, [activeNetwork, controllerEmitter]);
+  const payment = usePaymentAccountType(
+    isP2MRPaymentSupported
+      ? JSON.stringify([activeNetwork.chainId, activeNetwork.url])
+      : undefined,
+    checkActivation
+  );
+
+  const recoveringLegacy = isP2MRPaymentSupported && payment.type === 'ecdsa';
+  const legacyAccountIndex =
+    /^(0|[1-9][0-9]{0,9})$/.test(legacyIndex) &&
+    Number(legacyIndex) < 0x80000000
+      ? Number(legacyIndex)
+      : undefined;
 
   const onSubmit = async ({ label }: { label?: string }) => {
-    if (creationPending.current) return;
+    if (
+      (isEvm && !legacySelected) ||
+      smartAccountOnly ||
+      creationPending.current ||
+      isContextChanging ||
+      (recoveringLegacy && legacyAccountIndex === undefined)
+    )
+      return;
     creationPending.current = true;
     setLoading(true);
     setError('');
 
     try {
       const { address: newAddress } = (await controllerEmitter(
-        ['wallet', 'createAccount'],
-        [label?.trim() ? label : undefined]
+        [
+          'wallet',
+          legacySelected
+            ? 'createLegacyEvmAccount'
+            : recoveringLegacy
+            ? 'restoreLegacySyscoinAccount'
+            : 'createAccount',
+        ],
+        [
+          label?.trim() ? label : undefined,
+          ...(recoveringLegacy ? [legacyAccountIndex] : []),
+        ]
       )) as any;
 
-      setAddress(newAddress);
+      if (newAddress === '') navigateBack(navigate, location);
+      else setAddress(newAddress);
     } catch (caughtError: any) {
       // Check if this is a wallet locked error and handle redirect
       const wasHandled = handleWalletLockedError(caughtError);
@@ -57,43 +106,20 @@ const CreateAccount = () => {
     }
   };
 
-  const createSmartAccount = async () => {
-    if (
-      loading ||
-      creationPending.current ||
-      isContextChanging ||
-      !isSmartAccountSupported
-    )
-      return;
-    creationPending.current = true;
-    setLoading(true);
-    setError('');
-
-    try {
-      const account = (await controllerEmitter(
-        ['wallet', 'createSmartAccount'],
-        [{ label: accountName.trim() ? accountName : undefined }],
-        300000
-      )) as any;
-
-      setAddress(account.address);
-    } catch (caughtError: any) {
-      const wasHandled = handleWalletLockedError(caughtError);
-      if (!wasHandled) {
-        const message =
-          caughtError?.message || t('settings.smartAccountCreateFailed');
-        setError(
-          message.includes('CREATE2') || message.includes('smart account')
-            ? t('settings.smartAccountCreateFailed')
-            : message
-        );
-        console.error('Error creating smart account:', caughtError);
-      }
-    } finally {
-      creationPending.current = false;
-      setLoading(false);
-    }
-  };
+  if ((isEvm && !legacyAvailable) || smartAccountOnly)
+    return (
+      <section className="space-y-3 text-center">
+        <h2>{t('settings.pqFrameAccount')}</h2>
+        <p>{t('settings.pqFrameAccountUnavailable')}</p>
+        <Button
+          variant="secondary"
+          type="button"
+          onClick={() => navigateBack(navigate, location)}
+        >
+          {t('buttons.back')}
+        </Button>
+      </section>
+    );
 
   return (
     <>
@@ -115,7 +141,7 @@ const CreateAccount = () => {
           name="newaccount"
           autoComplete="off"
           disabled={loading}
-          onFinish={smartAccountOnly ? createSmartAccount : onSubmit}
+          onFinish={onSubmit}
         >
           <Form.Item
             name="label"
@@ -138,38 +164,102 @@ const CreateAccount = () => {
             />
           </Form.Item>
 
-          {isSmartAccountSupported && !smartAccountOnly && (
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-lg bg-alpha-whiteAlpha100 px-4 py-4 text-left hover:bg-brand-blue500 hover:bg-opacity-20"
+          {legacyAvailable && (
+            <fieldset
+              className="w-full space-y-3 text-left"
               disabled={loading || isContextChanging}
-              onClick={createSmartAccount}
             >
-              <span className="flex min-w-0 flex-1 items-center gap-3">
-                <Icon
-                  name="Lock"
-                  isSvg
-                  size={30}
-                  className="shrink-0 opacity-90"
+              <legend className="mb-2 font-medium">
+                {t('settings.paymentAccountType')}
+              </legend>
+              <label className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="evmAccountType"
+                  checked={evmType === 'pq'}
+                  onChange={() => setEvmType('pq')}
                 />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-white">
-                    {t('settings.createSmartAccount')}
-                  </span>
-                  <span className="mt-1 block text-xs text-brand-graylight">
-                    {t('settings.createSmartAccountDescription')}
-                  </span>
-                </span>
-              </span>
-              <span className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-alpha-whiteAlpha100">
-                <Icon
-                  name="arrowright"
-                  isSvg
-                  size={18}
-                  className="opacity-90"
+                {t('settings.pqFrameAccount', {
+                  defaultValue: 'PQ Frame account',
+                })}
+              </label>
+              <label className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="evmAccountType"
+                  checked={evmType === 'legacy'}
+                  onChange={() => setEvmType('legacy')}
                 />
-              </span>
-            </button>
+                {t('settings.legacyEvmAccount', {
+                  defaultValue: 'Legacy ECDSA',
+                })}
+              </label>
+              <p role="status" className="text-sm text-brand-graylight">
+                {legacySelected
+                  ? t('settings.legacyEvmMigrationHint', {
+                      defaultValue:
+                        'Recreate the next legacy address from your phrase to move existing funds.',
+                    })
+                  : t('settings.pqFrameAccountUnavailable', {
+                      defaultValue:
+                        'Creating a Frame account is not available in this build.',
+                    })}
+              </p>
+            </fieldset>
+          )}
+
+          {isP2MRPaymentSupported && (
+            <fieldset
+              className="w-full space-y-3 text-left"
+              disabled={loading || isContextChanging}
+            >
+              <legend className="mb-2 font-medium">
+                {t('settings.paymentAccountType')}
+              </legend>
+              {(['p2mr', 'ecdsa'] as const).map((type) => (
+                <label key={type} className="flex items-center gap-3">
+                  <input
+                    type="radio"
+                    name="paymentAccountType"
+                    checked={payment.type === type}
+                    onChange={() => payment.select(type)}
+                  />
+                  {type === 'p2mr'
+                    ? t('settings.p2mrRecommended')
+                    : t('settings.recoverLegacySyscoinAccount')}
+                </label>
+              ))}
+              {payment.type === 'ecdsa' && (
+                <label className="block text-sm">
+                  {t('settings.legacySyscoinAccountIndex')}
+                  <input
+                    type="number"
+                    min="0"
+                    max="2147483647"
+                    step="1"
+                    value={legacyIndex}
+                    onChange={(event) => setLegacyIndex(event.target.value)}
+                    className="w-full"
+                  />
+                </label>
+              )}
+              {payment.type === 'p2mr' && payment.activation !== 'active' && (
+                <p role="status" className="text-sm text-brand-graylight">
+                  {t(
+                    payment.activation === 'checking'
+                      ? 'buttons.loading'
+                      : payment.activation === 'inactive'
+                      ? 'settings.p2mrInactive'
+                      : 'settings.p2mrAvailabilityUnknown'
+                  )}
+                </p>
+              )}
+              {payment.type === 'p2mr' && (
+                <p className="text-sm text-brand-graylight">
+                  {t('settings.createP2MRPaymentAccountDescription')}
+                </p>
+              )}
+            </fieldset>
           )}
 
           <PageActionFooter error={error}>
@@ -179,15 +269,17 @@ const CreateAccount = () => {
               type="submit"
               disabled={
                 loading ||
-                (smartAccountOnly &&
-                  (isContextChanging || !isSmartAccountSupported))
+                isContextChanging ||
+                smartAccountOnly ||
+                (isEvm && !legacySelected) ||
+                (recoveringLegacy && legacyAccountIndex === undefined)
               }
               loading={loading}
               id="create-btn"
               fullWidth
             >
-              {smartAccountOnly
-                ? t('settings.createSmartAccount')
+              {recoveringLegacy
+                ? t('settings.recoverLegacySyscoinAccount')
                 : t('buttons.create')}
             </Button>
           </PageActionFooter>

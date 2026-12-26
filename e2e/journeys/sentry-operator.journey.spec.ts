@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import path from 'path';
 
+import { SENTRY_NETWORKS } from '../../source/shared/sentryNetworks';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import {
@@ -15,6 +16,7 @@ import {
   createUtxoFixture,
   fixtureRead,
   installUtxoFixtureRoutes,
+  registerUtxoFixture,
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
@@ -106,9 +108,37 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
       }
     );
     await wallet.step(
+      'preview a payment backup after Chrome activates the wallet worker',
+      async () => {
+        const sdk = await import('@sidhujag/sysweb3-sentry/p2mr');
+        const key = await sdk.p2mrPaymentBackupFromSeed(
+          new Uint8Array(32).fill(1),
+          SENTRY_NETWORKS.testnet.genesisHash
+        );
+        const network = SENTRY_NETWORKS.testnet;
+        const address = sdk.sentryP2MRAddress(
+          sdk.paymentP2MRRoot(network.genesisHash, key.publicKey),
+          network.encoding.bech32Hrp
+        );
+        const result = await page.evaluate(
+          (backup) =>
+            chrome.runtime.sendMessage({
+              type: 'CONTROLLER_ACTION',
+              data: {
+                methods: ['wallet', 'previewP2MRPaymentBackup'],
+                params: [backup],
+              },
+            }),
+          key.backup
+        );
+        expect(result).toEqual({ address });
+      }
+    );
+    await wallet.step(
       'import a public synthetic BLS operator through the trusted wallet UI',
       async () => {
         await page.getByRole('button', { name: 'Import Sentry key' }).click();
+        await page.getByLabel('Key type').selectOption('bls-basic');
         await page.getByLabel('Key label').fill('Offline synthetic node');
         await page.getByLabel('Sentry private key (hex)').fill(OPERATOR_SECRET);
         await page.getByLabel('Wallet password').fill(E2E_CONFIG.password);
@@ -223,7 +253,7 @@ test('Sentry operator custody stays local, survives locking, and fits short wind
   }
 });
 
-for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
+for (const scheme of ['bls-basic', 'shrincs-sha256'] as const) {
   test(`real ${scheme} operator authorization binds the reviewed NEVM address and rejects another network`, async ({}, info) => {
     test.setTimeout(180000);
     const sdk = await import('@sidhujag/sysweb3-sentry');
@@ -250,7 +280,11 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
     const key =
       scheme === 'bls-basic'
         ? await sdk.importSentryOperatorKey(scheme, OPERATOR_SECRET)
-        : await sdk.deriveSentryOperatorKey(scheme, '01'.repeat(48));
+        : await sdk.deriveSentryOperatorKey(
+            scheme,
+            '01'.repeat(48),
+            SENTRY_NETWORKS.testnet.genesisHash
+          );
     const chain = {
       genesisHash:
         '0000066e1a6b9cfeac8295dce0cc8d9170690a74bc4878cf8a0b412554f5c222',
@@ -259,16 +293,25 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
     const node = {
       proTxHash: 'ab'.repeat(32),
       operatorPublicKey: key.publicKey,
-      ...(scheme === 'slh-dsa-shake-128s'
+      ...(scheme === 'shrincs-sha256'
         ? {
             globalKeyVersion: 1,
+            pqOwnerRecord: {
+              commitment: sdk.sentryP2MRRoot(
+                chain.genesisHash,
+                'owner',
+                '61'.repeat(48)
+              ),
+              keyVersion: 1,
+              activatedHeight: 1000,
+            },
             pqRecord: {
-              version: 1,
+              version: 2,
               profile: 1,
               keyVersion: 1,
               publicKey: key.publicKey,
               childKeyCommitmentHex:
-                '01000100eb0010000100000064000000' +
+                '01000200eb0010000100000064000000' +
                 '66'.repeat(32) +
                 '77'.repeat(32),
               activatedHeight: 1000,
@@ -309,7 +352,7 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
           })
       );
       await wallet.importSeedAndCreatePassword();
-      await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet.restoreLegacyTestnet(fixture.userAddress);
       await wallet.ensureOnHome();
       await wallet.gotoRoute('#/settings/sentry');
       const page = wallet.page;
@@ -352,24 +395,7 @@ for (const scheme of ['bls-basic', 'slh-dsa-shake-128s'] as const) {
             }),
           { method, params }
         );
-      // Keep the real background fetch on the same local deny-by-default fixture.
-      // Page route interception does not intercept service-worker fetch requests.
-      const activeNetwork = await page.evaluate(
-        () =>
-          new Promise<any>((resolve) => {
-            chrome.runtime.sendMessage(
-              {
-                type: 'CONTROLLER_ACTION',
-                data: { methods: ['wallet', 'getState'], params: [] },
-              },
-              (state) => resolve(state.vault.activeNetwork)
-            );
-          })
-      );
-      await controller('setActiveNetwork', [
-        { ...activeNetwork, url: server.url },
-        true,
-      ]);
+      await registerUtxoFixture(page, server.url);
       const target = '0x' + '12'.repeat(20);
       const request = sdk.buildSentryServiceUpdate({
         chain,

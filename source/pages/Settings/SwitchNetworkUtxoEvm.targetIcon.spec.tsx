@@ -57,6 +57,8 @@ jest.mock('components/Icon/Icon', () => ({
 }));
 jest.mock('utils/browser', () => ({ dispatchBackgroundEvent: jest.fn() }));
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
+import { ChainIcon } from 'components/ChainIcon';
 import { getMethodConfig } from 'scripts/Background/controllers/message-handler/method-registry';
 import {
   requestCoordinator,
@@ -71,20 +73,16 @@ const syscoin = {
   kind: INetworkType.Syscoin,
   chainId: 57,
   slip44: 57,
+  utxoBackendChain: 'main',
   label: 'Syscoin',
   url: 'https://syscoin.synthetic.invalid',
 };
-const ethereum = {
-  kind: INetworkType.Ethereum,
-  chainId: 1,
-  slip44: 60,
-  label: 'Ethereum',
-  url: 'https://ethereum.synthetic.invalid',
-};
+const ethereum = createExtensionEvmNetworks()[1];
 const bitcoin = {
   kind: INetworkType.Syscoin,
   chainId: 0,
   slip44: 0,
+  utxoBackendChain: 'main',
   label: 'Bitcoin',
   url: 'https://bitcoin.synthetic.invalid',
 };
@@ -92,6 +90,7 @@ const bitcoinTestnet = {
   kind: INetworkType.Syscoin,
   chainId: 1,
   slip44: 1,
+  utxoBackendChain: 'test',
   label: 'Bitcoin Testnet',
   url: 'https://bitcoin-testnet.synthetic.invalid',
 };
@@ -113,7 +112,7 @@ afterEach(() => {
 it.each([
   {
     method: 'eth_changeUTXOEVM',
-    previous: bitcoinTestnet,
+    previous: bitcoin,
     target: ethereum,
     expectedIcon: 'ethereum',
   },
@@ -121,6 +120,12 @@ it.each([
     method: 'sys_changeUTXOEVM',
     previous: ethereum,
     target: bitcoinTestnet,
+    expectedIcon: null,
+  },
+  {
+    method: 'sys_changeUTXOEVM',
+    previous: ethereum,
+    target: bitcoin,
     expectedIcon: 'bitcoin',
   },
   {
@@ -136,7 +141,7 @@ it.each([
     expectedIcon: 'syscoin',
   },
 ] as const)(
-  '$method from $previous.label to $target.label renders the real target-family icon',
+  '$method from $previous.label to $target.label checks target eligibility and icon',
   async ({ method, previous, target, expectedIcon }) => {
     mockState = {
       vault: {
@@ -153,7 +158,7 @@ it.each([
     const config = getMethodConfig(method);
     expect(config).toBeDefined();
     const next = jest.fn(async () => null);
-    await utxoEvmSwitchMiddleware(
+    const request = utxoEvmSwitchMiddleware(
       {
         originalRequest: {
           method,
@@ -164,6 +169,13 @@ it.each([
       } as any,
       next
     );
+    if (!expectedIcon) {
+      await expect(request).rejects.toThrow('unavailable for wallet activity');
+      expect(mockPopup).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      return;
+    }
+    await request;
     expect(mockPopup).toHaveBeenCalledTimes(1);
     const popup = mockPopup.mock.calls[0][0];
     expect(popup.route).toBe(MethodRoute.SwitchUtxoEvm);
@@ -175,9 +187,22 @@ it.each([
     expect(screen.getByText(target.label)).toBeVisible();
     const icons = screen.getAllByTestId('chain-symbol');
     expect(icons).toHaveLength(2);
-    // The real ChainIcon selects these SVG leaves. In particular, numeric 1
-    // must mean Ethereum or Bitcoin Testnet according to the target family.
     expect(icons[1]).toHaveAttribute('data-coin', expectedIcon);
     expect(mockControllerEmitter).not.toHaveBeenCalled();
   }
 );
+
+it('distinguishes Ethereum and Bitcoin Testnet icons without enabling a Testnet switch', () => {
+  const { rerender } = render(
+    <ChainIcon chainId={1} networkKind={INetworkType.Ethereum} />
+  );
+  expect(screen.getByTestId('chain-symbol')).toHaveAttribute(
+    'data-coin',
+    'ethereum'
+  );
+  rerender(<ChainIcon chainId={1} networkKind={INetworkType.Syscoin} />);
+  expect(screen.getByTestId('chain-symbol')).toHaveAttribute(
+    'data-coin',
+    'bitcoin'
+  );
+});

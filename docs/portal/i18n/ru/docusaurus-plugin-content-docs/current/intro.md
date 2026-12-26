@@ -5,24 +5,20 @@ slug: /
 
 Pali — это браузерное расширение-кошелек для пользователей и приложений, которым нужен доступ и к account-based, и к UTXO-based блокчейнам из одного уровня безопасности.
 
-Для EVM dapps Pali предоставляет MetaMask-совместимый провайдер `window.ethereum` с EIP-1193 запросами, EIP-6963 обнаружением, разрешениями аккаунтов, переключением сетей, подписанием, транзакциями и batch calls. Для Syscoin UTXO и Bitcoin-style приложений Pali предоставляет `window.pali` с методами аккаунтов, xpub, change address, подписания PSBT, транзакций и активов.
-
-Приложение может запросить создание смарт-аккаунта с помощью `wallet_prepareSmartAccount`.
-
-Отличие Pali — в сочетании возможностей: одна extension для EVM и Syscoin UTXO flows, быстрые чтения с fallbacks через Multicall3 и RPC batching, обычные аккаунты и модульные smart accounts, MetaMask-compatible стандарты для dapps и self-custody модель безопасности, где подпись, восстановление и account policy обеспечиваются подтверждениями пользователя и on-chain модулями, а не сервером Pali. Полную картину см. в [Что такое Pali?](./start-here/what-is-pali.md).
+Подключайте сайт, меняйте сеть и проверяйте балансы и квитанции через `window.ethereum`.
 
 ## Выберите свой путь
 
 - **Пользователям** стоит начать с [Начало работы](./users/getting-started.md).
 - **EVM-разработчикам** стоит начать с [Обнаружение провайдера](./developers/provider-discovery.md) и [Обзор EVM API](./evm-api/overview.md).
 - **UTXO и Syscoin разработчикам** стоит начать с [Обзор UTXO и Syscoin API](./utxo-syscoin-api/overview.md).
-- [Смарт-аккаунты](./passkeys-institutions/overview.md)
+- [Frames и уведомления о восстановлении](./users/frames-and-guardians.md)
 
 ## Поверхности провайдеров
 
 | Провайдер | Семейство цепей | Основное использование |
 | --- | --- | --- |
-| `window.ethereum` | EVM | MetaMask-совместимые интеграции dapps, подписание, транзакции, разрешения и EIP-5792 batches. |
+| `window.ethereum` | EVM | Доступ к аккаунтам, разрешения и выбор сети |
 | `window.pali` | UTXO / Syscoin | Syscoin UTXO аккаунты, подписание PSBT, workflows с xpub/change address и helpers для активов. |
 
 ## Важная модель безопасности

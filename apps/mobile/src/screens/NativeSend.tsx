@@ -1,3 +1,4 @@
+import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment';
 import { HIDDEN_BALANCE, useBalancePrivacy } from '../platform/balancePrivacy';
 import { WalletBackHandler as BackHandler } from '../ui/WalletBackHandler';
 import { SubmissionLeavePrompt } from './SubmissionLeavePrompt';
@@ -35,6 +36,7 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { isPublicAddress } from '../core/addresses';
 import { formatBaseUnits } from '../core/amounts';
 import {
   formatTokenUnits,
@@ -227,7 +229,13 @@ export function NativeSend({
   availableAmount,
   assetChoices,
   onChangeAsset,
+  onGuardian,
+  onNevmWallet,
+  frameHistory,
 }: {
+  frameHistory?: React.ReactNode;
+  onNevmWallet?(payment: NevmPayment): void;
+  onGuardian?(recipient: string, amount: string): void;
   controller: NativeTransferView;
   onChangeNetwork?(draft: Extract<NativeUnsignedSendDraft, { kind: 'evm' }>): void;
   draftNotice?: string;
@@ -732,6 +740,13 @@ export function NativeSend({
   const availableBalanceLabel = typeof availableBalanceAmount === 'string'
     ? t('mobile.sendAssetViews.utxo.availableAmount', { amount: shownAvailableBalance, symbol: availableBalanceSymbol })
     : `${t(token && (activeTokenSnapshot?.status === 'loading' || selectedToken?.status === 'loading') ? 'mobile.activityViews.nativeSptAssets.loadingBalance' : 'mobile.accountPortfolio.balanceUnavailable')} · ${availableBalanceSymbol}`;
+  const frameDraft = snapshot.phase === 'idle' && !draftCollectible && !recipientDraft.owner &&
+    !maximum && !nonce && feeChoice.kind === 'automatic';
+  const guardianReady = onGuardian && frameDraft;
+  const nevmDraft = onNevmWallet && frameDraft && !token && !replacement && !ledgerConnection
+    ? Object.freeze({ recipient: recipient.trim(), amount: amount.trim() }) : undefined;
+  const latestNevmDraft = useRef(nevmDraft);
+  useLayoutEffect(() => { latestNevmDraft.current = nevmDraft; }, [nevmDraft]);
   const footer = review ? <>
               <Button
                 title={reviewCancellation ? t('mobile.sendAssetViews.evm.submitCancellation') : review.replacement ? t('mobile.sendAssetViews.evm.submitSpeedUp') : t('mobile.sendAssetViews.evm.confirmAndSend')}
@@ -1005,6 +1020,24 @@ export function NativeSend({
                   if (busy || !lifetime.current.alive) return;
                   closeScanner(); onChangeNetwork(Object.freeze({ kind: 'evm', recipient, amount, nonce, tokenId, max: maximum, advanced, feeChoice: snapshotEvmFeeChoice(feeChoice) }));
                 } : undefined} />}
+              {snapshot.phase === 'idle' && !busy && !token && !draftCollectible && !replacement && frameHistory}
+              {nevmDraft && onNevmWallet && <Button title={`${t('mobile.networks.sendFrom')} ${t('settings.pqFrameAccount')}`}
+                icon="shield" variant="secondary" disabled={busy || !isNevmPayment(nevmDraft)}
+                onPress={() => {
+                  if (!lifetime.current.alive || busy || controller.getSnapshot() !== snapshot ||
+                      latestNevmDraft.current !== nevmDraft || !isNevmPayment(nevmDraft)) return;
+                  Keyboard.dismiss();
+                  onNevmWallet(nevmDraft);
+                }} />}
+              {guardianReady && <Button title={t('guardian.send')} icon="shield" variant="secondary"
+                disabled={busy || amount.length > 128 || !!recipient.trim() && !isPublicAddress(recipient.trim(), account.network)}
+                onPress={() => {
+                  const latest = latestRecipientOwner.current;
+                  if (!lifetime.current.alive || busy || controller.getSnapshot() !== snapshot ||
+                      latest.account !== account || latest.recipient !== recipient || latest.amount !== amount) return;
+                  Keyboard.dismiss();
+                  onGuardian(recipient.trim(), amount.trim());
+                }} />}
               {draftNotice && <Text accessibilityLiveRegion="polite" style={styles.muted}>{draftNotice}</Text>}
               <NativeSendInput
                 label={draftCollectible ? t('blacklist.recipientDescription') : t('mobile.sendAssetViews.evm.addressLabel', { network: capturedContext.name })}

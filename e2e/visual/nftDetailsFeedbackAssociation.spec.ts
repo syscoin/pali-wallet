@@ -1,15 +1,20 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { getNetworkConfig } from '@sidhujag/sysweb3-network';
 import { createHash } from 'crypto';
 import { HDNodeWallet, Interface } from 'ethers';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
-import { isolatedVaultEvmResult } from '../harness/isolatedVaultFixture';
+import {
+  isolatedVaultEvmResult,
+  initialAccountReads,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -522,7 +527,7 @@ for (const viewport of [
 ]) {
   test(`NFT collection detail feedback stays natively associated through malformed input and correction at ${viewport.width}x${viewport.height}`, async ({}, info) => {
     test.setTimeout(180_000);
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -547,29 +552,6 @@ for (const viewport of [
       undefined,
       "m/44'/60'/0'/0/0"
     ).address.toLowerCase();
-    const config = getNetworkConfig(57, 'sys');
-    const xpub = new sys.HDSigner(
-      UTXO_FIXTURE_SEED,
-      '',
-      false,
-      config.networks,
-      57,
-      config.types.zPubType,
-      84
-    ).getAccountXpub();
-    const emptyInventory = {
-      address: xpub,
-      balance: '0',
-      unconfirmedBalance: '0',
-      totalReceived: '0',
-      totalSent: '0',
-      txs: 0,
-      unconfirmedTxs: 0,
-      usedTokens: 0,
-      tokens: [],
-      tokensAsset: [],
-      transactions: [],
-    };
     const http = new Map<string, unknown>([
       [
         'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/addresses/addresses-darklist.json',
@@ -600,16 +582,6 @@ for (const viewport of [
       'https://blockbook-dev.syscoin.org',
     ])
       addGet(origin + '/api/v2/tickers/currency', { ts: 1, rates: { usd: 1 } });
-    for (const query of [
-      'details=tokenBalances&tokens=used',
-      'details=tokenBalances&tokens=nonzero',
-      'details=txsummary&pageSize=30',
-      'details=txs&pageSize=30',
-    ])
-      addGet(
-        'https://blockbook.syscoin.org/api/v2/xpub/' + xpub + '?' + query,
-        emptyInventory
-      );
     addGet(
       'https://api.coingecko.com/api/v3/simple/price?ids=syscoin&vs_currencies=usd&include_24hr_change=true',
       {
@@ -625,13 +597,10 @@ for (const viewport of [
       decimals: '0',
       balance: '1',
     };
-    for (const action of ['tokenlist', 'txlist', 'pendingtxlist', 'tokentx']) {
-      const url = new URL('https://explorer.tanenbaum.io/api');
-      url.searchParams.set('module', 'account');
-      url.searchParams.set('action', action);
-      url.searchParams.set('address', owner);
-      if (action === 'txlist' || action === 'tokentx')
-        url.searchParams.set('sort', 'desc');
+    for (const { action, url } of initialAccountReads(
+      'https://explorer.tanenbaum.io/api',
+      owner
+    )) {
       addGet(url.href, {
         status: action === 'tokenlist' ? '1' : '0',
         message: action === 'tokenlist' ? 'OK' : 'No transactions found',
@@ -694,6 +663,7 @@ for (const viewport of [
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url())) {
           const url = new URL(request.url());
@@ -949,8 +919,24 @@ for (const viewport of [
               observations.workerBefore = value;
             }
           );
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.ensureOnHome();
+          expect(
+            await wallet!.page.evaluate(async () => {
+              const { vault } = await chrome.runtime.sendMessage({
+                type: 'getCurrentState',
+              });
+              const { id, type } = vault.activeAccount;
+              const { paymentProfile, address, xpub } =
+                vault.accounts[type][id];
+              return { paymentProfile, address, xpub };
+            })
+          ).toEqual({
+            paymentProfile: 'shrincs-pending',
+            address: '',
+            xpub: '',
+          });
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await expect
             .poll(async () => (await publicScope(page)).ready)
@@ -1196,8 +1182,10 @@ for (const viewport of [
           );
           await assertScope();
           expect(
-            httpReads.some((url) => url.includes('/api/v2/xpub/' + xpub))
-          ).toBe(true);
+            httpReads.filter((url) =>
+              /\/api\/v2\/(xpub|address|utxo)\//.test(url)
+            )
+          ).toEqual([]);
           expect(
             httpReads.some(
               (url) =>

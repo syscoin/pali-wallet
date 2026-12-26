@@ -18,27 +18,27 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-const CHAIN_ID = 2;
-const LABEL = 'Synthetic LTC removal';
+const CHAIN_ID = 0;
+const LABEL = 'Bitcoin';
 const RPC = 'https://network-removal.synthetic.invalid';
-const VAULT_KEY = 'state-vault-2';
+const VAULT_KEY = 'state-vault-0';
 const PROFILE_KEY = `${VAULT_KEY}-passkey-profile`;
 const FAILURE = 'Synthetic network removal storage refusal';
 
-function litecoinFixture() {
-  const config = getNetworkConfig(CHAIN_ID, 'Litecoin');
+function bitcoinFixture() {
+  const config = getNetworkConfig(CHAIN_ID, 'btc');
   // The same public synthetic seed and installed derivation parameters as
   // normal wallet creation, never an exported key from the browser wallet.
-  const hd = new (sys.HDSigner as any)(
+  const hd = new sys.HDSigner(
     UTXO_FIXTURE_SEED,
-    null,
+    '',
     false,
     config.networks,
     CHAIN_ID,
     config.types.zPubType,
     84
   );
-  const key = hd.deriveKeypair("m/84'/2'/0'/0/0");
+  const key = hd.deriveKeypair("m/84'/0'/0'/0/0");
   return {
     xpub: hd.getAccountXpub() as string,
     address: sys.bitcoinjs.payments.p2wpkh({
@@ -103,8 +103,8 @@ test('inactive custom UTXO network removal retains its vault after storage refus
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
   expect(path.isAbsolute(E2E_CONFIG.extensionPath)).toBe(true);
   const previous = { ...E2E_CONFIG };
-  const fixture = litecoinFixture();
-  const proof = blockbookRegistrationProof('Litecoin');
+  const fixture = bitcoinFixture();
+  const proof = blockbookRegistrationProof('Bitcoin');
   const server = await startUtxoFixtureServer();
   const reads: string[] = [];
   const deniedWrites: string[] = [];
@@ -201,22 +201,13 @@ test('inactive custom UTXO network removal retains its vault after storage refus
       await expect(dialog).toHaveCount(0);
     };
     await wallet.step(
-      'add a custom UTXO network through the real RPC form',
+      'register a Bitcoin endpoint through the real RPC form',
       async () => {
         await wallet!.importSeedAndCreatePassword();
         await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
-        await wallet!.gotoRoute('#/settings/networks/custom-rpc');
-        const kind = page.getByRole('switch', {
-          name: en.settings.networkFamilyLabel.replace('{{family}}', 'Syscoin'),
-          exact: true,
-        });
-        if ((await kind.getAttribute('aria-checked')) !== 'true')
-          await kind.click();
-        await expect(kind).toHaveAttribute('aria-checked', 'true');
-        await page
-          .getByRole('combobox', { name: en.settings.label, exact: true })
-          .fill(LABEL);
-        await page.locator('input#rpc_symbol').fill('LTC');
+        await wallet!.gotoRoute('#/settings/networks/edit');
+        await expect(row()).toHaveCount(1);
+        await row().locator('button').first().click();
         const rpc = page.locator('input#rpc_url');
         await rpc.fill(RPC);
         await rpc.press('Tab');
@@ -235,7 +226,7 @@ test('inactive custom UTXO network removal retains its vault after storage refus
         await expect(save).toBeEnabled();
         const readsBeforeSave = reads.length;
         await save.click();
-        await expect(page).toHaveURL(/#\/home$/);
+        await expect(row()).toBeVisible();
         expect(
           [...proof.keys()].every((endpoint) =>
             reads.slice(readsBeforeSave).includes(endpoint)

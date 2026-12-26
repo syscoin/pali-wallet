@@ -22,7 +22,7 @@ On the extension's locked screen, select **Forgot password? Recover with seed**,
 
 With the saved wallet data intact, this flow preserves supported saved accounts, their derivation indexes, settings and signing records. Imported accounts are retained when their saved encrypted recovery copies are available. If required recovery data is missing or unsupported, recovery stops and preserves the existing wallet. Recovery does not move your funds.
 
-A clean installation or lost browser profile needs separate backups for imported private keys. The seed phrase alone restores seed-derived accounts; add them in their original derivation order. Hardware wallets may need to reconnect. Keep the relevant smart-account records backed up for recovery on another device.
+Back up imported keys separately. A recovery phrase restores accounts derived from that phrase.
 
 If recovery fails, check your phrase and retry. If it keeps failing, restart your browser. Never clear wallet storage to work around an operational error.
 
@@ -30,64 +30,4 @@ If recovery fails, check your phrase and retry. If it keeps failing, restart you
 
 After setting a password, you can enable passkey unlock for this extension installation. A synced passkey alone cannot restore the wallet on another device. Keep your recovery phrase and separate backups for imported keys.
 
-## Recovering smart accounts
-
-If you cannot verify a restored SLH-DSA key’s lifetime signature count, [switch to a fresh signing key](./post-quantum-signer#signature-limit) before using SLH-DSA for normal signing again.
-
-**Restoring wallet records and replacing account control are different operations.** Restoring a seed or discovering an existing smart account brings records back into Pali; it does not bypass the account's current signing policy or undo a completed guardian recovery.
-
-Pali smart-account recovery depends on the installed modules. A guardian recovery module can replace the active validator after the configured timelock if the guardian threshold signs the recovery intent. The recovery flow may:
-
-1. Reconstruct deterministic Pali account records from wallet metadata.
-2. Use guardian recovery when the active validator needs to be replaced.
-3. Skip accounts already in the wallet.
-4. Show recoverable accounts with balance and activity hints where available.
-5. Import the accounts selected by the user.
-
-### Guardian recovery quick guide
-
-- Set up a separately controlled guardian while your current approval method still works. New policies offer 3- or 7-day waits; the 10-minute choice is for known testnets only. Existing on-chain settings remain authoritative.
-- Start recovery with the configured guardian and a replacement approval method you control. The old method remains active until the request is finalized on-chain. After the waiting period, finish recovery before its expiry; the account address and funds stay in place.
-- For an unexpected request, use **Disable guardian recovery** from that account's recovery settings while you still control its current approval method. Confirmed removal invalidates pending recovery and removes the recovery path; it cannot undo a recovery already finalized. This action needs gas. Check an uncertain transaction on-chain before retrying.
-- For optional email monitoring through the external Sysnode service, sign in to [Sysnode Account → Recovery alerts](https://sysnode.info/account#recovery-alerts) with a verified email address, then connect the deployed smart account and approve a wallet signature. Signing keys remain in your wallet; email cannot cancel recovery.
-
-Email alerts may be delayed or not delivered. You can check recovery status directly in Pali.
-
-Follow the [complete guardian recovery guide](./smart-account-validators#guardian-recovery) for setup, finalization, ownership, and monitoring limits. Keep replacement credentials backed up; do not erase previous credentials that other accounts or networks may still use.
-
-## Dapp creation and wallet recovery
-
-When a dapp calls `wallet_prepareSmartAccount`, Pali creates a smart account and saves durable metadata locally after deployment and any requested validator setup completes.
-
-If a smart account exists on-chain and is missing locally, use Pali's wallet recovery flow. Pali skips accounts already present locally and lets the user choose which remaining accounts to import.
-
-## Recovery screens
-
-These screenshots use the English interface and example accounts. Labels and networks may differ in your wallet.
-
-### Choose a guardian
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/settings-smart-account-recover.png" target="_blank" rel="noreferrer">
-    <img src="/img/screens/settings-smart-account-recover.png" alt="Pali guardian address and recovery waiting-period choices" />
-  </a>
-  <figcaption>Choose the guardian address and waiting period before approving setup. The 10-minute option shown is for testnets; new production policies offer 3 or 7 days.</figcaption>
-</figure>
-
-### Review recovery removal
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/guardian-recovery-disable.png" target="_blank" rel="noreferrer" style={{ maxWidth: 400, margin: '0 auto' }}>
-    <img src="/img/screens/guardian-recovery-disable.png" alt="Pali confirmation for disabling guardian recovery" />
-  </a>
-  <figcaption>Review the account, network, and warning before confirming. This removes guardian recovery on-chain; it does not just disable emails.</figcaption>
-</figure>
-
-### Verify alert monitoring
-
-<figure>
-  <a className="pali-media-link" href="/img/screens/sysnode-recovery-enrollment.png" target="_blank" rel="noreferrer" style={{ maxWidth: 400, margin: '0 auto' }}>
-    <img src="/img/screens/sysnode-recovery-enrollment.png" alt="Sysnode linked recovery-alert account awaiting initial chain checks" />
-  </a>
-  <figcaption>Sysnode shows the recovery and monitoring status of each linked account. This example is still checking chain history.</figcaption>
-</figure>
+[Frames and guardian alerts](../users/frames-and-guardians.md)

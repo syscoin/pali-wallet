@@ -81,9 +81,9 @@ const prepare = async (payload: any, reversed = false) => {
   mockQuery[0] = reversed ? payload : ADDRESS;
   mockQuery[1] = reversed ? ADDRESS : payload;
   const view = render(<EthSign />);
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'buttons.confirm' })).toBeTruthy()
-  );
+  // The error modal renders before the initial loading delay ends.
+  await act(async () => jest.advanceTimersByTime(100));
+  expect(screen.getByRole('button', { name: 'buttons.confirm' })).toBeTruthy();
   return view;
 };
 
@@ -91,6 +91,7 @@ const signCalls = () =>
   mockEmitter.mock.calls.filter(([path]) => path.at(-1) === 'signTypedData');
 
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
   mockState = {
     vault: {
@@ -126,7 +127,11 @@ beforeEach(() => {
   });
   jest.spyOn(window, 'close').mockImplementation(() => undefined);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 describe.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
   '%s malformed payloads',

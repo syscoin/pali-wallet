@@ -6,14 +6,14 @@ PaliはアカウントベースのEVMネットワークとUTXOベースのネッ
 
 ## EVMモード
 
-EVMモードは`window.ethereum`を使用するdapps向けです。MetaMaskスタイルのアカウントリクエスト、トランザクション、署名、権限、トークン監視リクエスト、ネットワーク管理をサポートします。
+`window.ethereum` を使い、サイトの接続やネットワークの切り替え、残高やレシートの確認ができます。
 
 例:
 
-- RolluxおよびSyscoin NEVM dapps
+- Ethereum メインネットと Syscoin NEVM の dapp
 - ERC-20、ERC-721、ERC-1155の操作
-- EIP-712 typed data署名
-- スマートアカウントを作成
+
+zkSYS とそのテストネット（zkTanenbaum）では、残高や取引のレシートを確認できます。現在、どちらのネットワークでも、Pali は Earn を含むウェブサイトからのメッセージ署名やトランザクション送信のリクエストをブロックします。
 
 ## UTXOモード
 
@@ -43,3 +43,5 @@ await window.pali.request({
 ```
 
 UTXOコンテキストとEVMコンテキストを切り替えると、アクティブなアカウントファミリーが変わるため、dappの再接続が必要になる場合があります。
+
+[Frame とガーディアン通知](../users/frames-and-guardians.md)

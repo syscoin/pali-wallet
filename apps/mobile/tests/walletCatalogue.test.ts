@@ -92,6 +92,7 @@ test('new wallet catalogue creation is durable, idempotent and exposes no key or
     const before = await f.storage.keyringStorage.get('vault');
     const snapshot = await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current);
     assert.equal(snapshot.accounts[0]?.address, ADDRESS);
+    assert.equal(snapshot.accounts[0]?.legacyEvmWalletKey, true);
     assert.deepEqual(snapshot.active, { accountId: 'hd:60:0', networkId: 'ethereum' });
     assert.equal(Object.isFrozen(snapshot), true);
     assert.equal(Object.isFrozen(snapshot.accounts[0]), true);
@@ -479,13 +480,15 @@ test('built-in UTXO endpoint override survives cold reopen without changing acco
   } finally { await f.cleanup(); }
 });
 
-test('custom registration survives reopen, explicit edits and removal without default rewriting', async () => {
+test('supported registration survives reopen, explicit edits and removal without default rewriting', async () => {
   const f = await fixture();
   try {
     const catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     let state = await catalogue.reconcile(f.identity, current);
     state = await catalogue.mutate(state.revision, { kind: 'remove-network', id: 'zksys' }, current);
-    const custom = createNativeNetwork({ id: 'custom:421614', name: 'Custom test network', kind: 'evm', chainId: '421614', rpcUrl: 'https://rpc.example/custom', slip44: 60, symbol: 'GAS', decimals: 18, testnet: true });
+    const unsupported = createNativeNetwork({ ...getNativeNetwork('rollux'), id: 'custom:421614', chainId: '421614', rpcUrl: 'https://rpc.example/custom' });
+    await assert.rejects(catalogue.mutate(state.revision, { kind: 'save-network', registration: unsupported }, current), /unavailable/);
+    const custom = createNativeNetwork({ ...getNativeNetwork('syscoin-nevm-testnet'), name: 'My Tanenbaum' });
     state = await catalogue.mutate(state.revision, { kind: 'save-network', registration: custom }, current);
     state = await catalogue.mutate(state.revision, { kind: 'select-network', id: custom.id }, current);
     assert.deepEqual({...state.networks.find((network) => network.id === custom.id)!}, {...custom});
@@ -497,7 +500,7 @@ test('custom registration survives reopen, explicit edits and removal without de
     assert.deepEqual(await f.storage.keyringStorage.get(WALLET_CATALOGUE_KEY), row);
     assert.equal(state.active.networkId, custom.id);
     await assert.rejects(reopened.mutate(state.revision, { kind: 'remove-network', id: custom.id }, current));
-    state = await reopened.mutate(state.revision, { kind: 'select-network', id: 'ethereum' }, current);
+    state = await reopened.mutate(state.revision, { kind: 'select-network', id: 'syscoin-nevm' }, current);
     state = await reopened.mutate(state.revision, { kind: 'remove-network', id: custom.id }, current);
     assert.equal(state.networks.some((network) => network.id === custom.id), false);
   } finally { await f.cleanup(); }
@@ -508,8 +511,8 @@ test('padded network text and 32-character symbol survive real storage and cold 
   try {
     let catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     let state = await catalogue.reconcile(f.identity, current);
-    const registration = createNativeNetwork({ id: 'custom:31337', name: `  ${'Long network '.repeat(8)}  `,
-      symbol: ` ${'x'.repeat(32)} `, kind: 'evm', chainId: '31337', rpcUrl: 'https://rpc.example/long', slip44: 60, decimals: 18, testnet: true });
+    const registration = createNativeNetwork({ ...getNativeNetwork('syscoin-nevm-testnet'), name: `  ${'Long network '.repeat(8)}  `,
+      symbol: ` ${'x'.repeat(32)} ` });
     state = await catalogue.mutate(state.revision, { kind: 'save-network', registration }, current);
     const before = await f.storage.keyringStorage.get(WALLET_CATALOGUE_KEY);
     await f.reopen();
@@ -528,13 +531,13 @@ test('network selection preserves HD identity and counters while stale writers c
   try {
     const catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     const start = await catalogue.reconcile(f.identity, current);
-    const next = await catalogue.mutate(start.revision, { kind: 'select-network', id: 'rollux' }, current);
+    const next = await catalogue.mutate(start.revision, { kind: 'select-network', id: 'syscoin-nevm-testnet' }, current);
     assert.deepEqual(next.accounts, start.accounts);
     assert.equal(Object.keys(catalogue.privateRecords.groups[0]!.accounts.HDAccount).length, 1);
-    assert.equal(next.active.networkId, 'rollux');
-    await assert.rejects(catalogue.mutate(start.revision, { kind: 'select-network', id: 'base' }, current), /CATALOGUE_CONTEXT_CHANGED/);
+    assert.equal(next.active.networkId, 'syscoin-nevm-testnet');
+    await assert.rejects(catalogue.mutate(start.revision, { kind: 'select-network', id: 'syscoin-nevm' }, current), /CATALOGUE_CONTEXT_CHANGED/);
     await f.reopen();
-    assert.equal((await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current)).active.networkId, 'rollux');
+    assert.equal((await new NativeWalletCatalogue(f.storage.keyringStorage).reconcile(f.identity, current)).active.networkId, 'syscoin-nevm-testnet');
   } finally { await f.cleanup(); }
 });
 
@@ -564,7 +567,7 @@ test('catalogue removal retains signed records from every chain without owning t
   } finally { await f.cleanup(); }
 });
 
-test('same-chain RPC/name edits preserve wire bytes, signer identity, tokens and archived history', async () => {
+test('same-chain display edits preserve wire bytes, signer identity, tokens and archived history', async () => {
   const f = await fixture();
   try {
     const { NativeTokenRegistry } = await import('../src/portfolio/tokenRegistry.ts');
@@ -572,9 +575,9 @@ test('same-chain RPC/name edits preserve wire bytes, signer identity, tokens and
     const store = await signedStore(f);
     const catalogue = new NativeWalletCatalogue(f.storage.keyringStorage);
     let state = await catalogue.reconcile(f.identity, current);
-    const before = getNativeNetwork('ethereum', state.networks);
+    const before = getNativeNetwork('syscoin-nevm', state.networks);
     const signer = new Wallet('0x' + '1'.padStart(64, '0'));
-    const owner = { walletFingerprint: f.identity.walletFingerprint, address: signer.address, chainId: '1' };
+    const owner = { walletFingerprint: f.identity.walletFingerprint, address: signer.address, chainId: '57' };
     const history = new NativeActivityHistory(f.storage.keyringStorage);
     const archiveConfirmed = async (activity: import('../src/activity/types.ts').LocalActivityRecord) => {
       const { operation, transactionType, originalHash, speedUpEligible, ...record } = activity;
@@ -586,30 +589,32 @@ test('same-chain RPC/name edits preserve wire bytes, signer identity, tokens and
       await history.recordObservation({ ...record, recipient: record.recipient, phase: 'confirmed' }, current);
     };
     const originalView = store.view(signer.address, 0, before);
-    const previousRaw = await signer.signTransaction({ type: 2, chainId: 1, nonce: 0, to: '0x1111111111111111111111111111111111111111', value: 2n, gasLimit: 25200n, maxFeePerGas: 2n, maxPriorityFeePerGas: 1n });
+    const previousRaw = await signer.signTransaction({ type: 2, chainId: 57, nonce: 0, to: '0x1111111111111111111111111111111111111111', value: 2n, gasLimit: 25200n, maxFeePerGas: 2n, maxPriorityFeePerGas: 1n });
     const previous = await originalView.saveSigned(previousRaw);
     await originalView.transition(previous.hash, 'confirmed');
     const previousActivity = (await originalView.activities()).records[0];
     assert.ok(previousActivity?.recipient);
     await archiveConfirmed(previousActivity);
     const previousHistory = await history.load(createActivityScope(owner.walletFingerprint, 'hd:60:0', owner.address, before), current);
-    const raw = await signer.signTransaction({ type: 2, chainId: 1, nonce: 1, to: '0x1111111111111111111111111111111111111111', value: 1n, gasLimit: 25200n, maxFeePerGas: 2n, maxPriorityFeePerGas: 1n });
+    const raw = await signer.signTransaction({ type: 2, chainId: 57, nonce: 1, to: '0x1111111111111111111111111111111111111111', value: 1n, gasLimit: 25200n, maxFeePerGas: 2n, maxPriorityFeePerGas: 1n });
     const pending = await originalView.saveSigned(raw); await originalView.transition(pending.hash, 'attempted');
-    const original = await store.records.readExact(store.session, '1', signer.address, pending.hash);
+    const original = await store.records.readExact(store.session, '57', signer.address, pending.hash);
     const tokens = new NativeTokenRegistry(f.storage.keyringStorage);
     const scope = { ...owner, accountId: 'hd:60:0', network: before.id, registrationHash: before.registrationHash };
     const token = { contractAddress: '0x2222222222222222222222222222222222222222', name: 'Token', symbol: 'T', decimals: 6 };
     await tokens.add(scope, 0, token, current);
     const profile = await store.session.keyring.getPrivateRecordProfileId();
     const encoded = await f.storage.signedRecords.read(profile);
-    const edited = createNativeNetwork({ ...before, name: 'Ethereum custom provider', rpcUrl: 'https://other.example/rpc' });
+    const otherEndpoint = createNativeNetwork({ ...before, rpcUrl: 'https://other.example/rpc' });
+    await assert.rejects(catalogue.mutate(state.revision, {kind: 'save-network', registration: otherEndpoint}, current), /unavailable/);
+    const edited = createNativeNetwork({ ...before, name: 'My Syscoin NEVM' });
     state = await catalogue.mutate(state.revision, { kind: 'save-network', registration: edited }, current);
     const changed = store.view(signer.address, 0, edited);
     assert.equal((await changed.load())!.rawTransaction, raw);
     assert.equal(await f.storage.signedRecords.read(profile), encoded);
-    assert.deepEqual(await store.records.readExact(store.session, '1', signer.address, pending.hash), original);
+    assert.deepEqual(await store.records.readExact(store.session, '57', signer.address, pending.hash), original);
     assert.deepEqual(original!.signer, { id: 0, type: 'HDAccount' });
-    assert.equal(original!.chainId, '1'); assert.equal(original!.from, signer.address.toLowerCase());
+    assert.equal(original!.chainId, '57'); assert.equal(original!.from, signer.address.toLowerCase());
     assert.deepEqual((await tokens.load({ ...scope, registrationHash: edited.registrationHash }, current)).items, [token]);
     assert.deepEqual(await history.load(createActivityScope(owner.walletFingerprint, 'hd:60:0', owner.address, edited), current), previousHistory);
     await changed.transition(pending.hash, 'confirmed');
@@ -622,6 +627,6 @@ test('same-chain RPC/name edits preserve wire bytes, signer identity, tokens and
     const retained = new EvmSignedRecords(f.storage.signedRecords);
     const reopened = createNativeSignedRecordView(retained, store.session, f.identity.walletFingerprint, { index: 0, type: 'HDAccount', address: signer.address }, edited);
     assert.equal((await reopened.load())!.rawTransaction, raw);
-    assert.deepEqual((await retained.readExact(store.session, '1', signer.address, pending.hash))!.signer, original!.signer);
+    assert.deepEqual((await retained.readExact(store.session, '57', signer.address, pending.hash))!.signer, original!.signer);
   } finally { await f.cleanup(); }
 });

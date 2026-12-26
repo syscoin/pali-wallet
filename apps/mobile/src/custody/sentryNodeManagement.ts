@@ -1,9 +1,11 @@
+import { createColdWithdrawals, hasColdKey, type ColdScope, type ColdUnlock } from '../../../../source/wallet/sentryColdWithdrawal.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import { HOST_WALLET_AUTHENTICATION, isHostWalletAuthentication } from '../../../../source/shared/walletAuthentication.ts';
 import { SENTRY_NETWORKS } from '../../../../source/shared/sentryNetworks.ts';
 import { readSentryServiceSettings } from '../../../../source/shared/sentrySettings.ts';
 import {
   createSentryCollateralRegistry,
+  publicCollateral,
   type SentryCollateralScope,
   type createSentryCollateralCoordinator,
   type SentryCollateralReservation,
@@ -103,6 +105,11 @@ export function createNativeSentryCollateral(ports: CollateralPorts) {
 
 type NodePorts = CollateralPorts &
   Readonly<{
+    cold?: Pick<ColdScope, 'url' | 'recipient' | 'runCrypto'> & {
+      check(): void;
+      keys(): Promise<readonly import('../../../../source/wallet/sentryKeyVault.ts').SentryKeySummary[]>;
+      unlock: ColdUnlock;
+    };
     authenticate(check: () => void): Promise<void>;
     isAuthenticating(): boolean;
     fetch: typeof globalThis.fetch;
@@ -124,6 +131,32 @@ export function createNativeSentryNodeManagement(ports: NodePorts) {
     ...ports,
     assertCurrent: check,
   });
+  const cold = ports.cold;
+  const withdrawals = createColdWithdrawals();
+  const withdraw = cold && owner.network !== 'regtest' ? {
+    prepare: (point: SentryCollateralReservation) => ports.run(async () => {
+      check();
+      cold.check();
+      if (owner.network === 'regtest') throw new Error('Unsupported Sentry network');
+      return withdrawals.prepare({
+        network: owner.network,
+        recipient: cold.recipient,
+        walletIdentity: ports.rootPublicIdentity,
+        url: cold.url,
+        lifetime: ports.lifetime,
+        check: () => { check(); cold.check(); },
+        settings: async () => ({
+          ...readSentryServiceSettings(await ports.readSettings(), owner.network),
+          keys: await cold.keys(),
+        }),
+        fetch: ports.fetch,
+        runCrypto: cold.runCrypto,
+        registry: collateral.registry,
+      }, point);
+    }),
+    confirm: (id: string, acknowledged: boolean) =>
+      ports.run(() => withdrawals.confirm(id, acknowledged, cold.unlock)),
+  } : undefined;
   const manager = createSentryNodeManagement({
     captureScope: () => {
       check();
@@ -151,7 +184,7 @@ export function createNativeSentryNodeManagement(ports: NodePorts) {
         network: owner.network,
         serviceUrl: settings.serviceUrl,
         linkedNodes: stored?.linkedNodes ?? [],
-        collateral: stored?.collateral ?? [],
+        collateral: (stored?.collateral ?? []).map(publicCollateral),
       };
     },
     fetch: ports.fetch,
@@ -182,12 +215,21 @@ export function createNativeSentryNodeManagement(ports: NodePorts) {
   const dispose = () => {
     disposed = true;
     ports.lifetime.removeEventListener('abort', dispose);
+    withdrawals.cancel();
     manager.dispose();
   };
   ports.lifetime.addEventListener('abort', dispose, { once: true });
   return Object.freeze({
     isAuthenticating: ports.isAuthenticating,
-    list: () => ports.run(() => manager.list()),
+    ...(withdraw && { withdraw }),
+    list: () => ports.run(async () => {
+      const summary = await manager.list();
+      check();
+      if (!withdraw || !cold) return summary;
+      const available = hasColdKey(await cold.keys());
+      check();
+      return available ? { ...summary, canWithdraw: true as const } : summary;
+    }),
     prepareLink: (request: unknown, origin: string) =>
       ports.run(() => manager.prepareLink(request, origin)),
     confirmLink: (review: SentryNodeLinkReview) => manager.confirmLink(review),

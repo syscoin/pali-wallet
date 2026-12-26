@@ -37,7 +37,7 @@ test('custom SPT validation recovers after coalesced input undo without importin
       server.url
     );
     await wallet.importSeedAndCreatePassword();
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.restoreLegacyTestnet(fixture.utxo.userAddress);
     await wallet.ensureOnHome();
     const page = wallet.page;
     await page.locator('#assets-btn').click();

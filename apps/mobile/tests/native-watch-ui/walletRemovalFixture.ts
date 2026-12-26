@@ -84,7 +84,7 @@ export function createWalletRemovalFixture(
     },
   });
   const runtime: Pick<KeyringRuntime, 'authorizeWalletRemoval' | 'catalogue'> = {
-    catalogue: { ...catalogue, getControlSnapshot: () => null, getMonitoringSnapshot: () => null,
+    catalogue: { ...catalogue, getControlSnapshot: () => null, getMonitoringSnapshot: () => null, subscribePaymentPages: () => () => {},
       previewNetworkSelection() { throw Error('Dapp network control is outside this removal fixture'); } },
     async authorizeWalletRemoval(signal, authentication, guard, beforeSnapshot) {
       guard();

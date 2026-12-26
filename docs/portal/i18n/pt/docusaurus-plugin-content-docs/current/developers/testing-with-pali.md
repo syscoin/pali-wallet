@@ -12,35 +12,42 @@ A dapp de teste da Syscoin está hospedada em:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-Ela inclui `wallet_prepareSmartAccount`, `wallet_sendCalls`, geração de lote de allowance ERC-20 e solicitações comuns de carteira.
-
 ## Dapp de teste local
 
-Se você precisa testar mudanças não publicadas:
+Use o Yarn 1.22.22 com a versão do Node.js indicada no arquivo `.nvmrc` de cada repositório. Os exemplos usam o nvm. O dapp de teste precisa de `yarn setup` para executar os scripts de instalação necessários.
 
 ```bash
 git clone https://github.com/syscoin/test-dapp.git
 cd test-dapp
-yarn install
+nvm use
+yarn setup
 yarn start
 ```
 
+Mantenha o servidor em execução e abra `http://localhost:9011`.
+
 ## Extensão Pali local
+
+Execute os comandos a seguir em outro terminal.
 
 ```bash
 git clone https://github.com/syscoin/pali-wallet.git
-cd pali_wallet
-yarn install
+cd pali-wallet
+nvm use
+yarn install --frozen-lockfile
 yarn dev:chrome
 ```
 
 Depois carregue `build/chrome` pela página de desenvolvedor de extensões do navegador.
 
-## Testes de contas inteligentes
+## Solicitações EVM
 
-1. Conecte a Pali pelo seletor de provider padrão.
-2. Crie ou recupere uma conta inteligente.
-3. Implante a conta e adicione saldo se o teste exigir.
-4. Construa um lote ERC-20 approve mais `transferFrom`.
-5. Envie o lote com `wallet_sendCalls`.
-6. Confira as chamadas decodificadas e confirme o lote inteiro de uma só vez na Pali.
+Use uma conta comum na Ethereum (1) ou na NEVM (57 ou 5700). Para enviar pela Ethereum Sepolia (11155111), adicione primeiro essa rede de teste pela lista de redes.
+
+Contas ECDSA comuns não podem enviar transações por dapps em nenhuma das duas redes zkSYS. A assinatura com Frame para sites ainda não está disponível ao público. Na 5757, sites configurados podem solicitar assinaturas e transferências a contas Frame compatíveis pelos métodos padrão. Na 57057, não há assinador para sites.
+
+Use `eth_sendTransaction` para uma transação, `personal_sign` para uma mensagem e `eth_signTypedData_v4` para dados estruturados. Confirme separadamente a autorização do token e a transferência pela ponte.
+
+Nos testes em dispositivos móveis, a permissão de recebimento na NEVM (5700) só permite revisar e confirmar o endereço de destino. Ela não permite gastar fundos nem alterar a origem selecionada. Sem essa permissão, insira e confira manualmente o endereço de recebimento separado.
+
+[Frames e alertas de guardiões](../users/frames-and-guardians.md)

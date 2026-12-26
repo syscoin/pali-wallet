@@ -22,12 +22,14 @@ jest.mock('state/store', () => ({
 
 import { SoftwareKeyring } from '@sidhujag/sysweb3-keyring/cjs/software.js';
 import { EthereumTransactions } from '@sidhujag/sysweb3-keyring/cjs/transactions/ethereum';
+import { serializePreparedEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-envelope.js';
 import * as prepared from '@sidhujag/sysweb3-keyring/cjs/transactions/prepared-evm.js';
 import { webcrypto } from 'crypto';
 import { Transaction } from 'ethers/transaction';
 import { Wallet } from 'ethers/wallet';
 
 import { getController } from '..';
+import { EVM_NETWORK_DEFINITIONS } from '../../../shared/evmNetworks';
 import { EvmSignedRecords } from '../../../wallet/evmSignedRecords';
 import { walletPersistenceGate } from 'state/paliStorage';
 import { KeyringAccountType } from 'types/network';
@@ -35,6 +37,7 @@ import { getWalletNavigationScope } from 'utils/navigationState';
 import { blacklistService } from 'utils/security/blacklistService';
 
 import MainController from './MainController';
+import SmartAccountController from './smartAccount';
 
 const signer = new Wallet('0x' + '1'.padStart(64, '0'));
 const recipient = '0x' + '2'.repeat(40);
@@ -51,20 +54,26 @@ function fixture(
       isBitcoinBased: false,
       activeAccount: { id: 0, type: accountType },
       activeNetwork: {
-        kind: 'ethereum',
-        chainId: 123,
-        slip44: 60,
-        url: 'https://native-final.invalid',
+        ...EVM_NETWORK_DEFINITIONS.find(
+          ({ network }) => network.chainId === 57057
+        )!.network,
       },
       accounts: {
         [accountType]: {
-          0: { address: signer.address, xpub: signer.signingKey.publicKey },
+          0: {
+            address: signer.address,
+            xpub: signer.signingKey.publicKey,
+            xprv: 'fixture ciphertext',
+            isImported: accountType === KeyringAccountType.Imported,
+          },
         },
         Ledger: {},
         Trezor: {},
         SmartAccount: {},
       },
-      accountTransactions: { [accountType]: { 0: { ethereum: { 123: [] } } } },
+      accountTransactions: {
+        [accountType]: { 0: { ethereum: { 57057: [] } } },
+      },
     },
     vaultGlobal: { activeSlip44: 60 },
   };
@@ -75,6 +84,8 @@ function fixture(
     balance: 1000000,
     height: 16,
     reorg: false,
+    pendingNonce: '0x0',
+    legacyPendingHash: '',
   };
   const calls: Array<{ method: string; params: unknown[] }> = [];
   const rpc = {
@@ -97,8 +108,20 @@ function fixture(
           baseFeePerGas: `0x${state.baseFee.toString(16)}`,
         };
       }
-      if (method === 'eth_getTransactionCount') return '0x0';
-      if (method === 'eth_getTransactionByHash') return null;
+      if (method === 'eth_getTransactionCount')
+        return params[1] === 'pending' ? state.pendingNonce : '0x0';
+      if (method === 'eth_getTransactionByHash')
+        return state.legacyPendingHash && params[0] === state.legacyPendingHash
+          ? {
+              hash: state.legacyPendingHash,
+              from: signer.address,
+              nonce: '0x0',
+              chainId: '0xdee1',
+              blockHash: null,
+              blockNumber: null,
+              transactionIndex: null,
+            }
+          : null;
       if (method === 'eth_getBalance') return `0x${state.balance.toString(16)}`;
       if (method === 'eth_estimateGas') return `0x${state.gas.toString(16)}`;
       throw new Error(`Unexpected RPC ${method}`);
@@ -174,7 +197,7 @@ function fixture(
   const input = {
     from: signer.address,
     to: recipient,
-    chainId: 123,
+    chainId: 57057,
     nonce: 0,
     value: '1',
     data: '0x',
@@ -213,7 +236,6 @@ function fixture(
         undefined,
         {
           nativeReview: { id: review.id, scope },
-          clearNavigation: false,
         }
       );
     },
@@ -231,6 +253,20 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe.each([0, 2] as const)('native type %s final fee admission', (type) => {
+  it('retains an acknowledged hash without copying it to a replacement wallet', async () => {
+    const f = fixture(type, 'storage');
+    f.rpc.sendTransaction.mockImplementationOnce(async (raw) => {
+      f.wallet.walletSessionGeneration += 1;
+      return { hash: Transaction.from(raw).hash, nonce: 0 };
+    });
+    const result = await f.send();
+    expect(f.rpc.sendTransaction).toHaveBeenCalledTimes(1);
+    expect(result.hash).toBe(
+      Transaction.from(f.rpc.sendTransaction.mock.calls[0][0]).hash
+    );
+    expect(f.wallet.sendAndSaveTransaction).not.toHaveBeenCalled();
+  });
+
   it.each(['signing', 'storage'] as const)(
     'keeps unchanged exact bytes after %s',
     async (boundary) => {
@@ -288,6 +324,47 @@ describe.each([0, 2] as const)('native type %s final fee admission', (type) => {
       false,
     ]);
   });
+
+  it.each([
+    'network request',
+    'session',
+    'account',
+    'endpoint',
+    'pending nonce',
+    'legacy pending',
+  ] as const)(
+    'declines a changed %s after journal persistence',
+    async (change) => {
+      const f = fixture(type, 'storage');
+      delete (f.input as { nonce?: number }).nonce;
+      const hash = '0x' + 'ab'.repeat(32);
+      f.setMutation(() => {
+        if (change === 'network request')
+          f.wallet.networkRequestGeneration += 2;
+        if (change === 'session') f.wallet.walletSessionGeneration++;
+        if (change === 'account') mockState.vault.activeAccount.id = 1;
+        if (change === 'endpoint')
+          mockState.vault.activeNetwork.url = 'https://changed.invalid';
+        if (change === 'pending nonce') f.state.pendingNonce = '0x1';
+        if (change === 'legacy pending') {
+          f.state.legacyPendingHash = hash;
+          mockState.vault.accountTransactions.HDAccount[0].ethereum[57057] = [
+            { hash, from: signer.address, nonce: 0 },
+          ];
+        }
+      });
+      await expect(f.send()).rejects.toMatchObject({
+        transactionNotBroadcast: true,
+      });
+      expect(f.signed).toHaveBeenCalledTimes(1);
+      expect(f.saved()).toBeDefined();
+      expect(f.rpc.sendTransaction).not.toHaveBeenCalled();
+      if (change === 'legacy pending')
+        expect(f.rpc.send).toHaveBeenCalledWith('eth_getTransactionByHash', [
+          hash,
+        ]);
+    }
+  );
 
   it('accepts a new canonical head after persistence', async () => {
     const f = fixture(type, 'storage');
@@ -353,3 +430,159 @@ describe.each([0, 2] as const)('native type %s final fee admission', (type) => {
     }
   );
 });
+
+describe.each([KeyringAccountType.Ledger, KeyringAccountType.Trezor])(
+  '%s native hardware review',
+  (account) => {
+    function device(chainId: number, type: 0 | 2 = 2) {
+      const f = fixture(type, 'signing', account);
+      const { wallet } = f;
+      mockState.vault.activeNetwork = {
+        ...EVM_NETWORK_DEFINITIONS.find(
+          ({ network }) => network.chainId === chainId
+        )!.network,
+      };
+      mockState.vault.accounts[account][0] = {
+        address: signer.address,
+        isLedgerWallet: account === KeyringAccountType.Ledger,
+        isTrezorWallet: account === KeyringAccountType.Trezor,
+      };
+      const sdk = wallet.ethereumTransaction;
+      const sign = jest.fn((tx: Transaction) => {
+        const { r, s, v } = signer.signingKey.sign(tx.unsignedHash);
+        return { r: r.slice(2), s: s.slice(2), v: v.toString(16) };
+      });
+      sdk.ledgerSigner = {
+        evm: {
+          signEVMTransaction: async ({ rawTx }: any) =>
+            sign(Transaction.from('0x' + rawTx)),
+        },
+      };
+      sdk.trezorSigner = {
+        signEthTransaction: async ({ tx }: any) => ({
+          success: true,
+          payload: sign(Transaction.from({ ...tx, type })),
+        }),
+      };
+      wallet.smartAccount = Object.assign(
+        Object.create(SmartAccountController.prototype),
+        {
+          deps: {
+            getWalletSessionGeneration: () => wallet.walletSessionGeneration,
+          },
+        }
+      );
+
+      const scope = getWalletNavigationScope();
+      const input = { ...f.input, chainId, nonce: undefined };
+      const quote = (patch = {}) =>
+        wallet.reviewWalletEvmFee({ ...input, ...patch }, scope);
+      const submit = (review: any, patch = {}) =>
+        wallet.sendAndSaveEthTransaction(
+          { ...review.transaction, ...patch },
+          type === 0,
+          undefined,
+          undefined,
+          {
+            hardwareScope: scope,
+            genericReviewId: review.id,
+            submission: { kind: 'transaction' },
+          }
+        );
+      return { ...f, sign, quote, submit };
+    }
+    it.each([1, 57, 5700])(
+      'submits only the reviewed bytes on %s',
+      async (chain) => {
+        const f = device(chain, chain === 57 ? 0 : 2);
+        const quote = await f.quote(
+          chain === 5700 ? { maxPriorityFeePerGas: '0' } : {}
+        );
+        expect(quote.maximumFeeUnits).toBe('252000');
+        const result = await f.submit(quote);
+        const raw = Transaction.from(f.rpc.sendTransaction.mock.calls[0]![0]);
+        expect(raw.hash).toBe(result.hash);
+        expect(raw.from).toBe(signer.address);
+        expect(raw.to).toBe(recipient);
+        expect(raw.value).toBe(BigInt(1));
+        expect(raw.chainId).toBe(BigInt(chain));
+        if (chain === 5700) expect(raw.maxPriorityFeePerGas).toBe(BigInt(0));
+        expect(f.signed).not.toHaveBeenCalled();
+        expect(raw.unsignedSerialized).toBe(
+          serializePreparedEvmTransaction(quote.transaction)
+        );
+        expect(f.sign.mock.calls[0]![0].unsignedHash).toBe(raw.unsignedHash);
+        await expect(f.submit(quote)).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+        });
+        expect(f.sign).toHaveBeenCalledTimes(1);
+        expect(f.rpc.sendTransaction).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it.each([5757, 57057])(
+      'keeps zkSYS %s outside hardware authorization',
+      async (chain) => {
+        const f = device(chain);
+        await expect(f.quote()).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+        });
+        expect(f.rpc.send).not.toHaveBeenCalled();
+        expect(f.sign).not.toHaveBeenCalled();
+      }
+    );
+    it('requires a current native transfer and the unchanged reviewed envelope', async () => {
+      const f = device(57);
+      for (const change of [
+        { data: '0x1234' },
+        { to: null },
+        { value: '0' },
+        { maxFeePerGas: '0', maxPriorityFeePerGas: '0' },
+        { accessList: [{ address: recipient, storageKeys: [] }] },
+      ]) {
+        await expect(f.quote(change)).rejects.toThrow();
+      }
+      for (const change of [
+        { data: '0x1234' },
+        { to: signer.address },
+        { value: '2' },
+        { from: recipient },
+        { nonce: '1' },
+        { gasLimit: '25201' },
+        { maxFeePerGas: '11' },
+        { chainId: '1' },
+      ]) {
+        await expect(f.submit(await f.quote(), change)).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+        });
+      }
+      const stale = await f.quote();
+      mockState.vault.accounts[account][0].paymentProfile = 'shrincs-pending';
+      await expect(f.submit(stale)).rejects.toMatchObject({
+        transactionNotBroadcast: true,
+      });
+      expect(f.sign).not.toHaveBeenCalled();
+      expect(f.rpc.sendTransaction).not.toHaveBeenCalled();
+    });
+    it.each(['decline', 'account', 'network', 'signature'])(
+      'does not broadcast after device %s change',
+      async (reason) => {
+        const f = device(57);
+        const quote = await f.quote();
+        const sign = f.sign.getMockImplementation()!;
+        f.sign.mockImplementationOnce((tx) => {
+          if (reason === 'decline') throw new Error('Cancelled');
+          if (reason === 'account') mockState.vault.activeAccount.id = 1;
+          if (reason === 'network') mockState.vault.activeNetwork.chainId = 1;
+          if (reason === 'signature') tx.value += BigInt(1);
+          return sign(tx);
+        });
+        await expect(f.submit(quote)).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+        });
+        expect(f.sign).toHaveBeenCalledTimes(1);
+        expect(f.rpc.sendTransaction).not.toHaveBeenCalled();
+      }
+    );
+  }
+);

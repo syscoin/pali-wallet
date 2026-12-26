@@ -22,6 +22,16 @@ it('accepts only known Syscoin UTXO networks, never an EVM chain-id collision', 
 });
 
 it.each([
+  { chainId: 31337, slip44: 1, utxoBackendChain: 'regtest' },
+  { chainId: 57, slip44: 1 },
+  { chainId: 5700, slip44: 1, utxoBackendChain: 'main' },
+])('rejects noncanonical Sentry network parameters', (network) => {
+  expect(() =>
+    getSentryNetwork({ kind: INetworkType.Syscoin, ...network })
+  ).toThrow();
+});
+
+it.each([
   'https://sysnode.info/path',
   'https://user:secret@sysnode.info',
   'http://sysnode.info',

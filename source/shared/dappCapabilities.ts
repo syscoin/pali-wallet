@@ -13,13 +13,17 @@ export type DappCapabilitiesScope = Readonly<{
     atomicSupported: boolean;
     batchSupported: boolean;
     chainId: number;
+    frameSupported?: boolean;
   }> | null;
 }>;
 
 export type DappCapabilities = Readonly<
   Record<
     string,
-    Readonly<{ atomic?: Readonly<{ status: 'supported' | 'unsupported' }> }>
+    Readonly<{
+      atomic?: Readonly<{ status: 'supported' | 'unsupported' }>;
+      paliFrame?: Readonly<{ supported: true; type: '0x6' }>;
+    }>
   >
 >;
 
@@ -84,7 +88,11 @@ export function projectDappCapabilities(
   const chainId = `0x${scope.chain.chainId.toString(16)}`;
   if (request.chains !== undefined && !request.chains.includes(chainId))
     return Object.freeze({});
-  const capabilities = scope.chain.batchSupported
+  const capabilities = scope.chain.frameSupported
+    ? Object.freeze({
+        paliFrame: Object.freeze({ type: '0x6', supported: true } as const),
+      })
+    : scope.chain.batchSupported
     ? Object.freeze({
         atomic: Object.freeze({
           status: scope.chain.atomicSupported

@@ -6,14 +6,14 @@ Pali supports account-based EVM networks and UTXO-based networks. The extension 
 
 ## EVM mode
 
-EVM mode is for dapps that use `window.ethereum`. It supports MetaMask-style account requests, transactions, signatures, permissions, token watch requests, and network management.
+Connect a site, switch networks and read balances or receipts through `window.ethereum`.
 
 Examples:
 
-- Rollux and Syscoin NEVM dapps
+- dapps on Ethereum mainnet and Syscoin NEVM
 - ERC-20, ERC-721, and ERC-1155 interactions
-- EIP-712 typed data signing
-- smart-account creation and execution
+
+You can check balances and receipts on zkSYS and its testnet (zkTanenbaum). On both networks, Pali currently blocks website requests to sign messages or submit transactions, including requests from Earn.
 
 ## UTXO mode
 
@@ -43,3 +43,5 @@ await window.pali.request({
 ```
 
 Switching between UTXO and EVM contexts can require reconnecting the dapp because the active account family changes.
+
+[Frames and guardian alerts](../users/frames-and-guardians.md)

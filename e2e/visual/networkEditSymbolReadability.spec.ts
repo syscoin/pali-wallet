@@ -9,6 +9,10 @@ import { utils as sys } from 'syscoinjs-lib';
 import { isDeepStrictEqual } from 'util';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -444,7 +448,7 @@ const measureLine = (line: Locator) =>
 
 for (const { symbol, viewport, role } of scenarios) {
   test(`ordinary reopened network Edit preserves its ${symbol.length}-letter native symbol at ${viewport.width}x${viewport.height} ${role}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.config.fullyParallel).toBe(false);
     expect(info.retry).toBe(0);
@@ -526,7 +530,7 @@ for (const { symbol, viewport, role } of scenarios) {
     };
     const previous = { ...E2E_CONFIG };
     const server = await startUtxoFixtureServer();
-    const localRpc = 'https://network-edit.synthetic.invalid/';
+    const localRpc = 'https://rpc.tanenbaum.io/';
     let wallet: PaliWallet | undefined,
       status: 'passed' | 'failed' = 'failed';
     let revealed: Awaited<ReturnType<typeof measureLine>> | undefined;
@@ -716,6 +720,7 @@ for (const { symbol, viewport, role } of scenarios) {
         page.on('pageerror', (error) => pageErrors.push(error.message));
         const releasePage = wallet.page;
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           if (isOfflineWalletReleaseAbort(request, releasePage)) return;
           if (/^https?:/.test(request.url()))
             failedRequests.push({
@@ -726,8 +731,9 @@ for (const { symbol, viewport, role } of scenarios) {
         await wallet.step(
           `${prefix} normal onboarding establishes unchanged public identity inventory and registry`,
           async () => {
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+            await wallet!.restoreLegacyTestnet(testAddress);
             await wallet!.ensureOnHome();
             await expect
               .poll(async () => {
@@ -747,11 +753,18 @@ for (const { symbol, viewport, role } of scenarios) {
             expect(before.activeSlip44).toBe(1);
             expect(before.liveVault.active).toEqual({
               id: 0,
-              type: 'HDAccount',
+              type: 'Imported',
             });
             expect(before.liveVault.accounts).toEqual([
               {
                 kind: 'HDAccount',
+                id: 0,
+                label: 'SYS-T 1',
+                address: '',
+                xpub: '',
+              },
+              {
+                kind: 'Imported',
                 id: 0,
                 label: 'SYS-T 1',
                 address: testAddress,
@@ -772,6 +785,7 @@ for (const { symbol, viewport, role } of scenarios) {
             );
             expect(inventory).toEqual([
               { kind: 'HDAccount', id: 0, ethereum: [], syscoin: [], nfts: [] },
+              { kind: 'Imported', id: 0, ethereum: [], syscoin: [], nfts: [] },
             ]);
             expect(before.savedVaults['state-vault-1']).toEqual(
               before.liveVault

@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import vaultReducer, { setActiveNetwork, setIsBitcoinBased } from 'state/vault';
 import vaultGlobalReducer, {
   setIsPollingUpdate,
@@ -58,17 +59,9 @@ jest.mock('state/vaultCache', () => ({
 }));
 
 const type = KeyringAccountType.HDAccount;
-const firstNetwork = {
-  chainId: 5700,
-  kind: 'ethereum',
-  url: 'https://first-rpc.invalid',
-  slip44: 60,
-};
-const nextNetwork = {
-  ...firstNetwork,
-  chainId: 5701,
-  url: 'https://next-rpc.invalid',
-};
+const networks = createExtensionEvmNetworks();
+const firstNetwork = networks[5700];
+const nextNetwork = networks[57];
 const deferred = () => {
   let resolve!: (value: string) => void;
   let reject!: (error: Error) => void;
@@ -108,7 +101,7 @@ beforeEach(() => {
         },
         accountAssets: { [type]: { 0: { ethereum: [], syscoin: [] } } },
         accountTransactions: {
-          [type]: { 0: { ethereum: { 5700: [], 5701: [] }, syscoin: {} } },
+          [type]: { 0: { ethereum: { 5700: [], 57: [] }, syscoin: {} } },
         },
       } as any,
       vaultGlobal: { ...global, activeSlip44: 60 },
@@ -329,7 +322,9 @@ it('preserves a pending new-network poll until its own read settles', async () =
   const latest = poll();
   old.resolve('99');
   await previous;
-  expect(mockStore.getState().vault.activeNetwork.chainId).toBe(5701);
+  expect(mockStore.getState().vault.activeNetwork.chainId).toBe(
+    nextNetwork.chainId
+  );
   expect(isPolling()).toBe(true);
   current.resolve('2');
   await latest;

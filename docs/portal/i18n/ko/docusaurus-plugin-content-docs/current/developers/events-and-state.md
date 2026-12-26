@@ -7,15 +7,15 @@ title: 이벤트 및 provider state
 ## EVM event
 
 ```js
-window.ethereum.on('accountsChanged', (accounts) => {
+paliEvm.on('accountsChanged', (accounts) => {
   console.log('EVM accounts', accounts);
 });
 
-window.ethereum.on('chainChanged', (chainId) => {
+paliEvm.on('chainChanged', (chainId) => {
   console.log('EVM chain', chainId);
 });
 
-window.ethereum.on('disconnect', (error) => {
+paliEvm.on('disconnect', (error) => {
   console.warn('Provider disconnected', error);
 });
 ```
@@ -36,7 +36,7 @@ Pali는 extension provider가 사용하는 custom wallet notification도 emit합
 ## Provider state method
 
 ```js
-const evmState = await window.ethereum.request({
+const evmState = await paliEvm.request({
   method: 'wallet_getProviderState',
 });
 

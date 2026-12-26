@@ -2,6 +2,12 @@ import { expect, test, type Locator } from '@playwright/test';
 
 import { E2E_CONFIG } from '../harness/config';
 import { focusRingContrast } from '../harness/focusRingGeometry';
+import {
+  bitcoinHdRead,
+  bitcoinHdIdentifiers,
+  createIsolatedVaultFixture,
+  installIsolatedVaultRoutes,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import {
   createUtxoFixture,
@@ -154,7 +160,7 @@ test('edited account Copy remains keyboard-operable and fully exposed in narrow 
   test.setTimeout(90_000);
   const previous = { ...E2E_CONFIG };
   const server = await startUtxoFixtureServer();
-  const fixture = createUtxoFixture();
+  const fixture = createIsolatedVaultFixture();
   Object.assign(E2E_CONFIG, {
     extensionPath:
       process.env.PALI_TEST_DAPP_EXTENSION_PATH || E2E_CONFIG.extensionPath,
@@ -169,14 +175,15 @@ test('edited account Copy remains keyboard-operable and fully exposed in narrow 
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
-    const routes = await installUtxoFixtureRoutes(
+    const routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.importSeedAndCreatePassword();
     await wallet.ensureOnHome();
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.switchNetwork('Bitcoin', 'UTXO');
     const page = wallet.page;
     await page.evaluate(() => {
       // Never modify the operating system clipboard during fixture QA.
@@ -209,7 +216,7 @@ test('edited account Copy remains keyboard-operable and fully exposed in narrow 
         const { accountType, id } = window.history.state.usr;
         return state.vault.accounts[accountType][id].address as string;
       });
-      expect(expectedAddress).toBeTruthy();
+      expect(expectedAddress).toBe(bitcoinHdIdentifiers().address);
       await expect(
         page.locator('p[title]').filter({ hasText: '(' })
       ).toHaveAttribute('title', expectedAddress);

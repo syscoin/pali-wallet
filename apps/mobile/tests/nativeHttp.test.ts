@@ -22,7 +22,10 @@ import {
 import { createBalanceReader } from '../src/platformRpc.ts';
 import { ActivityExplorerReader } from '../src/activity/explorerReader.ts';
 import { createActivityScope } from '../src/activity/types.ts';
-import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
+import { getUtxoNetwork, hasUtxoEndpointOverride } from '../src/core/utxoNetworks.ts';
+import { bindRegtestShrincsPublicKey } from '../../../source/wallet/p2mrPaymentSigner.ts';
+import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
+import { p2mrPaymentNetwork } from '../../../source/utils/syscoinPsbtReview.ts';
 import { exactUtxoResponseFetch } from '../src/core/utxoReadSession.ts';
 import { NativeTransfers } from '../src/custody/transfers.ts';
 import { CustodyOperationError } from '../src/custody/authority.ts';
@@ -330,12 +333,14 @@ test('native factory explicitly wires one owned transport to all network consume
       }
     };
   const routes: string[] = [];
+  const target = NATIVE_NETWORKS.find(network => network.id === 'syscoin-nevm')!;
+  const targetId = '0x' + BigInt(target.chainId).toString(16);
   const fetcher: WalletHttpFetch = async (url, init) => {
     routes.push('configured');
-    assert.equal(url, 'https://approved-network.example/rpc');
+    assert.equal(url, target.rpcUrl);
     const request = JSON.parse(String(init.body));
     assert.equal(request.method, 'eth_chainId');
-    return Response.json({ jsonrpc: '2.0', id: request.id, result: '0x89' });
+    return Response.json({ jsonrpc: '2.0', id: request.id, result: targetId });
   };
   const balance = { readBalance() {} };
   const prepareWalletConnectRuntime = () => {
@@ -349,7 +354,7 @@ test('native factory explicitly wires one owned transport to all network consume
     '../custody/privateAuthentication.ts': privateAuthentication,
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
-    'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
+    'react-native': { Platform: { OS: 'android' }, AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {
       createNativeSentryCryptoExecutor: (...options: unknown[]) => {
         assert.equal(options.length, 0, 'production chooses its fixed isolated host');
@@ -470,11 +475,15 @@ test('native factory explicitly wires one owned transport to all network consume
       },
     },
     '../core/utxoBalanceReader.ts': {
-      createUtxoBalanceReader() {
-        assert.fail('unexpected UTXO balance read');
+      createUtxoBalanceReader({ fetch }: { fetch: WalletHttpFetch }) {
+        assert.equal(fetch, fetcher);
+        return { readAccount: async (...args: unknown[]) => args };
       },
     },
-    '../core/utxoNetworks.ts': { isCustomUtxoNetworkId },
+    '../core/utxoNetworks.ts': { hasUtxoEndpointOverride },
+    '../../../../source/wallet/p2mrPaymentSigner.ts': { bindRegtestShrincsPublicKey },
+    '../../../../source/wallet/utxoBlockbookReads.ts': { createOwnedUtxoBlockbookRead },
+    '../../../../source/utils/syscoinPsbtReview.ts': { p2mrPaymentNetwork },
     '../core/utxoReadSession.ts': { exactUtxoResponseFetch },
     '../platformRpc.ts': {
       createBalanceReader: (options: unknown) => {
@@ -502,7 +511,10 @@ test('native factory explicitly wires one owned transport to all network consume
   assert.equal(captures.connections![0][0].preparePlatform, prepareWalletConnectRuntime);
   assert.equal(bundle.balanceReader.readBalance, balance.readBalance);
   assert.equal(typeof bundle.balanceReader.readUtxoBalance, 'function');
-  assert.equal(typeof captures.factory![0].readUtxoAccount, 'function');
+  const accountRead = [getUtxoNetwork('syscoin'), 'fixture-xpub', new AbortController().signal, () => {}] as const;
+  assert.deepEqual(await captures.factory![0].readUtxoAccount(...accountRead), accountRead);
+  assert.equal(typeof captures.factory![0].compactPaymentStore?.update, 'function');
+  assert.equal(captures.factory![0].guardianSlotStore, undefined);
   assert(fillSlhRandom);
   assert.throws(() => fillSlhRandom!(new Uint8Array(16)), /NOT_READY/);
   await captures.factory![0].ensureCryptoReady();
@@ -534,7 +546,7 @@ test('native factory explicitly wires one owned transport to all network consume
   const address = '0x1111111111111111111111111111111111111111';
   const account = { id: 'hd:60:0', type: 'HDAccount' as const, index: 0, slip44: 60, address, label: 'Account' };
   let revision = 1;
-  let catalogue: NativeWalletCatalogueSnapshot = { revision: 1, networks: NATIVE_NETWORKS, utxoNetworks: [],
+  let catalogue: NativeWalletCatalogueSnapshot = { revision: 1, networks: NATIVE_NETWORKS.filter(network => network.id !== target.id), utxoNetworks: [],
     accounts: [account], active: { accountId: account.id, networkId: 'ethereum' } };
   const authority = {
     getSnapshot: (): CustodySnapshot => ({ phase: 'ready', revision, presence: 'existing', backup: 'confirmed', account: { network: 'ethereum', address }, error: null }),
@@ -556,17 +568,17 @@ test('native factory explicitly wires one owned transport to all network consume
   globalThis.fetch = async () => { routes.push('ambient'); throw Error('Ambient HTTP is forbidden'); };
   try {
     const prepared = await controls.prepare(normalizeDappWalletControl('wallet_addEthereumChain', [{
-      chainId: '0x89', chainName: 'Approved network', rpcUrls: ['https://approved-network.example/rpc'],
-      nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 },
+      chainId: targetId, chainName: target.name, rpcUrls: [target.rpcUrl],
+      nativeCurrency: { name: target.symbol, symbol: target.symbol, decimals: 18 },
     }]), { accountId: account.id, networkId: 'ethereum', address }, new AbortController().signal, () => {});
     try {
       assert.deepEqual(routes, ['configured']);
       let committed = 0;
-      const result = await prepared.commit(() => {}, () => { committed++; }).catch(error => error);
+      const result = await prepared.commit(() => {}, () => { committed++; });
       assert.deepEqual(routes, ['configured', 'configured']);
       assert.equal(result.result, null);
       result.assertCurrent();
-      assert.equal(catalogue.networks.at(-1)!.chainId, '137');
+      assert.equal(catalogue.networks.at(-1)!.chainId, target.chainId);
       assert.equal(committed, 1);
     } finally { prepared.dispose(); }
   } finally { globalThis.fetch = ambient; }

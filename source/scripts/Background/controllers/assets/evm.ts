@@ -3,6 +3,7 @@ import { IKeyringAccountState } from '@sidhujag/sysweb3-keyring';
 import { retryableFetch } from '@sidhujag/sysweb3-network';
 import {
   contractChecker,
+  fetchStandardTokenMetadata,
   getErc21Abi,
   getTokenStandardMetadata,
   getNftStandardMetadata,
@@ -810,18 +811,28 @@ const EvmAssetsController = (): IEvmAssetsController => {
             isVerified: false,
           };
         } else {
-          // For ERC-20 tokens, use standard token metadata
-          const metadata = await getTokenStandardMetadata(
-            contractAddress,
-            walletAddress,
-            w3Provider
-          );
-          observeErc20?.(metadata);
+          // Imports need a holder balance. Unknown contracts still need the
+          // existing holder check before we cache their metadata.
+          let metadata;
+          if (contractType === 'ERC-20' && !observeErc20) {
+            metadata = await fetchStandardTokenMetadata(
+              contractAddress,
+              metadataRunner(w3Provider)
+            );
+          } else {
+            metadata = await getTokenStandardMetadata(
+              contractAddress,
+              walletAddress,
+              w3Provider
+            );
+            observeErc20?.(metadata);
+          }
+          const symbol = cleanTokenSymbol(metadata.tokenSymbol);
 
           basicTokenDetails = {
             id: `${contractAddress.toLowerCase()}-${context.chainId}`,
-            symbol: cleanTokenSymbol(metadata.tokenSymbol).toUpperCase(),
-            name: cleanTokenSymbol(metadata.tokenSymbol), // Use symbol as name for basic info
+            symbol: symbol.toUpperCase(),
+            name: symbol,
             contractAddress,
             decimals: Number(metadata.decimals ?? 18),
             balance: 0, // No balance for basic details

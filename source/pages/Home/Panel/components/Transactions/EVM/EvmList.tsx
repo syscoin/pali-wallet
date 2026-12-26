@@ -12,9 +12,16 @@ import { useLocation } from 'react-router-dom';
 
 import {
   EVM_TRANSACTION_HISTORY_SOURCE,
+  type EvmNativeTransfer,
+  getEvmHistoryDirection,
+  isSuccessfulFramePayment,
+  isEvmHistoryFrame,
   mergeEvmExplorerTransactions,
 } from '../../../../../../shared/evmHistory';
-import { getEvmTransactionDisplayInfo } from '../../../../../../shared/evmTransactionDisplay';
+import {
+  type EvmTransactionDisplayInfo,
+  getEvmTransactionDisplayInfo,
+} from '../../../../../../shared/evmTransactionDisplay';
 import {
   filterSmartAccountNativeRecipientOperations,
   projectSmartAccountNativePayment,
@@ -66,7 +73,6 @@ import {
   getERC1155TransferValue,
   getSmartAccountDisplayTransaction,
   getTransactionDisplayInfo,
-  handleUpdateTransaction,
   isERC1155Transfer,
 } from 'utils/transactions';
 import { isTransactionInBlock } from 'utils/transactionUtils';
@@ -100,6 +106,7 @@ const TransactionValueSkeleton = () => (
 const EvmTransactionItem = React.memo(
   ({
     tx,
+    browsingContext,
     chainId,
     currentAccount,
     getTxStatusIcons,
@@ -118,6 +125,7 @@ const EvmTransactionItem = React.memo(
     ensCache,
     onDetailsClick,
   }: {
+    browsingContext: string;
     canCancelSmart: boolean;
     cancellationIntent: boolean;
     cancellationRetry?: Required<SmartAccountCancellationRequest>;
@@ -135,9 +143,11 @@ const EvmTransactionItem = React.memo(
     t: any;
     tokenMeta?: any;
     tx: ITransactionInfoEvm & {
+      frameCandidateFor?: string;
       isCancel?: boolean;
       isReplaced?: boolean;
       isSpeedUp?: boolean;
+      nativeTransfers?: readonly EvmNativeTransfer[];
       replacesHash?: string;
     };
     txId: string;
@@ -191,21 +201,46 @@ const EvmTransactionItem = React.memo(
       (Boolean(currentAddress) && tx.from?.toLowerCase?.() === currentAddress);
     const txFrom = displayTx?.from?.toLowerCase?.();
     const txTo = displayTx?.to?.toLowerCase?.();
-    const txDirection = (displayTx as any)?.direction;
+    const native =
+      tx.nativeTransfers?.length && isSuccessfulFramePayment(tx)
+        ? tx.nativeTransfers
+        : undefined;
+    const nativePayment =
+      native?.length === 1 && settlement === 'confirmed'
+        ? native[0]
+        : undefined;
+    // Load More rows can bypass the vault. The fee payer may be the recipient.
+    const txDirection =
+      currentAddress && isEvmHistoryFrame(tx)
+        ? getEvmHistoryDirection(tx, currentAddress)
+        : (displayTx as any)?.direction;
     const isTxSent =
       txDirection === 'sent' ||
       (txDirection !== 'received' &&
         (txFrom
           ? txFrom === currentAddress
           : Boolean(currentAddress && txTo && txTo !== currentAddress)));
+    const statusIcon =
+      native && !nativePayment
+        ? null
+        : getTxStatusIcons(getTxType(tx, isTxSent), false);
     const isContractCall = isContractInteraction(displayTx);
     // Check transaction status from API
     // txreceipt_status: '0' = failed, '1' = success, null/undefined = pending
     const isFailed = settlement === 'failed';
+    const tokenPayment =
+      !native &&
+      settlement === 'confirmed' &&
+      'tokenTransfer' in tx &&
+      tx.tokenTransfer &&
+      isSuccessfulFramePayment(tx) &&
+      (txDirection === 'received' || txDirection === 'sent');
     const transactionLabel = smartBatch
       ? t('send.batchTransaction')
       : isCancel
       ? t('transactions.cancellation')
+      : nativePayment || tokenPayment
+      ? t(isTxSent ? 'send.sent' : 'send.received')
       : getTransactionTypeDisplayLabel(
           'historySource' in tx &&
             tx.historySource === EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned &&
@@ -217,29 +252,6 @@ const EvmTransactionItem = React.memo(
           currency
         );
 
-    // Add loading state
-    const [isLoadingDisplayInfo, setIsLoadingDisplayInfo] =
-      React.useState(true);
-    const [displayInfo, setDisplayInfo] = React.useState<{
-      actualRecipient: string;
-      amountUnavailable?: true;
-      displaySymbol: string;
-      displayValue: number | string;
-      formattedValue: string;
-      hasUnknownDecimals?: boolean;
-      isErc20Transfer: boolean;
-      isNft: boolean;
-      nftQuantity?: string;
-      tokenId?: string;
-    }>({
-      displayValue: 0,
-      formattedValue: '0',
-      displaySymbol: currency.toUpperCase(),
-      isErc20Transfer: false,
-      actualRecipient: '',
-      isNft: false,
-    });
-
     // Create a stable cache key for memoization
     const baseCacheKey = getTransactionDisplayCacheKey({
       accountAddress: currentAccount?.address,
@@ -248,16 +260,20 @@ const EvmTransactionItem = React.memo(
       transaction: displayTx,
       tokenMeta,
     });
-    const cacheKey = incomingPayment
-      ? `${baseCacheKey}:${settlement}`
-      : baseCacheKey;
+    const payment = incomingPayment || native;
+    const cacheKey = `${browsingContext}:${baseCacheKey}:${
+      payment ? settlement : ''
+    }`;
+
+    const [displayInfo, setDisplayInfo] = useContextualState<
+      EvmTransactionDisplayInfo | null | undefined
+    >(cacheKey, undefined);
 
     // Effect to get proper transaction display info
     React.useEffect(() => {
       let cancelled = false;
 
       const getDisplayInfo = async () => {
-        setIsLoadingDisplayInfo(true);
         try {
           const cacheKeyLocal = cacheKey;
           const now = Date.now();
@@ -265,18 +281,15 @@ const EvmTransactionItem = React.memo(
             ? txDisplayInfoCache.get(cacheKeyLocal)
             : undefined;
           if (cached && now - cached.ts < TX_DISPLAY_TTL_MS) {
-            if (!cancelled) {
-              setDisplayInfo(cached.data);
-              setIsLoadingDisplayInfo(false);
-            }
+            if (!cancelled) setDisplayInfo(cached.data);
             return;
           }
 
-          const info = incomingPayment
+          const info = payment
             ? settlement === 'confirmed'
               ? await getEvmTransactionDisplayInfo(displayTx, currency)
               : {
-                  actualRecipient: incomingPayment.to,
+                  actualRecipient: incomingPayment?.to ?? '',
                   displayValue: '?',
                   formattedValue: '?',
                   displaySymbol: currency.toUpperCase(),
@@ -296,15 +309,10 @@ const EvmTransactionItem = React.memo(
             }
             txDisplayInfoCache.set(cacheKeyLocal, { data: info, ts: now });
           }
-          if (!cancelled) {
-            setDisplayInfo(info);
-            setIsLoadingDisplayInfo(false);
-          }
+          if (!cancelled) setDisplayInfo(info);
         } catch (error) {
           console.error('Error getting transaction display info:', error);
-          if (!cancelled) {
-            setIsLoadingDisplayInfo(false);
-          }
+          if (!cancelled) setDisplayInfo(null);
         }
       };
 
@@ -318,6 +326,7 @@ const EvmTransactionItem = React.memo(
       currency,
       tx,
       incomingPayment,
+      payment,
       settlement,
       tokenMeta?.contractAddress,
       tokenMeta?.decimals,
@@ -325,22 +334,21 @@ const EvmTransactionItem = React.memo(
       tokenMeta?.symbol,
     ]);
 
-    const finalTxValue = displayInfo.displayValue;
-    const formattedValue = displayInfo.formattedValue;
-    const finalSymbol = displayInfo.displaySymbol;
-    const isErc20Tx = displayInfo.isErc20Transfer;
-    // Check if this is a native token transfer (no contract interaction)
-    const isNativeTransfer = !isErc20Tx;
-
     const handleGoTxDetails = () => {
       onDetailsClick(tx, txId);
     };
 
     // Render value display with loading state
     const renderValueDisplay = () => {
-      if (isLoadingDisplayInfo) {
-        return <TransactionValueSkeleton />;
-      }
+      if (displayInfo === undefined) return <TransactionValueSkeleton />;
+      if (displayInfo === null) return <span>?</span>;
+      const {
+        displayValue: finalTxValue,
+        formattedValue,
+        displaySymbol: finalSymbol,
+        isErc20Transfer: isErc20Tx,
+      } = displayInfo;
+      const isNativeTransfer = !isErc20Tx;
 
       const showFiat =
         isNativeTransfer &&
@@ -451,8 +459,7 @@ const EvmTransactionItem = React.memo(
                   // Prefer decoded actual recipient when we have it; fallback
                   // to the (smart-account-unwrapped) display target
                   const recipient =
-                    (displayInfo as any)?.actualRecipient ||
-                    (displayTx as any)?.to;
+                    displayInfo.actualRecipient || (displayTx as any)?.to;
                   if (recipient && !smartBatch) {
                     const cache = (ensCache as any)?.[
                       String(recipient).toLowerCase()
@@ -504,7 +511,7 @@ const EvmTransactionItem = React.memo(
           className="flex justify-between py-2 w-full border-b border-dashed border-bkg-deepBlue"
         >
           <div className="flex items-center">
-            {getTxStatusIcons(getTxType(tx, isTxSent), false)}
+            {statusIcon}
             <div className="flex min-w-0 flex-col items-start">
               <div className="text-brand-gray200 text-xs font-normal line-through">
                 {transactionLabel}
@@ -532,27 +539,46 @@ const EvmTransactionItem = React.memo(
       );
     }
 
-    if (isFailed) {
+    const candidate =
+      currentAddress &&
+      tx.frameCandidateFor === currentAddress &&
+      isEvmHistoryFrame(tx);
+    if (isFailed || candidate) {
       return (
         <div
           data-transaction-hash={tx.hash}
           className="flex justify-between py-2 w-full border-b border-dashed border-bkg-deepBlue"
         >
           <div className="flex items-center">
-            {getTxStatusIcons(getTxType(tx, isTxSent), false)}
+            {!candidate && statusIcon}
             <div className="flex min-w-0 flex-col items-start">
-              <div className="text-brand-gray200 text-xs font-normal line-through">
-                {transactionLabel}
-              </div>
-              <div className="text-warning-error text-xs">
-                {t('send.failed')}
-              </div>
+              {candidate ? (
+                <>
+                  <div className="text-white text-xs">
+                    {t('transactions.eventLogs')}
+                  </div>
+                  <div className="text-brand-gray200 text-xs">
+                    {t('transactions.seeDetails')}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-brand-gray200 text-xs font-normal line-through">
+                    {transactionLabel}
+                  </div>
+                  <div className="text-warning-error text-xs">
+                    {t('send.failed')}
+                  </div>
+                </>
+              )}
             </div>
           </div>
           <div className="flex max-w-[50%] min-w-0 shrink-0 items-center gap-4">
-            <div className="line-through min-w-0 max-w-full">
-              {renderValueDisplay()}
-            </div>
+            {!candidate && (
+              <div className="line-through min-w-0 max-w-full">
+                {renderValueDisplay()}
+              </div>
+            )}
             <div className="m-auto">
               {cancellationRetry ||
               (canCancelSmart && !isCancel && !tx.cancellationUnavailable) ? (
@@ -579,9 +605,7 @@ const EvmTransactionItem = React.memo(
       >
         <div className="flex justify-between py-2 w-full">
           <div className="flex min-w-0 flex-1 items-start gap-2">
-            <div className="flex-shrink-0 pt-0.5">
-              {getTxStatusIcons(getTxType(tx, isTxSent), false)}
-            </div>
+            <div className="flex-shrink-0 pt-0.5">{statusIcon}</div>
             <div className="flex flex-col min-w-0">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="min-w-0 break-words text-white text-xs font-normal">
@@ -692,6 +716,7 @@ const EvmTransactionItem = React.memo(
   (prevProps, nextProps) =>
     // Custom comparison function - only re-render if the transaction data actually changed
     prevProps.tx === nextProps.tx &&
+    prevProps.browsingContext === nextProps.browsingContext &&
     prevProps.settlement === nextProps.settlement &&
     prevProps.cancellationIntent === nextProps.cancellationIntent &&
     prevProps.chainId === nextProps.chainId &&
@@ -705,6 +730,7 @@ const EvmTransactionItem = React.memo(
     (prevProps.tx as any).isCancel === (nextProps.tx as any).isCancel &&
     prevProps.tx.value === nextProps.tx.value &&
     prevProps.tx.chainId === nextProps.tx.chainId &&
+    prevProps.tx.type === nextProps.tx.type &&
     prevProps.tx.input === nextProps.tx.input &&
     prevProps.tx.to === nextProps.tx.to &&
     prevProps.getFiatAmount === nextProps.getFiatAmount &&
@@ -794,7 +820,9 @@ export const EvmTransactionsList = ({
   pendingSmartCancellationTargets,
   smartSignedOperations,
   explorerHasMore,
+  displacedWindow,
 }: {
+  displacedWindow?: string;
   explorerHasMore?: boolean;
   olderRows?: EvmActivityOlderRows;
   pendingSmartCancellationTargets?: ReadonlyMap<string, string>;
@@ -829,10 +857,13 @@ export const EvmTransactionsList = ({
     activeNetwork
   );
   const clearedAt = currentAccount?.evmActivityClearedAtByChainId?.[chainId];
-  const paginationContext =
+  const activityContext =
     clearedAt === undefined
       ? browsingContext
       : `${browsingContext}:${clearedAt}`;
+  const paginationContext = displacedWindow
+    ? `${activityContext}:${displacedWindow}`
+    : activityContext;
   const beginPageRequest = useRequestScope(paginationContext);
 
   const fetchPageResponse = useCallback(
@@ -924,7 +955,7 @@ export const EvmTransactionsList = ({
   const [isOpenModal, setIsOpenModal] = useState<boolean>(false);
 
   useTransactionConfirmationToast(
-    paginationContext,
+    activityContext,
     currentAccountTransactions?.ethereum?.[chainId],
     'hash',
     (tx) => hasEvmExecutionSucceeded(tx, chainId)
@@ -937,7 +968,6 @@ export const EvmTransactionsList = ({
       cancellationRetry?: Required<SmartAccountCancellationRequest>
     ) => (
       <TransactionOptions
-        handleUpdateTransaction={handleUpdateTransaction}
         alert={alert}
         chainId={chainId}
         transaction={tx as any}
@@ -1107,7 +1137,10 @@ export const EvmTransactionsList = ({
   const canLoadIndexedRows =
     apiUrl && (hasMoreServer ?? explorerHasMore !== false);
   const canLoadMore = canRevealRows || olderRows?.hasMore || canLoadIndexedRows;
-  const loadingMore = isLoadingMore || isRestoringPages || olderRows?.loading;
+  const loadingMore =
+    (isLoadingMore && pagePending.current?.()) ||
+    isRestoringPages ||
+    olderRows?.loading;
   const loadMore = async () => {
     if (loadingMore || pagePending.current?.()) return;
     const isCurrentRequest = beginPageRequest();
@@ -1174,6 +1207,7 @@ export const EvmTransactionsList = ({
             return (
               <EvmTransactionItem
                 key={txKey}
+                browsingContext={browsingContext}
                 canCancelSmart={
                   smartCancellationHashes?.has(txKey.toLowerCase()) ?? false
                 }

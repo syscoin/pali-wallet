@@ -43,7 +43,7 @@ test('settings: disable and re-enable Ethereum without reloading or reconnecting
         (request) => typeof request?.method === 'string'
       );
       const isLocal = LOCAL_CHAINS.some(
-        (chain) => new URL(route.request().url()).origin === chain.url
+        (chain) => new URL(route.request().url()).origin === chain.origin
       );
       if (isRpc && !isLocal) {
         for (const request of requests) {
@@ -63,23 +63,12 @@ test('settings: disable and re-enable Ethereum without reloading or reconnecting
     await wallet.step('import isolated local fixture', async () => {
       await wallet.importSeedAndCreatePassword();
       await wallet.ensureOnHome();
+      await wallet.switchNetwork(LOCAL_CHAINS[0].label, 'EVM');
       await wallet.page.goto('about:blank');
     });
     const page = await wallet.context.newPage();
     await page.goto(server.url);
     await page.waitForFunction(() => Boolean(window.ethereum));
-    await approve(
-      wallet.context,
-      page,
-      await startRequest(page, 'wallet_addEthereumChain', [
-        {
-          chainId: LOCAL_CHAINS[0].hexId,
-          chainName: 'Pali local provider toggle',
-          nativeCurrency: { name: 'Local Ether', symbol: 'ETH', decimals: 18 },
-          rpcUrls: [LOCAL_CHAINS[0].url],
-        },
-      ])
-    );
     const connected = await approve(
       wallet.context,
       page,

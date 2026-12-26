@@ -154,13 +154,19 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
       snapshots.push(value);
       return value;
     };
-    const createHd = async (label: string) => {
+    const createHd = async (label: string, legacySyscoinIndex?: number) => {
       await menu();
       await page
         .getByText(en.accountMenu.createNewAccount, { exact: true })
         .click();
       await expect(page).toHaveURL(/#\/settings\/account\/new$/);
       await page.locator('#account-name-input').fill(label);
+      if (legacySyscoinIndex !== undefined)
+        await wallet!.selectLegacyPayment(legacySyscoinIndex);
+      else
+        await page
+          .getByRole('radio', { name: en.settings.legacyEvmAccount })
+          .check();
       await page.locator('#create-btn').click();
       const ok = page.getByRole('button', { name: /^ok$/i }).first();
       await expect(ok).toBeVisible();
@@ -175,10 +181,10 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
       'import synthetic wallet and import its SPT through the normal token UI',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           0,
           fixture.utxo.userAddress,
           false
@@ -194,7 +200,7 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         await page.getByRole('button', { name: 'Back', exact: true }).click();
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           0,
           fixture.utxo.userAddress,
           true
@@ -204,18 +210,18 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
     await wallet.step(
       'create and select a second UTXO account without inheriting its sibling token',
       async () => {
-        await createHd('UTXO isolation 2');
+        await createHd('UTXO isolation 2', 1);
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           1,
           fixture.secondUtxo.address,
           false
         );
-        await select('HDAccount', 0);
+        await select('Imported', 0);
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           0,
           fixture.utxo.userAddress,
           true
@@ -234,6 +240,9 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
           false
         );
         await createHd('EVM isolation 2');
+        await expect(page.locator('#home-balance')).toHaveText(/^0(?:\.0+)?$/, {
+          timeout: 30_000,
+        });
         await assertSelected(
           'evm',
           'HDAccount',
@@ -249,15 +258,15 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           0,
           fixture.utxo.userAddress,
           true
         );
-        await select('HDAccount', 1);
+        await select('Imported', 1);
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           1,
           fixture.secondUtxo.address,
           false
@@ -273,7 +282,7 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           1,
           fixture.secondUtxo.address,
           false
@@ -306,7 +315,7 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         const value = await assertSelected(
           'utxo',
           'Imported',
-          0,
+          2,
           fixture.watchAddress,
           false
         );
@@ -323,7 +332,7 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         const value = await assertSelected(
           'utxo',
           'Imported',
-          0,
+          2,
           fixture.watchAddress,
           false
         );
@@ -344,14 +353,14 @@ test('offline vault isolation: normal account UI, token separation and watch-onl
         await assertSelected(
           'utxo',
           'Imported',
-          0,
+          2,
           fixture.watchAddress,
           false
         );
-        await select('HDAccount', 0);
+        await select('Imported', 0);
         await assertSelected(
           'utxo',
-          'HDAccount',
+          'Imported',
           0,
           fixture.utxo.userAddress,
           true

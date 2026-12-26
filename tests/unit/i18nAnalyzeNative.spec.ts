@@ -33,6 +33,8 @@ function analyze(
     write('source/Screen.tsx', "t('general.title');");
     write('apps/mobile/src/screens/Screen.tsx', native);
     write('apps/mobile/App.tsx', '');
+    write('e2e/visual/visual.spec.ts', '');
+    write('e2e/journeys/example.spec.ts', '');
     for (const [file, contents] of Object.entries(extra)) write(file, contents);
     return spawnSync(
       process.execPath,

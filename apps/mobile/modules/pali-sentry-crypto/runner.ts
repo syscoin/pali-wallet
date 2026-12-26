@@ -22,6 +22,7 @@ interface NativeSentryContext {
   ): { remove(): void };
 }
 export interface NativeSentryModule {
+  readonly isIosSimulator?: boolean;
   createHost(): NativeSentryContext;
 }
 let active = false;
@@ -137,7 +138,11 @@ export async function runSentryJob<T extends SentryCryptoResult>(
       }
     } catch (error) {
       retirementFailed = true;
-      throw nativeBridgeExecutionError('SENTRY_EXECUTION_UNAVAILABLE', error);
+      throw recordNativeExecutionTiming(
+        nativeBridgeExecutionError('SENTRY_EXECUTION_UNAVAILABLE', error),
+        nativeStartedAt,
+        sdkStartedAt
+      );
     } finally {
       active = false;
     }

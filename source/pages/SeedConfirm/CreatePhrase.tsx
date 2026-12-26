@@ -2,7 +2,10 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { GENERATED_PHRASE_WORD_COUNTS } from '../../shared/recoveryPhrase';
+import {
+  DEFAULT_GENERATED_PHRASE_WORD_COUNT,
+  GENERATED_PHRASE_WORD_COUNTS,
+} from '../../shared/recoveryPhrase';
 import { Button, SeedPhraseDisplay } from 'components/index';
 import { OnboardingLayout } from 'components/Layout/OnboardingLayout';
 import { ToastActionFooter } from 'components/ToastActionFooter';
@@ -17,7 +20,9 @@ export const CreatePhrase = () => {
   const livePhrase = secrets.kind === 'create' ? secrets.phrase || '' : '';
   const [seed, setSeed] = useState(livePhrase);
   const [wordCount, setWordCount] = useState<number>(
-    livePhrase.trim().split(/\s+/).length === 24 ? 24 : 12
+    livePhrase
+      ? livePhrase.trim().split(/\s+/).length
+      : DEFAULT_GENERATED_PHRASE_WORD_COUNT
   );
   const generatedWordCount = useRef<number | null>(seed ? wordCount : null);
   const selectedWordCount = useRef(wordCount);

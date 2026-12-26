@@ -1,3 +1,9 @@
+import {
+  EVM_NETWORK_DEFINITIONS,
+  isFrameHistoryChain,
+  supportsFrameCandidates,
+} from './evmNetworks.ts';
+
 /** Pure Etherscan-compatible URL construction shared by native and extension hosts. */
 export function buildAccountHistoryUrl(
   apiUrl: string,
@@ -12,6 +18,18 @@ export function buildAccountHistoryUrl(
   url.searchParams.set('module', 'account');
   url.searchParams.set('action', action);
   url.searchParams.set('address', address);
+  // Ask the Frame index for log-only participants in the same paginated read.
+  const frameNetwork =
+    action === 'txlist' &&
+    EVM_NETWORK_DEFINITIONS.find(
+      ({ network }) =>
+        isFrameHistoryChain(network.chainId) && network.apiUrl === apiUrl
+    );
+  if (frameNetwork) {
+    url.searchParams.set('frame_transfers', '1');
+    if (supportsFrameCandidates(frameNetwork.network.chainId))
+      url.searchParams.set('frame_candidates', '1');
+  }
   if (action !== 'pendingtxlist') url.searchParams.set('sort', 'desc');
   if (page !== undefined) {
     url.searchParams.set('page', String(page));

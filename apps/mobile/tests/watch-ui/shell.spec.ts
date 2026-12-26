@@ -313,13 +313,14 @@ test('fixed Bitcoin watch Activity loads automatically and its Wallet scope surv
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
 });
 
-test('native network without an explorer shows saved-transfer coverage and retains its registration', async ({ page }) => {
+test('historical networks without an explorer retain activity coverage without changing the selected wallet network', async ({ page }) => {
   await openNative(page); await unlock(page);
   await chooseTab(page, 'Tools');
   await page.getByRole('button', { name: 'Network', exact: false }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
-  const base = page.getByRole('radio', { name: /^Base,/ });
-  await base.click(); await expect(base).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: /^Base,/ })).toHaveCount(0);
+  const nevm = page.getByRole('radio', { name: 'Syscoin NEVM, SYS, Chain ID 57', exact: true });
+  await nevm.click(); await expect(nevm).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await tabs(page);
   await chooseTab(page, 'Activity');
@@ -333,7 +334,7 @@ test('native network without an explorer shows saved-transfer coverage and retai
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByText('Some activity is unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('No activity yet', { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe('base');
+  expect(await page.evaluate(() => window.__watchFixture.catalogue().active.networkId)).toBe('syscoin-nevm');
   expect(await page.evaluate(() => window.__watchFixture.audit().unlocks)).toBe(1);
   await expect(page.getByText('Test device authorization', { exact: true })).toHaveCount(0);
 });

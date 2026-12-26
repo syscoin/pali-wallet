@@ -33,7 +33,9 @@ test('external, deleted, mismatched and malformed heads are refused', () => {
 test('workflow checks trusted code before PR checkout or execution and avoids a mutable head', () => {
   const workflow = readFileSync(new URL('../../workflows/agent-invoke.yml', 'file://' + __filename), 'utf8');
   const gate = workflow.indexOf('node .github/scripts/agent-pr-revision.cjs');
+  const setupNode = workflow.indexOf('uses: actions/setup-node@v7');
   const checkout = workflow.indexOf('name: Checkout trusted PR revision');
+  assert(setupNode > 0 && setupNode < gate);
   assert(gate > 0 && checkout > gate && workflow.indexOf('run: yarn install') > checkout);
   assert.match(workflow.slice(checkout), /ref: \$\{\{ steps\.revision\.outputs\.sha \}\}/);
   assert(!workflow.includes('gh pr checkout'));

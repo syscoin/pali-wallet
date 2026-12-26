@@ -6,7 +6,11 @@ import {
   parseErc20Decimals,
   parseErc20Units,
 } from './erc20.ts';
-import { EVM_TRANSACTION_HISTORY_SOURCE } from './evmHistory.ts';
+import {
+  EVM_TRANSACTION_HISTORY_SOURCE,
+  isSuccessfulFramePayment,
+  type EvmNativeTransfer,
+} from './evmHistory.ts';
 import { snapshotNftTransferIntent } from './nftTransfer.ts';
 
 /** Public display facts only; no wallet, provider, storage or signing authority. */
@@ -16,6 +20,7 @@ export type EvmDisplayTransaction = {
   from?: unknown;
   historySource?: unknown;
   input?: string;
+  nativeTransfers?: readonly EvmNativeTransfer[];
   to?: string | null;
   tokenRecipient?: unknown;
   tokenTransfer?: {
@@ -28,6 +33,7 @@ export type EvmDisplayTransaction = {
     tokenStandard?: unknown;
     value?: unknown;
   };
+  type?: unknown;
   value?: unknown;
 };
 export type EvmDisplayTokenMetadata = {
@@ -41,6 +47,7 @@ export type EvmDisplayTokenMetadata = {
 };
 export type EvmTransactionDisplayInfo = {
   actualRecipient: string;
+  actualSender?: string;
   amountUnavailable?: true;
   displaySymbol: string;
   displayValue: number | string;
@@ -131,6 +138,16 @@ export const getEvmTransactionDisplayInfo = async (
   currency: string,
   context: EvmDisplayContext = {}
 ): Promise<EvmTransactionDisplayInfo> => {
+  if (tx?.nativeTransfers?.length && isSuccessfulFramePayment(tx)) {
+    const [payment] = tx.nativeTransfers;
+    // Distinct movements can have different parties and directions.
+    if (tx.nativeTransfers.length !== 1 || !payment)
+      return displayNativeValue(undefined, '', currency);
+    return {
+      ...displayNativeValue(payment.value, payment.to, currency),
+      actualSender: payment.from,
+    };
+  }
   if (
     tx?.historySource === EVM_TRANSACTION_HISTORY_SOURCE.LocalSigned &&
     tx.collectibleTransfer
@@ -246,7 +263,11 @@ export const getEvmTransactionDisplayInfo = async (
   // A token endpoint returns event amounts and recipients. Its `value` is not
   // the outer transaction's native payment and its input may be unavailable.
   if (
-    tx?.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer
+    tx?.historySource ===
+      EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTokenTransfer ||
+    (tx?.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerTransaction &&
+      tx.tokenTransfer &&
+      isSuccessfulFramePayment(tx))
   ) {
     const chainId = Number(tx.chainId ?? context.chainId);
     const event = tx.tokenTransfer || {
@@ -516,8 +537,16 @@ export const getEvmTransactionDisplayInfo = async (
     }
   }
 
+  return displayNativeValue(tx.value, tx.to || '', currency);
+};
+
+function displayNativeValue(
+  raw: unknown,
+  recipient: string,
+  currency: string
+): EvmTransactionDisplayInfo {
   // Preserve native integer input exactly. Missing/unsafe values are unknown, not zero.
-  let value: unknown = tx.value;
+  let value: unknown = raw;
   if (value && typeof value === 'object') {
     const object = value as { _hex?: unknown; hex?: unknown };
     if (typeof object.hex === 'string') value = object.hex;
@@ -553,11 +582,11 @@ export const getEvmTransactionDisplayInfo = async (
     formattedValue: exact ?? '?',
     displaySymbol: currency.toUpperCase(),
     isErc20Transfer: false,
-    actualRecipient: tx.to || '',
+    actualRecipient: recipient,
     isNft: false,
     ...(exact === undefined ? { amountUnavailable: true as const } : {}),
   };
-};
+}
 
 export const isERC1155Transfer = (tx: EvmDisplayTransaction) => {
   // ERC1155 uses safeTransferFrom with 5 parameters: from, to, id, amount, data

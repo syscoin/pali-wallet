@@ -162,7 +162,12 @@ if (require.main === module) {
       try {
         if (!message || !Number.isSafeInteger(message.id)) throw Error('HTTP_FIXTURE_MESSAGE_INVALID');
         if (message.kind === 'begin') { fixture.begin(message.token); process.send({ id: message.id, ok: true }); }
-        else if (['snapshot', 'inspect', 'snapshotAll', 'inspectAll', 'inspectWalletConnect'].includes(message.kind)) process.send({ id: message.id, ok: true, value: fixture[message.kind](message.token) });
+        else if (['snapshot', 'inspect', 'snapshotAll', 'inspectAll', 'inspectWalletConnect'].includes(message.kind)) {
+          const value = fixture[message.kind](message.token);
+          // A pairing timeout can precede the app's first relay status request.
+          if (message.kind === 'inspectAll') value.walletConnect = fixture.inspectWalletConnect(message.token);
+          process.send({ id: message.id, ok: true, value });
+        }
         else if (message.kind === 'close') void stop();
         else throw Error('HTTP_FIXTURE_MESSAGE_INVALID');
       } catch { process.send({ id: message?.id, ok: false }); }

@@ -4,11 +4,9 @@ import {
   chromium,
   expect,
 } from '@playwright/test';
-import { type ChildProcess, execFileSync, spawn } from 'child_process';
+import { type ChildProcess, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
-import http from 'http';
-import https from 'https';
 import net from 'net';
 import path from 'path';
 
@@ -26,14 +24,22 @@ export const TEST_DAPP_MNEMONIC =
   'test test test test test test test test test test test junk';
 export const TEST_DAPP_URL = 'https://metamask.github.io/test-dapp/';
 export const LOCAL_CHAINS = [
-  { chainId: 31337, port: Number(process.env.PALI_TEST_DAPP_PORT_A || 28545) },
-  { chainId: 31338, port: Number(process.env.PALI_TEST_DAPP_PORT_B || 28546) },
+  {
+    chainId: 5700,
+    label: 'Syscoin NEVM Testnet',
+    origin: 'https://rpc.tanenbaum.io',
+    port: Number(process.env.PALI_TEST_DAPP_PORT_A || 28545),
+  },
+  {
+    chainId: 1,
+    label: 'Ethereum Mainnet',
+    origin: 'https://ethereum-rpc.publicnode.com',
+    port: Number(process.env.PALI_TEST_DAPP_PORT_B || 28546),
+  },
 ].map((chain) => ({
   ...chain,
-  backendPort: chain.port + 100,
-  backendUrl: `http://127.0.0.1:${chain.port + 100}`,
   hexId: `0x${chain.chainId.toString(16)}`,
-  url: `https://127.0.0.1:${chain.port}`,
+  url: `http://127.0.0.1:${chain.port}`,
 }));
 
 export type RpcObservation = {
@@ -102,8 +108,8 @@ export async function localRpc(
   if (!LOCAL_CHAINS.some((chain) => chain.url === url)) {
     throw new Error(`Refusing non-fixture RPC: ${url}`);
   }
-  const fixture = LOCAL_CHAINS.find((chain) => chain.url === url)!;
-  const response = await fetch(fixture.backendUrl, {
+  const response = await fetch(url, {
+    redirect: 'error',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: 1, jsonrpc: '2.0', method, params }),
@@ -118,31 +124,7 @@ export async function startLocalChains(
   chains: readonly (typeof LOCAL_CHAINS)[number][] = LOCAL_CHAINS
 ) {
   const children: ChildProcess[] = [];
-  const proxies: https.Server[] = [];
   fs.mkdirSync(E2E_CONFIG.artifactsDir, { recursive: true });
-  const keyFile = path.join(E2E_CONFIG.artifactsDir, 'loopback-fixture.key');
-  const certFile = path.join(E2E_CONFIG.artifactsDir, 'loopback-fixture.crt');
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-days',
-      '1',
-      '-keyout',
-      keyFile,
-      '-out',
-      certFile,
-      '-subj',
-      '/CN=localhost',
-      '-addext',
-      'subjectAltName=IP:127.0.0.1,DNS:localhost',
-    ],
-    { stdio: 'ignore' }
-  );
   const occupied = (port: number) =>
     new Promise<boolean>((resolve) => {
       const socket = net.connect(port, '127.0.0.1');
@@ -157,10 +139,8 @@ export async function startLocalChains(
   try {
     for (const chain of chains) {
       // Never attach to or kill an RPC owned by another task.
-      for (const port of [chain.port, chain.backendPort]) {
-        if (await occupied(port))
-          throw new Error(`Fixture port already occupied: ${port}`);
-      }
+      if (await occupied(chain.port))
+        throw new Error('Fixture port already occupied: ' + chain.port);
       const log = fs.openSync(
         path.join(E2E_CONFIG.artifactsDir, `anvil-${chain.chainId}.log`),
         'w'
@@ -171,7 +151,7 @@ export async function startLocalChains(
           '--host',
           '127.0.0.1',
           '--port',
-          String(chain.backendPort),
+          String(chain.port),
           '--chain-id',
           String(chain.chainId),
           '--mnemonic',
@@ -196,47 +176,13 @@ export async function startLocalChains(
           { timeout: 15_000 }
         )
         .toBe(chain.hexId);
-      // The production extension's CSP permits HTTPS RPCs. This local TLS
-      // proxy lets the immutable production build reach Anvil without
-      // changing its manifest or connecting to an external chain.
-      const proxy = https.createServer(
-        {
-          key: fs.readFileSync(keyFile),
-          cert: fs.readFileSync(certFile),
-        },
-        (incoming, outgoing) => {
-          const forwarded = http.request(
-            chain.backendUrl,
-            {
-              method: incoming.method,
-              headers: incoming.headers,
-            },
-            (response) => {
-              outgoing.writeHead(response.statusCode || 502, response.headers);
-              response.pipe(outgoing);
-            }
-          );
-          forwarded.on('error', () => {
-            outgoing.writeHead(502);
-            outgoing.end();
-          });
-          incoming.pipe(forwarded);
-        }
-      );
-      proxies.push(proxy);
-      await new Promise<void>((resolve, reject) => {
-        proxy.once('error', reject);
-        proxy.listen(chain.port, '127.0.0.1', resolve);
-      });
     }
   } catch (error) {
     children.forEach((child) => child.kill('SIGTERM'));
-    proxies.forEach((proxy) => proxy.close());
     throw error;
   }
   return () => {
     children.forEach((child) => child.kill('SIGTERM'));
-    proxies.forEach((proxy) => proxy.close());
   };
 }
 
@@ -256,8 +202,8 @@ export async function launchConformanceWallet(
     password: 'PaliConformance!2026',
     seedPhrase: TEST_DAPP_MNEMONIC,
     chainId: LOCAL_CHAINS[0].chainId,
-    rpcUrl: LOCAL_CHAINS[0].url,
-    networkLabel: `Pali Local ${LOCAL_CHAINS[0].chainId}`,
+    rpcUrl: LOCAL_CHAINS[0].origin,
+    networkLabel: LOCAL_CHAINS[0].label,
   });
   // Chrome for Testing 149 otherwise retains Playwright's default
   // --disable-extensions flag. Adapt this one launch without changing the
@@ -268,8 +214,15 @@ export async function launchConformanceWallet(
     const context = await originalLaunch.call(chromium, profile, {
       ...options,
       ignoreDefaultArgs: ['--disable-extensions'],
-      args: [...(options?.args || []), '--ignore-certificate-errors'],
-      ignoreHTTPSErrors: true,
+      // A missed route must never send a test transaction to a public RPC.
+      args: [
+        ...(options?.args || []),
+        '--no-proxy-server',
+        '--host-resolver-rules=' +
+          LOCAL_CHAINS.map(
+            ({ origin }) => 'MAP ' + new URL(origin).hostname + ' ~NOTFOUND'
+          ).join(','),
+      ],
     });
     context.setDefaultTimeout(20_000);
     context.setDefaultNavigationTimeout(30_000);
@@ -324,6 +277,20 @@ export async function installConformanceInstrumentation(
       /* Not a JSON RPC. */
     }
     const requests = Array.isArray(payload) ? payload : [payload];
+    const url = new URL(request.url());
+    const fixture = LOCAL_CHAINS.find(({ origin }) => url.origin === origin);
+    if (fixture) {
+      if (url.pathname !== '/' || request.method() !== 'POST') {
+        return route.abort('blockedbyclient');
+      }
+      // Preserve the provider's cache-busting read retry on the loopback RPC.
+      const response = await route.fetch({
+        url: fixture.url + url.search,
+        maxRedirects: 0,
+      });
+      if (response.status() !== 200) return route.abort('blockedbyclient');
+      return route.fulfill({ response });
+    }
     for (const rpc of requests) {
       if (
         !rpc ||
@@ -332,17 +299,8 @@ export async function installConformanceInstrumentation(
         )
       )
         continue;
-      const url = new URL(request.url());
-      const local = LOCAL_CHAINS.some(
-        (chain) =>
-          url.origin === chain.url &&
-          (url.pathname === '/' || url.pathname === '')
-      );
-      if (!local) {
-        forbiddenBroadcasts.push({ url: request.url(), method: rpc.method });
-        await route.abort('blockedbyclient');
-        return;
-      }
+      forbiddenBroadcasts.push({ url: request.url(), method: rpc.method });
+      return route.abort('blockedbyclient');
     }
     await route.continue();
   });
@@ -581,90 +539,6 @@ export async function popupFor(
   return popup!;
 }
 
-type SmartAccountFeeReviewExpectation = {
-  account?: string;
-  chainId?: number;
-  kind?: 'entry-point' | 'payer';
-  payer?: string;
-  symbol?: string;
-};
-
-/** Inspect real numerical consent before clicking; never substitute a host callback. */
-async function inspectSmartAccountFeeReview(
-  page: Page,
-  expected: SmartAccountFeeReviewExpectation = {}
-) {
-  const dialog = page.getByRole('dialog').filter({
-    has: page.getByRole('heading', { name: 'Review network fee', exact: true }),
-  });
-  if (!(await dialog.isVisible())) return null;
-  const value = async (label: string) => {
-    const row = dialog.locator('dl > div').filter({
-      has: page.getByText(label, { exact: true }),
-    });
-    await expect(row).toHaveCount(1);
-    await expect(row.locator('dd')).toBeVisible();
-    return (await row.locator('dd').innerText()).trim();
-  };
-  const kind = (await dialog
-    .getByText('Smart account maximum fee', { exact: true })
-    .isVisible())
-    ? 'entry-point'
-    : 'payer';
-  if (expected.kind) expect(kind).toBe(expected.kind);
-  const account = await value('Selected account');
-  const payer = await value('Fee payer');
-  expect(account).toMatch(/^0x[\da-f]{40}$/i);
-  expect(payer).toMatch(/^0x[\da-f]{40}$/i);
-  if (expected.account)
-    expect(account.toLowerCase()).toBe(expected.account.toLowerCase());
-  if (expected.payer)
-    expect(payer.toLowerCase()).toBe(expected.payer.toLowerCase());
-  const chainId = await value('Network');
-  expect(chainId).toMatch(/^[1-9]\d*$/);
-  if (expected.chainId) expect(chainId).toBe(String(expected.chainId));
-  const fee = await value(
-    kind === 'entry-point' ? 'Smart account maximum fee' : 'Maximum network fee'
-  );
-  const money = /^\d+(?:\.\d+)? [A-Z][A-Z\d]*$/;
-  expect(fee).toMatch(money);
-  if (expected.symbol) expect(fee.endsWith(` ${expected.symbol}`)).toBe(true);
-  if (kind === 'payer') {
-    const total = await value('Maximum total cost');
-    expect(total).toMatch(money);
-    if (expected.symbol)
-      expect(total.endsWith(` ${expected.symbol}`)).toBe(true);
-    await expect(dialog.getByText('To', { exact: true })).toBeVisible();
-  } else {
-    await expect(
-      dialog.getByText('Maximum total cost', { exact: true })
-    ).toHaveCount(0);
-    await expect(
-      dialog.getByText(
-        'Maximum EntryPoint charge to this smart account. The outer transaction is paid separately by its gas payer or gas tank.',
-        { exact: true }
-      )
-    ).toBeVisible();
-  }
-  return dialog;
-}
-
-export async function approveSmartAccountFeeReview(
-  page: Page,
-  expected: SmartAccountFeeReviewExpectation
-) {
-  await expect(
-    page.getByRole('heading', { name: 'Review network fee', exact: true })
-  ).toBeVisible({ timeout: 30000 });
-  const dialog = await inspectSmartAccountFeeReview(page, expected);
-  if (!dialog) throw new Error('Expected the owned smart account fee review');
-  const ownedPanel = await dialog.elementHandle();
-  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
-  await expect
-    .poll(() => ownedPanel!.evaluate((element) => !element.isConnected))
-    .toBe(true);
-}
-
 export async function approve(
   context: BrowserContext,
   page: Page,
@@ -681,21 +555,11 @@ export async function approve(
       .last();
     await expect(button).toBeVisible({ timeout: 10_000 });
     await expect(button).toBeEnabled({ timeout: 10_000 });
-    const feeReview = await inspectSmartAccountFeeReview(popup);
-    const ownedFeePanel = feeReview ? await feeReview.elementHandle() : null;
     await capture?.(popup);
     await clickClosingPopup({
       click: () => button.click(),
       isClosed: () => popup.isClosed(),
     });
-    if (ownedFeePanel)
-      await expect
-        .poll(async () =>
-          popup.isClosed()
-            ? true
-            : ownedFeePanel.evaluate((element) => !element.isConnected)
-        )
-        .toBe(true);
     // Second untrusted-site confirmation may replace the first button.
     await expect
       .poll(

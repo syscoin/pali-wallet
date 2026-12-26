@@ -1,4 +1,9 @@
 import { formatErc20Balance } from '../../../../shared/erc20';
+import {
+  EVM_TRANSFER_TOPIC,
+  NATIVE_TRANSFER_EMITTER,
+  isEvmHistoryFrame,
+} from '../../../../shared/evmHistory';
 import { ITokenEthProps } from 'types/tokens';
 import { Contract, id } from 'utils/ethersV6Compat';
 
@@ -140,8 +145,6 @@ const address = (value: unknown): string =>
   typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value)
     ? value.toLowerCase()
     : '';
-const TRANSFER =
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const TRANSFER_SINGLE = id(
   'TransferSingle(address,address,address,uint256,uint256)'
 );
@@ -151,7 +154,14 @@ const TRANSFER_BATCH = id(
 
 // API token-history rows and direct EOA/AA receipts both reach this planner.
 // Only known local accounts and already-tracked contracts are refreshed.
-export const receiptBalanceTargets = (tx: any) => {
+export const receiptBalanceTargets = (
+  tx: any,
+  chainId = Number(tx.chainId)
+) => {
+  const frame = isEvmHistoryFrame({
+    chainId,
+    type: tx.receipt?.type || tx.type,
+  });
   const tokens = new Set<string>();
   const owners = new Set<string>();
   const native = new Set<string>();
@@ -167,7 +177,8 @@ export const receiptBalanceTargets = (tx: any) => {
   }
   add(owners, tx.smartAccountExecutionFrom);
   add(owners, tx.tokenRecipient);
-  add(native, tx.from); // the actual outer EOA gas payer, also on failed receipts
+  add(native, tx.from); // refresh the sender even on a failed receipt
+  if (frame) add(native, tx.reportedFrameFee?.payer);
   add(native, tx.smartAccountExecutionFrom); // inner value and account-paid fees
   try {
     if (BigInt(tx.value || 0) > BigInt(0) && !tx.contractAddress)
@@ -181,17 +192,25 @@ export const receiptBalanceTargets = (tx: any) => {
   for (const value of list(tx.balanceRefreshTokenAddresses)) add(tokens, value);
   add(tokens, tx.contractAddress);
   if (!tx.smartAccountExecutionFrom) add(tokens, tx.to);
+  // Explorer hints can also contain the system address.
+  if (frame) tokens.delete(NATIVE_TRANSFER_EMITTER);
   for (const log of list(tx.logs || tx.receipt?.logs)) {
     if (!log || typeof log !== 'object') continue;
-    add(tokens, log.address);
+    const emitter = address(log.address);
+    const system = frame && emitter === NATIVE_TRANSFER_EMITTER;
+    if (emitter && !system) tokens.add(emitter);
     const topics = list(log.topics);
     const signature =
       typeof topics[0] === 'string' ? topics[0].toLowerCase() : '';
-    if ([TRANSFER, TRANSFER_SINGLE, TRANSFER_BATCH].includes(signature)) {
-      const offset = signature === TRANSFER ? 1 : 2;
+    if (system && (signature !== EVM_TRANSFER_TOPIC || topics.length !== 3))
+      continue;
+    if (
+      [EVM_TRANSFER_TOPIC, TRANSFER_SINGLE, TRANSFER_BATCH].includes(signature)
+    ) {
+      const offset = signature === EVM_TRANSFER_TOPIC ? 1 : 2;
       for (const topic of topics.slice(offset, offset + 2)) {
         if (typeof topic === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(topic))
-          add(owners, `0x${topic.slice(-40)}`);
+          add(system ? native : owners, `0x${topic.slice(-40)}`);
       }
     }
   }

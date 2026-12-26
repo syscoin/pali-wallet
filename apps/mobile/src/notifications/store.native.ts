@@ -27,7 +27,8 @@ function decodeScope(value: unknown): EnrolledScope {
   if (!ID.test(raw.generation) || !Number.isSafeInteger(raw.enrolledAt) || raw.enrolledAt < 0) return corrupt();
   const baseline = raw.baseline === null ? null : decodeActivityNotificationBaseline(raw.baseline, notificationFactScope(scope));
   if (raw.baseline !== null && !baseline) return corrupt();
-  return { scope, generation: raw.generation, enrolledAt: raw.enrolledAt, baseline };
+  return { scope, generation: raw.generation, enrolledAt: raw.enrolledAt, baseline,
+    ...(scope.identifier?.startsWith('p2mrw1:') && typeof raw.changeScan === 'string' && { changeScan: raw.changeScan }) };
 }
 function decodeEvent(value: unknown, scopes: EnrolledScope[]): StoredNotification {
   if (!value || typeof value !== 'object') return corrupt();
@@ -94,7 +95,10 @@ export function createNativeNotificationStore(): NotificationStore {
         for (const row of eventRows) if (!document.events.some((entry) => entry.id === row.id)) await db.runAsync('DELETE FROM notification_events WHERE id = ?', row.id);
         for (const entry of document.scopes) {
           if (entry.baseline) entry.baseline = { ...entry.baseline, transactions: entry.baseline.transactions.slice(0, 128), deliveredKeys: entry.baseline.deliveredKeys.slice(-256) };
-          const value = JSON.stringify(entry); if (value.length > 250000) return corrupt();
+          let value = JSON.stringify(entry);
+          // A large public history must never crowd out the delivery baseline.
+          if (value.length > 250000 && entry.changeScan !== undefined) { delete entry.changeScan; value = JSON.stringify(entry); }
+          if (value.length > 250000) return corrupt();
           await db.runAsync('INSERT OR REPLACE INTO notification_scopes(id, value) VALUES (?, ?)', entry.scope.id, value);
         }
         for (const entry of document.events) await db.runAsync('INSERT OR REPLACE INTO notification_events(id, value) VALUES (?, ?)', entry.id, JSON.stringify(entry));

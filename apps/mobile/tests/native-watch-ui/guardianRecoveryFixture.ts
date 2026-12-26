@@ -13,12 +13,12 @@ import { getGuardianRecoveryOperationId } from '../../../../source/utils/smartAc
 type Mode = 'healthy' | 'unsupported' | 'unsupported-revert' | 'unavailable' |
   'hold' | 'reorg' | 'eoa' | 'eoa-reorg' | 'empty-contract' | 'no-policy' | 'installed';
 export const GUARDIAN_FIXTURE_ACCOUNT = getAddress(`0x${'11'.repeat(20)}`);
-const MODULE = getAddress(getPaliModuleAddress(1, 'guardian-recovery'));
-const RPC = getNativeNetwork('ethereum').rpcUrl;
 const BLOCK_HASH = `0x${'22'.repeat(32)}`;
 const word = (value: bigint) => `0x${value.toString(16).padStart(64, '0')}`;
 
-export function createGuardianRecoveryFixture(account = GUARDIAN_FIXTURE_ACCOUNT, now = Date.now) {
+export function createGuardianRecoveryFixture(account = GUARDIAN_FIXTURE_ACCOUNT, now = Date.now, network = getNativeNetwork('ethereum')) {
+  const chainId = Number(network.chainId);
+  const moduleAddress = getAddress(getPaliModuleAddress(chainId, 'guardian-recovery'));
   const activeSlot = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'uint256'], [account, 3]));
   let operation = getGuardianRecoveryOperationId({
     account, policyEpoch: '1', salt: word(1n), mode: word(0n), executionCalldata: '0x',
@@ -47,7 +47,7 @@ export function createGuardianRecoveryFixture(account = GUARDIAN_FIXTURE_ACCOUNT
     methods: () => methods.slice(),
     interrupted: () => interrupted,
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response | undefined> {
-      if (String(input) !== RPC || typeof init?.body !== 'string') return;
+      if (String(input) !== network.rpcUrl || typeof init?.body !== 'string') return;
       const body = JSON.parse(init.body);
       if (Array.isArray(body)) {
         const responses = await Promise.all(body.map(async request => {
@@ -73,27 +73,27 @@ export function createGuardianRecoveryFixture(account = GUARDIAN_FIXTURE_ACCOUNT
         return Response.json({ jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted' } });
       }
       const result = (() => {
-        if (method === 'eth_chainId') return '0x1';
+        if (method === 'eth_chainId') return `0x${chainId.toString(16)}`;
         if (method === 'eth_getBlockByNumber') {
           if (params[1] !== false) throw new Error('Unexpected block mode');
           return { number: '0x20', gasLimit: '0x1c9c380', baseFeePerGas: '0x1', timestamp: `0x${timestamp.toString(16)}`,
             hash: ['reorg', 'eoa-reorg'].includes(currentMode) && params[0] !== 'latest' ? `0x${'44'.repeat(32)}` : BLOCK_HASH };
         }
-        if (method === 'eth_call' && getAddress(params[0].to) === MODULE) {
+        if (method === 'eth_call' && getAddress(params[0].to) === moduleAddress) {
           const call = guardian.parseTransaction({ data: params[0].data });
           if (call?.name === 'getRecoveryScheduleHash') return guardian.encodeFunctionResult('getRecoveryScheduleHash', [getSmartAccountGuardianRecoveryHash({
-            account: call.args[0], chainId: 1, policyEpoch: String(epoch), recoveryModule: MODULE, salt: call.args[1], mode: call.args[2], executionCalldata: call.args[3],
+            account: call.args[0], chainId, policyEpoch: String(epoch), recoveryModule: moduleAddress, salt: call.args[1], mode: call.args[2], executionCalldata: call.args[3],
           })]);
           if (call?.name === 'policyEpoch' && params.at(-1) === 'latest') return guardian.encodeFunctionResult('policyEpoch', [epoch]);
         }
         if (params.at(-1) !== '0x20') throw new Error('Unanchored fixture request');
         if (method === 'eth_getCode') {
           const target = getAddress(params[0]);
-          if (target === MODULE) return currentMode.startsWith('unsupported') ? '0x' : code;
+          if (target === moduleAddress) return currentMode.startsWith('unsupported') ? '0x' : code;
           if (target === account && (currentMode === 'eoa' || currentMode === 'eoa-reorg')) return '0x';
           if (target === account && currentMode === 'empty-contract') return '0x6000';
         }
-        if (method === 'eth_getStorageAt' && getAddress(params[0]) === MODULE) {
+        if (method === 'eth_getStorageAt' && getAddress(params[0]) === moduleAddress) {
           if (currentMode.startsWith('unsupported') || currentMode === 'no-policy' || currentMode === 'installed') return word(0n);
           if (params[1] === activeSlot) return recoveryPhase === 'executed' ? word(0n) : operation;
           const operationSlot = keccak256(AbiCoder.defaultAbiCoder().encode(['bytes32', 'uint256'], [operation, 4]));
@@ -105,12 +105,12 @@ export function createGuardianRecoveryFixture(account = GUARDIAN_FIXTURE_ACCOUNT
           const { to, data } = params[0];
           if (getAddress(to) === account) {
             const call = smartAccount.parseTransaction({ data });
-            if (call?.name !== 'isModuleInstalled' || call.args[0] !== 2n || getAddress(call.args[1]) !== MODULE)
+            if (call?.name !== 'isModuleInstalled' || call.args[0] !== 2n || getAddress(call.args[1]) !== moduleAddress)
               throw new Error('Unexpected module probe');
             if (['eoa', 'eoa-reorg', 'empty-contract'].includes(currentMode)) return '0x';
             return smartAccount.encodeFunctionResult('isModuleInstalled', [currentMode !== 'no-policy']);
           }
-          if (getAddress(to) !== MODULE) throw new Error('Unexpected guardian target');
+          if (getAddress(to) !== moduleAddress) throw new Error('Unexpected guardian target');
           const call = guardian.parseTransaction({ data });
           if (!call || getAddress(call.args[0]) !== account) throw new Error('Unexpected guardian account');
           if (currentMode.startsWith('unsupported')) return '0x';

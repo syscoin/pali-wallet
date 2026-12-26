@@ -160,7 +160,12 @@ const SentryVote = () => {
               <div>
                 <dt className="text-brand-gray200">{t('sentry.network')}</dt>
                 <dd>
-                  {approval.network} · {t('sentry.legacy')}
+                  {approval.network} ·{' '}
+                  {t(
+                    approval.request.chain.era === 'pq-v4'
+                      ? 'sentry.shrincsSha256'
+                      : 'sentry.legacy'
+                  )}
                 </dd>
               </div>
               <div>
@@ -242,18 +247,18 @@ const SentryVote = () => {
         </>
       )}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex justify-center gap-3">
           <Button
+            variant="secondary"
             type="button"
-            className="flex-1"
             disabled={busy}
             onClick={() => void cancel()}
           >
             {t('buttons.cancel')}
           </Button>
           <Button
+            variant="primary"
             type="submit"
-            className="flex-1"
             disabled={
               busy ||
               !approval ||

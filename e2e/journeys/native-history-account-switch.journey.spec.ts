@@ -301,7 +301,7 @@ test('offline native history survives A → B transient failure → A through no
               })
           )
         )
-        .toEqual({ id, type: 'HDAccount', address });
+        .toEqual({ id, type: 'Imported', address });
       await page.locator('#activity-btn').click();
     };
     const assertAValues = async () => {
@@ -326,7 +326,7 @@ test('offline native history survives A → B transient failure → A through no
       'account A shows signed wallet movements including fees directly from compact summaries',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await assertAccount(0, fixture.userAddress);
         await assertAValues();
         expect(fullTransactionReads).toEqual([]);
@@ -349,6 +349,7 @@ test('offline native history survives A → B transient failure → A through no
         await page
           .locator('#account-name-input')
           .fill('Native history account B');
+        await wallet!.selectLegacyPayment(1);
         await page.locator('#create-btn').click();
         const ok = page.getByRole('button', { name: /^ok$/i }).first();
         await expect(ok).toBeVisible();
@@ -383,7 +384,7 @@ test('offline native history survives A → B transient failure → A through no
         phase = 'return-a';
         await page.locator('#general-settings-button').click();
         await page
-          .locator('#account-HDAccount-0')
+          .locator('#account-Imported-0')
           .locator('span.truncate')
           .click();
         await assertAccount(0, fixture.userAddress);

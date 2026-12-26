@@ -27,7 +27,7 @@ describe.each(Object.entries(translations))(
         fallbackLng: false,
         resources: { [lng]: { translation } },
         interpolation: { escapeValue: true },
-        initImmediate: false,
+        initAsync: false,
       })
     );
     it.each(quantities)('renders exact owned ERC1155 quantity %s', (amount) => {

@@ -2,7 +2,7 @@
 title: User getting started
 ---
 
-Pali lets you manage EVM accounts, Syscoin UTXO accounts, and modular smart accounts from one extension.
+Pali for EVM, Syscoin and Bitcoin
 
 ## Basic setup
 
@@ -29,17 +29,13 @@ Pali stores connections by site. You can connect different sites to different ac
 
 ## EVM accounts
 
-Use EVM accounts for Ethereum-compatible chains, Rollux, Syscoin NEVM, and dapps that expect MetaMask-style wallet behavior.
+Connect a site, switch networks and read balances or receipts through `window.ethereum`.
 
 EVM dapps can request:
 
 - account access
-- transactions
-- personal signatures
-- typed data signatures
 - token watch requests
 - chain add/switch requests
-- batch call requests
 
 To find or add assets, see [Token discovery and explorer APIs](./token-discovery-and-explorer-apis.md). The guide covers manual imports, supported API formats, network settings, and provider access limits.
 
@@ -47,6 +43,4 @@ To find or add assets, see [Token discovery and explorer APIs](./token-discovery
 
 Use UTXO accounts for Syscoin UTXO and Bitcoin-style transaction flows. UTXO dapps may request xpub-aware state, change addresses, PSBT signing, and transaction broadcast.
 
-## Smart accounts
-
-Smart accounts are contract accounts controlled by modules. Pali can create accounts controlled by a wallet-owned ECDSA validator, an SLH-DSA validator, or a co-managed policy. They are useful for dapp onboarding, batched actions, and guardian recovery. Some smart accounts are counterfactual until their first deployment transaction.
+[Frames and guardian alerts](../users/frames-and-guardians.md)

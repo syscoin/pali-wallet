@@ -37,15 +37,16 @@ const extensionFlat = Object.fromEntries(
 // shared with English in one language is valid; this catches all-eight copies.
 const identicalNames = {
   'settings.ecdsaAuthenticator': 'Pali',
+  'guardian.title': 'Guardian',
   'transactionDisplay.nonce': 'Nonce',
   'send.batchId': 'ID',
   'tokens.assetGuid': 'GUID',
   'transactions.methodNames.uri': 'URI',
-  'sentry.sLHDSASHAKE128sSentryPQ': 'SLH-DSA SHAKE-128s (Sentry PQ)',
+  'sentry.sectionTitle': 'Sentry',
   'sentry.satoshis': 'satoshis',
   'sentry.legacyBLS': 'BLS (Basic)',
   'sentry.secp256k1': 'secp256k1',
-  'sentry.sLHDSASHAKE128s': 'SLH-DSA SHAKE-128s',
+  'sentry.shrincsSha256': 'SHRINCS (SHA-256)',
 };
 
 // Native English fallback remains an unfinished translation parity gate. This

@@ -38,6 +38,11 @@ const ExternalQueryHandler = () => {
     const route = searchParams.get('route');
     // Mark that we've handled the redirect
     hasRedirectedRef.current = true;
+    // A stale batch request cannot be resumed. Historical IDs use tx/calls-status.
+    if (route === 'tx/send/calls' || (route === 'login' && isUnlocked)) {
+      window.close();
+      return;
+    }
     if (route) {
       if (!isUnlocked) {
         // If not authenticated, redirect to auth flow and preserve the external route info
@@ -50,12 +55,6 @@ const ExternalQueryHandler = () => {
 
         navigate(`/?${newSearchParams.toString()}`, { replace: true });
       } else {
-        // Special handling for login route when already authenticated
-        if (route === 'login') {
-          window.close();
-          return;
-        }
-
         // If authenticated, redirect to the external route
         const routePath = `/external/${route}`;
 
@@ -142,16 +141,19 @@ const CreatePasswordImport = lazy(() =>
   }))
 );
 const ManageAccounts = lazy(() => import('pages/Settings/ManageAccounts'));
-const SmartAccountPolicy = lazy(
-  () => import('pages/Settings/SmartAccountPolicy')
+const GuardianSettings = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "guardian-settings" */ 'pages/Settings/GuardianSettings'
+    )
 );
 const SentryKeys = lazy(() => import('pages/Settings/SentryKeys'));
+const NevmFrame = lazy(() => import('pages/Transactions/NevmFrame'));
 const SentryOperation = lazy(
   () => import('pages/Transactions/SentryOperation')
 );
 const SentryLink = lazy(() => import('pages/Transactions/SentryLink'));
 const SentryVote = lazy(() => import('pages/Transactions/SentryVote'));
-const SmartAccountHub = lazy(() => import('pages/SmartAccount/Hub'));
 const EditAccount = lazy(() => import('pages/Settings/EditAccount'));
 const Advanced = lazy(() => import('pages/Settings/Advanced'));
 const Languages = lazy(() => import('pages/Settings/Languages'));
@@ -186,16 +188,6 @@ const ChangeConnectedAccount = lazy(() =>
     default: m.ChangeConnectedAccount,
   }))
 );
-const PrepareSmartAccount = lazy(() =>
-  import('pages/Connections/PrepareSmartAccount').then((m) => ({
-    default: m.PrepareSmartAccount,
-  }))
-);
-const SmartAccountModuleConsent = lazy(() =>
-  import('pages/Connections/SmartAccountModuleConsent').then((m) => ({
-    default: m.SmartAccountModuleConsent,
-  }))
-);
 const ExternalWatchAsset = lazy(
   () => import('pages/Settings/ExternalWatchAsset')
 );
@@ -211,9 +203,6 @@ const SendTransaction = lazy(() =>
   import('pages/Send/SendTransaction').then((m) => ({
     default: m.SendTransaction,
   }))
-);
-const SendCalls = lazy(() =>
-  import('pages/Send/SendCalls').then((m) => ({ default: m.SendCalls }))
 );
 const CallsStatus = lazy(() =>
   import('pages/Send/CallsStatus').then((m) => ({ default: m.CallsStatus }))
@@ -313,6 +302,7 @@ export const Router = () => {
             <Route path="/settings/currency" element={<Currency />} />
             <Route path="/settings/forget-wallet" element={<ForgetWallet />} />
             <Route path="/settings/seed" element={<Phrase />} />
+            <Route path="/settings/guardian" element={<GuardianSettings />} />
             <Route path="/settings/sentry" element={<SentryKeys />} />
             <Route
               path="/settings/manage-accounts"
@@ -322,11 +312,7 @@ export const Router = () => {
 
             {/* Account sub-routes */}
             <Route path="/settings/account/new" element={<CreateAccount />} />
-            <Route path="/home/smart-account" element={<SmartAccountHub />} />
-            <Route
-              path="/settings/account/smart-account-policy"
-              element={<SmartAccountPolicy />}
-            />
+
             <Route
               path="/settings/account/import"
               element={<ImportAccount />}
@@ -358,14 +344,10 @@ export const Router = () => {
               <Route path="login" element={<Start isExternal={true} />} />
               <Route path="connect-wallet" element={<ConnectWallet />} />
               <Route path="change-account" element={<ChangeAccount />} />
-              <Route path="smart-account" element={<PrepareSmartAccount />} />
+              <Route path="nevm-frame" element={<NevmFrame />} />
               <Route path="sentry-operation" element={<SentryOperation />} />
               <Route path="sentry-link" element={<SentryLink />} />
               <Route path="sentry-vote" element={<SentryVote />} />
-              <Route
-                path="smart-account-modules"
-                element={<SmartAccountModuleConsent />}
-              />
               <Route
                 path="change-active-connected-account"
                 element={<ChangeConnectedAccount />}
@@ -384,7 +366,6 @@ export const Router = () => {
               <Route path="tx">
                 <Route path="send/confirm" element={<SendConfirm />} />
                 <Route path="send/ethTx" element={<SendTransaction />} />
-                <Route path="send/calls" element={<SendCalls />} />
                 <Route path="calls-status" element={<CallsStatus />} />
                 <Route path="sign" element={<SignAndSend />} />
                 <Route path="ethSign" element={<EthSign />} />

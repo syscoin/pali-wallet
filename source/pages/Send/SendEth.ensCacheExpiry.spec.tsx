@@ -220,6 +220,18 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+const renderReady = async () => {
+  // Flush the resolved fee quote before the accessibility query can delay
+  // React's pending update past the real-time waitFor deadline.
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<SendEth />);
+  });
+  const next = screen.getByRole('button', { name: 'buttons.next' });
+  expect(next).toBeEnabled();
+  return { view, next };
+};
+
 describe.each(['typed', 'suggestion', 'held-suggestion'] as const)(
   '%s ENS recipient',
   (entry) => {
@@ -231,9 +243,7 @@ describe.each(['typed', 'suggestion', 'held-suggestion'] as const)(
       'resolves the submit target from %s',
       async (_label, expiredBeforeRender, expiresAfterRender, expected) => {
         if (expiredBeforeRender) now += ENS_CACHE_TTL_MS + 1;
-        render(<SendEth />);
-        const next = screen.getByRole('button', { name: 'buttons.next' });
-        await waitFor(() => expect(next).toBeEnabled());
+        const { next } = await renderReady();
         fireEvent.change(screen.getByPlaceholderText('send.amount'), {
           target: { value: '0.01' },
         });
@@ -289,11 +299,9 @@ describe.each(['next', 'suggestion'] as const)(
     ] as const)(
       'submits the correct target for %s',
       async (_label, expires, manualEdit, expected) => {
-        render(<SendEth />);
-        const next = screen.getByRole('button', { name: 'buttons.next' });
+        const { next } = await renderReady();
         const receiver = screen.getByPlaceholderText('send.receiver');
         const amount = screen.getByPlaceholderText('send.amount');
-        await waitFor(() => expect(next).toBeEnabled());
         fireEvent.change(receiver, { target: { value: NAME } });
         await act(async () => {
           if (entry === 'next') fireEvent.click(next);
@@ -352,15 +360,12 @@ it('preserves the ENS name in a saved draft and resolves it again after reopenin
   view.unmount();
   now += ENS_CACHE_TTL_MS + 1;
   mockLocation.state = { ...saved, walletScope: getWalletNavigationScope() };
-  render(<SendEth />);
+  const { next } = await renderReady();
   expect(screen.getByPlaceholderText('send.receiver')).toHaveValue(NAME);
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'buttons.next' })).toBeEnabled()
-  );
   fireEvent.change(screen.getByPlaceholderText('send.amount'), {
     target: { value: '0.01' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'buttons.next' }));
+  fireEvent.click(next);
   await waitFor(() =>
     expect(mockEmitter).toHaveBeenCalledWith(['wallet', 'resolveEns'], [NAME])
   );
@@ -373,11 +378,8 @@ it('preserves the ENS name in a saved draft and resolves it again after reopenin
 
 describe('validated ENS destination at the onFinish boundary', () => {
   const prepare = async () => {
-    const view = render(<SendEth />);
+    const { view } = await renderReady();
     const receiver = screen.getByPlaceholderText('send.receiver');
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'buttons.next' })).toBeEnabled()
-    );
     await act(async () => {
       fireEvent.change(receiver, { target: { value: NAME } });
       fireEvent.change(screen.getByPlaceholderText('send.amount'), {

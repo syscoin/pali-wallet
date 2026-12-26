@@ -3,6 +3,7 @@ import test from 'node:test';
 import { NativeWalletCatalogue, WALLET_CATALOGUE_KEY } from '../src/custody/walletCatalogue.ts';
 import { getNativeNetwork } from '../src/custody/networkContext.ts';
 import { getUtxoNetwork, getUtxoSdkNetwork } from '../src/core/utxoNetworks.ts';
+import { parseUtxoPublicIdentifier } from '../src/core/utxoIdentifier.ts';
 import { createPublicAccountStorage, PUBLIC_ACCOUNTS_KEY } from '../src/core/publicAccountStorage.ts';
 import { WatchOnlyAuthority } from '../src/core/watchOnlyAuthority.ts';
 import { nativeNotificationChoices, watchNotificationChoices } from '../src/notifications/choices.ts';
@@ -58,13 +59,16 @@ test('monitoring projects every saved group without derivation or writes, preser
     assert.equal(reads, readCount, 'the producer performs no storage read or derivation');
     assert.deepEqual(catalogue.privateRecords, before);
     assert.deepEqual(monitoring.accounts.map(entry => entry.account.id).sort(), ['hd:0:0', 'hd:57:0', 'hd:60:0', 'hd:60:1', 'smart:60:0', 'smart:60:1']);
-    for (const [id, group] of [['hd:57:0', syscoin.groups[0]!], ['hd:0:0', bitcoin.groups[0]!]] as const) {
-      const item = monitoring.accounts.find(entry => entry.account.id === id)!;
-      assert.equal(item.identifier, group.accounts.HDAccount[0]!.xpub);
-      assert.equal(item.isAccount, true);
-      assert.equal(item.kind, 'utxo');
-      assert.equal(choices.find(choice => choice.scope.accountId === id)?.scope.identifier, item.identifier);
-    }
+    const pending = monitoring.accounts.find(entry => entry.account.id === 'hd:57:0')!;
+    assert.equal(syscoin.groups[0]!.accounts.HDAccount[0]!.paymentProfile, 'shrincs-pending');
+    assert.equal(pending.identifier, '');
+    assert.equal(pending.isAccount, false);
+    assert(!choices.some(choice => choice.scope.accountId === pending.account.id));
+    const btc = monitoring.accounts.find(entry => entry.account.id === 'hd:0:0')!;
+    assert.equal(btc.identifier, bitcoin.groups[0]!.accounts.HDAccount[0]!.xpub);
+    assert.equal(btc.isAccount, true);
+    assert.equal(btc.kind, 'utxo');
+    assert.equal(choices.find(choice => choice.scope.accountId === btc.account.id)?.scope.identifier, btc.identifier);
     for (const id of ['hd:60:0', 'hd:60:1']) {
       const targets = choices.filter(choice => choice.scope.accountId === id);
       assert.deepEqual(targets.map(choice => choice.scope.network.id), monitoring.networks.map(network => network.id));
@@ -84,6 +88,42 @@ test('monitoring projects every saved group without derivation or writes, preser
     for (const group of before.groups) for (const type of Object.values(group.accounts)) for (const account of Object.values(type))
       if (account.xprv) assert(!encoded.includes(account.xprv), 'encrypted key material stays within custody');
     assert(Object.isFrozen(monitoring) && Object.isFrozen(monitoring.accounts) && monitoring.accounts.every(Object.isFrozen));
+
+    const network = getUtxoNetwork('syscoin');
+    const xpub = `p2mrw1:${network.genesisHash}:0:0:${'11'.repeat(32)}:${'22'.repeat(32)}`;
+    const page = `p2mrw1:${network.genesisHash}:1:1:${'33'.repeat(32)}:${'44'.repeat(32)}`;
+    const saved = structuredClone(record);
+    Object.assign(saved.groups.find(group => group.key === '57')!.accounts.HDAccount[0]!, {
+      paymentProfile: 'p2mr-hd-v1', address: parseUtxoPublicIdentifier(xpub, network).address, xpub, paymentWatchPages: [page],
+    });
+    let persisted: unknown = saved;
+    const issued = new NativeWalletCatalogue({ ...storage, async get() { return persisted; },
+      async compareAndSet(_key, _expected, value) { persisted = structuredClone(value); return true; } });
+    const issuedView = await issued.reconcile({ walletFingerprint: binding, ...fixture.identity }, current);
+    const alerts = nativeNotificationChoices(issued.getMonitoringSnapshot()!);
+    const payment = alerts.find(choice => choice.scope.accountId === 'hd:57:0')!.scope;
+    assert.equal(payment.identifier, xpub);
+    assert.deepEqual(payment.paymentWatchPages, [page]);
+    assert(Object.isFrozen(payment.paymentWatchPages));
+    assert(alerts.every(({ scope }) => scope === payment || scope.paymentWatchPages === undefined));
+
+    const observed: (readonly string[] | undefined)[] = [];
+    const dispose = issued.subscribePaymentPages(() => {
+      const choices = nativeNotificationChoices(issued.getMonitoringSnapshot()!);
+      observed.push(choices.find(choice => choice.scope.id === payment.id)?.scope.paymentWatchPages);
+    });
+    const cache = (descriptor: string, id = payment.accountId) =>
+      issued.mutate(issuedView.revision, { kind: 'cache-payment-page', id, xpub, descriptor }, current);
+    const next = `p2mrw1:${network.genesisHash}:2:2:${'55'.repeat(32)}:${'66'.repeat(32)}`;
+    await assert.rejects(cache(next, 'hd:60:0'));
+    await cache(page);
+    assert.deepEqual(observed, []);
+    assert.equal((await cache(next)).revision, issuedView.revision);
+    await cache(next);
+    assert.deepEqual(observed, [[page, next]]);
+    dispose();
+    await cache(`p2mrw1:${network.genesisHash}:3:3:${'77'.repeat(32)}:${'88'.repeat(32)}`);
+    assert.deepEqual(observed, [[page, next]]);
   } finally { await fixture.close(); }
 });
 

@@ -16,6 +16,6 @@ Se você está migrando de uma versão antiga da Pali, o caminho mais seguro é 
 8. Defina uma nova senha da carteira.
 9. Verifique suas contas e redes esperadas.
 
-## Contas inteligentes
+Faça uma cópia separada das chaves importadas. A frase de recuperação restaura as contas derivadas dela.
 
-Se os dados locais de uma conta inteligente estiverem ausentes, abra a recuperação de contas inteligentes nas configurações. Para aprovar novas operações, você precisa do assinador ativo ou de uma via de recuperação por guardiões já configurada.
+[Frames e alertas de guardiões](../users/frames-and-guardians.md)

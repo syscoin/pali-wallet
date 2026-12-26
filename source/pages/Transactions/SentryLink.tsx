@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, Icon, PageActionFooter } from 'components/index';
+import { SentryNodeDetails } from 'components/TransactionDetails/SentryNodeDetails';
 import { useQueryData } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { dispatchBackgroundEvent } from 'utils/browser';
@@ -86,47 +87,11 @@ export default function SentryLink() {
           {t('sentry.linkingSavesThisNodesPublicIdentityAndProtects')}
         </p>
       </section>
-      {approval && (
-        <dl className="space-y-4 rounded-xl border border-brand-blue600 p-4 text-sm">
-          <div>
-            <dt className="text-brand-gray200">
-              {t('sentry.networkAndTrustedSource')}
-            </dt>
-            <dd className="mt-1 break-all">
-              {approval.network} · {approval.serviceUrl}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-brand-gray200">{t('sentry.registeredNode')}</dt>
-            <dd className="mt-1 break-all font-mono text-xs">
-              {approval.node.proTxHash}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-brand-gray200">{t('sentry.service')}</dt>
-            <dd className="mt-1 break-all">{approval.node.service}</dd>
-          </div>
-          <div>
-            <dt className="text-brand-gray200">{t('sentry.nEVMAddress')}</dt>
-            <dd className="mt-1 break-all font-mono text-xs">
-              {approval.node.nevmAddress || t('sentry.notRegistered')}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-brand-gray200">
-              {t('sentry.collateralOutpoint')}
-            </dt>
-            <dd className="mt-1 break-all font-mono text-xs">
-              {approval.node.collateralOutpoint.txid}:
-              {approval.node.collateralOutpoint.vout}
-            </dd>
-          </div>
-        </dl>
-      )}
+      {approval && <SentryNodeDetails approval={approval} />}
       <PageActionFooter error={error || undefined}>
-        <div className="flex flex-wrap gap-3">
+        <div className="flex justify-center gap-3">
           <Button
-            className="flex-1"
+            variant="secondary"
             type="button"
             disabled={busy}
             onClick={() => window.close()}
@@ -134,7 +99,7 @@ export default function SentryLink() {
             {t('buttons.cancel')}
           </Button>
           <Button
-            className="flex-1"
+            variant="primary"
             type="button"
             disabled={busy || !approval || connectionUnavailable || !isUnlocked}
             loading={busy}

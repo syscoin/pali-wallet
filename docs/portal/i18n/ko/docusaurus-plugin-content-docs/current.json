@@ -26,9 +26,5 @@
   "sidebar.tutorialSidebar.category.Reference": {
     "message": "참조",
     "description": "The label for category 'Reference' in sidebar 'tutorialSidebar'"
-  },
-  "sidebar.tutorialSidebar.category.Smart Accounts": {
-    "message": "스마트 계정",
-    "description": "The label for category 'Smart Accounts' in sidebar 'tutorialSidebar'"
   }
 }

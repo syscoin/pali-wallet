@@ -37,7 +37,7 @@ it('enforces format, label, selected scheme and twenty-key bounds', () => {
       .issues[0].reason
   ).toBe('label');
   expect(
-    parseSentryKeyBatch('11'.repeat(32), 'slh-dsa-shake-128s').issues[0].reason
+    parseSentryKeyBatch('11'.repeat(32), 'shrincs-sha256').issues[0].reason
   ).toBe('key');
   const rows = Array.from({ length: 21 }, (_, i) =>
     (i + 1).toString(16).padStart(64, '0')
@@ -107,9 +107,8 @@ it.each([
   }
 );
 
-it('rejects an 80-character label containing the first SHAKE secret seed bytes', () => {
-  const secretKey =
-    '13ab'.repeat(8) + '24bc'.repeat(8) + '35cd'.repeat(8) + '46de'.repeat(8);
+it('rejects an 80-character label containing the first SHRINCS seed bytes', () => {
+  const secretKey = '13ab'.repeat(8) + '24bc'.repeat(8) + '35cd'.repeat(8);
   const label = (
     'Sentry operator for node one at home 0x' + secretKey.toUpperCase()
   ).slice(0, 80);
@@ -117,7 +116,7 @@ it('rejects an 80-character label containing the first SHAKE secret seed bytes',
   expect(label).toContain(secretKey.slice(0, 32).toUpperCase());
   const result = parseSentryKeyBatch(
     `${label} | 0x${secretKey}`,
-    'slh-dsa-shake-128s'
+    'shrincs-sha256'
   );
   expect(result).toEqual({
     entries: [],
@@ -126,48 +125,26 @@ it('rejects an 80-character label containing the first SHAKE secret seed bytes',
   expect(() =>
     normalizeSentryKeyImportEntries(
       [{ label, secretKey: '0x' + secretKey }],
-      'slh-dsa-shake-128s',
+      'shrincs-sha256',
       jest.fn()
     )
   ).toThrow('Key labels must not contain private keys');
   const crossRow = parseSentryKeyBatch(
-    `${label} | ${'57ab'.repeat(32)}
+    `${label} | ${'57ab'.repeat(24)}
 Node two | 0x${secretKey}`,
-    'slh-dsa-shake-128s'
+    'shrincs-sha256'
   );
   expect(crossRow.issues).toEqual([{ line: 1, reason: 'label' }]);
   expect(crossRow.entries.map(({ label: safeLabel }) => safeLabel)).toEqual([
     'Node two',
   ]);
-  expect(
-    parseSentryKeyBatch(
-      `Sentry operator ${secretKey
-        .slice(64, 96)
-        .toUpperCase()} | 0x${secretKey}`,
-      'slh-dsa-shake-128s'
-    ).issues
-  ).toEqual([]);
-});
-
-it('keeps the SHAKE private randomizer out of cross-row labels but allows a public component', () => {
-  const secretKey =
-    '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16) + '46'.repeat(16);
-  const label = `Node ${secretKey.slice(32, 64)}`;
-  const publicLabel = `Node ${secretKey.slice(64, 96)}`;
-  const result = parseSentryKeyBatch(
-    `${label} | ${'57ab'.repeat(32)}
-${publicLabel} | 0x${secretKey}`,
-    'slh-dsa-shake-128s'
-  );
-  expect(result.issues).toEqual([{ line: 1, reason: 'label' }]);
-  expect(result.entries.map((entry) => entry.label)).toEqual([publicLabel]);
-  expect(() =>
-    normalizeSentryKeyImportEntries(
-      [{ label, secretKey }],
-      'slh-dsa-shake-128s',
-      jest.fn()
-    )
-  ).toThrow('Key labels must not contain private keys');
+  for (const offset of [0, 32, 64]) {
+    const part = secretKey.slice(offset, offset + 32).toUpperCase();
+    expect(
+      parseSentryKeyBatch(`Node ${part} | 0x${secretKey}`, 'shrincs-sha256')
+        .issues
+    ).toEqual([{ line: 1, reason: 'label' }]);
+  }
 });
 
 it.each([
@@ -176,13 +153,12 @@ it.each([
 ] as const)(
   'never previews a secret component from a row with %s',
   (_name, row, reason) => {
-    const secret =
-      '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16) + '46'.repeat(16);
-    const distinctKey = '57ab'.repeat(32);
+    const secret = '13'.repeat(16) + '24'.repeat(16) + '35'.repeat(16);
+    const distinctKey = '57ab'.repeat(24);
     const result = parseSentryKeyBatch(
       `Node ${secret.slice(32, 64)} | ${distinctKey}
 ${row(secret)}`,
-      'slh-dsa-shake-128s'
+      'shrincs-sha256'
     );
     expect(result).toEqual({
       entries: [],
@@ -193,3 +169,55 @@ ${row(secret)}`,
     });
   }
 );
+
+it('accepts Core backups only as owner masters and keeps master fragments out of labels', () => {
+  const seed = 'ab'.repeat(16) + 'cd'.repeat(16);
+  const raw = seed + '11'.repeat(32);
+  const record =
+    'syspqkey2:5350514b020202' + '12'.repeat(48) + raw + '00'.repeat(4);
+  const scheme = 'shrincs-sha256';
+  const normalize = (owner: boolean) =>
+    normalizeSentryKeyImportEntries(
+      [{ label: 'test', secretKey: record }],
+      scheme,
+      jest.fn(),
+      owner
+    );
+  expect(parseSentryKeyBatch(record, scheme).issues).toEqual([
+    { line: 1, reason: 'key' },
+  ]);
+  expect(() => normalize(false)).toThrow();
+  expect(normalize(true)[0].secretKey).toBe(record);
+  expect(
+    parseSentryKeyBatch(record + '\n' + raw, scheme, 'Key', true).issues
+  ).toEqual([{ line: 2, reason: 'duplicate' }]);
+  for (const part of [seed.slice(0, 32), seed.slice(32)]) {
+    const entries = [
+      { label: part, secretKey: 'ef'.repeat(64) },
+      { label: 'Core', secretKey: record },
+    ];
+    expect(() =>
+      normalizeSentryKeyImportEntries(entries, scheme, jest.fn(), true)
+    ).toThrow('labels');
+    expect(
+      parseSentryKeyBatch(
+        part + ' | ' + 'ef'.repeat(64) + '\n' + record,
+        scheme,
+        'Key',
+        true
+      ).issues
+    ).toEqual([{ line: 1, reason: 'label' }]);
+    expect(
+      parseSentryKeyBatch(
+        part +
+          ' | ' +
+          'ef'.repeat(64) +
+          '\n' +
+          record.toUpperCase().slice(0, 184),
+        scheme,
+        'Key',
+        true
+      ).issues[0]
+    ).toEqual({ line: 1, reason: 'label' });
+  }
+});

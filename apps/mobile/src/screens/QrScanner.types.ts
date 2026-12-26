@@ -3,9 +3,10 @@ export type QrScannerCopy = Readonly<{
   invalidTitle: string; invalidBody: string; manualAction: string; webUnavailable: string;
 }>;
 export type QrScannerProps<T> = Readonly<{
-  parse(value: string): T | null;
   copy: QrScannerCopy;
   showSigningNotice?: boolean;
-  onScan(value: T): void;
   onClose(): void;
-}>;
+} & (
+  | { parse(value: string): T | null; onScan(value: T): void; onFrame?: never }
+  | { onFrame(value: string): void; parse?: never; onScan?: never }
+)>;

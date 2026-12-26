@@ -509,7 +509,7 @@ for (const width of [400, 320]) {
         'open genuine UTXO and SPT Activity rows and preserve their raw bytes',
         async () => {
           await wallet!.ensureOnHome();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#activity-btn').click();
           for (const [name, hash] of [

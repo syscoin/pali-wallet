@@ -97,6 +97,39 @@ it('commits against the exact observed record without mutating the stored array 
   );
 });
 
+it('releases only the selected node and rejects stale rollover consent', async () => {
+  const other = {
+    ...reservation,
+    txid: '12'.repeat(32),
+    proTxHash: '34'.repeat(32),
+  };
+  const rollover = {
+    txid: '56'.repeat(32),
+    vout: 2,
+    pendingRegistration: true as const,
+    rolloverFor: other.proTxHash,
+  };
+  const f = fixture([reservation, other, rollover]);
+  await f.registry.releaseSentryCollateral({
+    ...scope,
+    reservation,
+    assertCurrent: f.assertCurrent,
+  });
+  await expect(
+    f.registry.getSentryCollateralReservations(scope)
+  ).resolves.toEqual([other, rollover]);
+  await expect(
+    f.registry.releaseSentryCollateral({
+      ...scope,
+      reservation: { ...rollover, rolloverFor: reservation.proTxHash },
+      assertCurrent: f.assertCurrent,
+    })
+  ).rejects.toThrow('reservation was not found');
+  await expect(
+    f.registry.getSentryCollateralReservations(scope)
+  ).resolves.toEqual([other, rollover]);
+});
+
 it('preserves a competing reservation when the host refuses a stale observation', async () => {
   const f = fixture([]);
   const competing = [
@@ -255,4 +288,42 @@ describe.each([
       reservation,
     ]);
   });
+});
+
+it('relinks only the approved rollover and keeps both outpoints protected across a reorg', async () => {
+  const replacement = { txid: '34'.repeat(32), vout: 0 };
+  const pending = {
+    ...replacement,
+    pendingRegistration: true as const,
+    rolloverFor: reservation.proTxHash,
+  };
+  const f = fixture([reservation, pending]);
+  const link = async (outpoint: { txid: string; vout: number }) =>
+    f.registry.reserveSentryCollateral({
+      ...scope,
+      assertCurrent: f.assertCurrent,
+      admission: await f.registry.captureSentryCollateralAdmission(scope),
+      reservation: { ...outpoint, proTxHash: reservation.proTxHash },
+      linkedNode: {
+        proTxHash: reservation.proTxHash,
+        collateralOutpoint: outpoint,
+        service: '127.0.0.1:8369',
+        nevmAddress: '',
+      },
+    });
+  await expect(link({ txid: '66'.repeat(32), vout: 0 })).rejects.toThrow(
+    'changed unexpectedly'
+  );
+  await link(replacement);
+  expect(f.records.get(keyFor(scope))).toEqual([
+    {
+      txid: reservation.txid,
+      vout: reservation.vout,
+      rolloverFor: reservation.proTxHash,
+      pendingRegistration: true,
+    },
+    { ...replacement, proTxHash: reservation.proTxHash },
+  ]);
+  await link({ txid: reservation.txid, vout: reservation.vout });
+  expect(f.records.get(keyFor(scope))).toEqual([pending, reservation]);
 });

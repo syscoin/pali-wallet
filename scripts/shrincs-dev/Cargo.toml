@@ -1,0 +1,12 @@
+[package]
+name = "pali-shrincs-dev"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "signer.rs"
+
+[dependencies]
+shrincs = { path = "../impl" }

@@ -1,5 +1,9 @@
-import { CustomJsonRpcProvider } from '@sidhujag/sysweb3-keyring';
+import {
+  CustomJsonRpcProvider,
+  wrapTransactionResponse,
+} from '@sidhujag/sysweb3-keyring';
 import { isError } from 'ethers';
+import { getAddress } from 'ethers/address';
 import { Network, type TransactionResponse } from 'ethers/providers';
 import clone from 'lodash/clone';
 import compact from 'lodash/compact';
@@ -7,14 +11,27 @@ import isEmpty from 'lodash/isEmpty';
 
 import {
   belongsToEvmHistoryAccount,
+  displacedNativePayment,
   EVM_TRANSACTION_HISTORY_SOURCE,
   getEvmHistoryDirection,
   markEvmHistoryOrphaned,
   selectEvmHistoryRepresentatives,
 } from '../../../../shared/evmHistory';
+import { isFrameHistoryChain } from '../../../../shared/evmNetworks';
+import {
+  isFrameHistoryBody,
+  readEvmRpcQuantity,
+} from '../../../../shared/evmTransactionObservation';
 import { isTransactionInBlock } from '../../../../shared/transactionBlockStatus';
 import store from 'state/store';
 import { TransactionsType } from 'state/vault/types';
+import {
+  EVM_ACTIVITY_LIMIT,
+  evmActivityPage,
+  isExplorerOnlyPending,
+  isTrackedEvmAttempt,
+} from 'utils/evmActivityPage';
+import { isEvmNonceReplacement } from 'utils/evmReplacement';
 
 import { ISysTransaction, IEvmTransactionResponse } from './types';
 
@@ -54,21 +71,60 @@ function isTypeFour(transaction: { type?: unknown }) {
   return transaction.type === 4 || transaction.type === '0x4';
 }
 
+// The outer Frame has no ECDSA signature or single call target. Ethers
+// requires r/s/v, so project only display fields, never a signable object.
+function frameHistory(raw: Record<string, unknown>, chainId: bigint) {
+  const pending = raw.blockHash === null;
+  if (
+    !isFrameHistoryBody(raw, chainId) ||
+    (pending && (raw.blockNumber !== null || raw.transactionIndex !== null))
+  )
+    throw new Error('Invalid Frame transaction');
+  return {
+    type: 6,
+    chainId,
+    hash: historyHash(raw.hash),
+    from: getAddress(raw.from),
+    to: null,
+    data: '0x',
+    value: readEvmRpcQuantity(raw.value),
+    nonce: historyNumber(raw.nonce),
+    gasLimit: readEvmRpcQuantity(raw.gas),
+    gasPrice:
+      pending && raw.gasPrice === undefined
+        ? null
+        : readEvmRpcQuantity(raw.gasPrice),
+    maxFeePerGas: readEvmRpcQuantity(raw.maxFeePerGas),
+    maxPriorityFeePerGas: readEvmRpcQuantity(raw.maxPriorityFeePerGas),
+    maxTotalFee: readEvmRpcQuantity(raw.maxTotalFee).toString(),
+    blockHash: pending ? null : historyHash(raw.blockHash),
+    blockNumber: pending ? null : historyNumber(raw.blockNumber),
+    index: pending ? null : historyNumber(raw.transactionIndex),
+  };
+}
+
 /** Optional authorization entries are display metadata, never signing input. */
 function formatHistoryTransaction(
   provider: CustomJsonRpcProvider,
   transaction: unknown,
-  chainId: bigint
-): TransactionResponse {
+  chainId: bigint,
+  omitAuthorization = true
+) {
   const raw = transaction as { authorizationList?: unknown; type?: unknown };
-  const input = isTypeFour(raw)
-    ? { ...raw, authorizationList: undefined }
-    : raw;
+  if (
+    isFrameHistoryChain(Number(chainId)) &&
+    (Number(raw.type) === 6 || 'frameProfile' in raw)
+  )
+    return frameHistory(raw, chainId);
+  const input =
+    omitAuthorization && isTypeFour(raw)
+      ? { ...raw, authorizationList: undefined }
+      : raw;
   return Reflect.apply(
     Reflect.get(provider, '_wrapTransactionResponse'),
     provider,
     [input, Network.from(chainId)]
-  );
+  ) as TransactionResponse;
 }
 
 export async function getHistoryTransaction(
@@ -77,8 +133,19 @@ export async function getHistoryTransaction(
   chainId: bigint,
   assertCurrent: () => void
 ) {
+  let raw;
   try {
-    return await provider.getTransaction(hash);
+    if (!isFrameHistoryChain(Number(chainId)))
+      return await provider.getTransaction(hash);
+    // Inspect the type before ethers parses the signature, without a second read.
+    raw = await provider.send('eth_getTransactionByHash', [hash]);
+    assertCurrent();
+    if (raw === null) return null;
+    if (historyHash(raw.hash) !== historyHash(hash))
+      throw new Error('History transaction changed');
+    return wrapTransactionResponse(
+      formatHistoryTransaction(provider, raw, chainId, false)
+    );
   } catch (error) {
     if (
       !isError(error, 'BAD_DATA') ||
@@ -86,7 +153,7 @@ export async function getHistoryTransaction(
     )
       throw error;
     assertCurrent();
-    const raw = await provider.send('eth_getTransactionByHash', [hash]);
+    raw ??= await provider.send('eth_getTransactionByHash', [hash]);
     assertCurrent();
     if (
       !raw ||
@@ -313,10 +380,17 @@ export const findUserTxsInProviderByBlocksRange = async (
           const normalized = formatHistoryTransaction(provider, tx, chainId);
           if (
             (normalized.chainId && normalized.chainId !== chainId) ||
-            (normalized.signature.legacyChainId &&
+            ('signature' in normalized &&
+              normalized.signature.legacyChainId &&
               normalized.signature.legacyChainId !== chainId)
           )
             throw new Error('History transaction network changed');
+          if (
+            !('signature' in normalized) &&
+            (normalized.blockHash !== block.hash ||
+              normalized.blockNumber !== block.number)
+          )
+            throw new Error('Frame transaction placement changed');
           return {
             ...tx,
             chainId: Number(chainId),
@@ -372,40 +446,29 @@ export const treatAndSortTransactions = (
   limit = 30
 ): UnifiedTransaction[] => selectEvmHistoryRepresentatives(transactions, limit);
 
-const expiredExplorerPending = new WeakMap<
+const retiredExplorerRows = new WeakMap<
   readonly unknown[],
   ReadonlySet<string>
 >();
 
-// Old merges could attach explorer provenance to a locally submitted row.
-const isExplorerOnlyPending = (tx: any): boolean =>
-  tx.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-  !isTransactionInBlock(tx) &&
-  !tx.blockHash &&
-  !(Number(tx.confirmations) > 0) &&
-  tx.data === undefined &&
-  tx.gasLimit === undefined &&
-  !tx.smartAccountExecutionFrom &&
-  !tx.balanceRefreshTokenAddresses &&
-  !tx.balanceRefreshNativeAddresses &&
-  !tx.isSpeedUp &&
-  !tx.isCancel &&
-  !tx.isReplaced &&
-  !tx.replacesHash;
-
 const evmHash = (tx: any): string => String(tx.hash || '').toLowerCase();
 
-export const didExpireAllExplorerPending = (
+const rowKey = (tx: any) =>
+  isExplorerOnlyPending(tx)
+    ? evmHash(tx)
+    : tx.nativeTransfers?.length || tx.frameCandidateFor
+    ? `${tx.chainId}:${evmHash(tx)}:${tx.blockHash}`
+    : '';
+
+export const didRetireAllExplorerRows = (
   transactions: readonly unknown[],
   previous: readonly unknown[]
 ): boolean => {
-  const expired = expiredExplorerPending.get(transactions);
+  const expired = retiredExplorerRows.get(transactions);
   return (
     !!expired &&
     previous.length > 0 &&
-    previous.every(
-      (tx) => isExplorerOnlyPending(tx) && expired.has(evmHash(tx))
-    )
+    previous.every((tx) => expired.has(rowKey(tx)))
   );
 };
 
@@ -451,12 +514,10 @@ export const validateAndManageUserTransactions = (
   }
   const userAddress = account.address.toLowerCase();
 
-  const filteredTxs = providerTxs
-    .filter((tx: any) => belongsToEvmHistoryAccount(tx, userAddress))
-    .map((tx: any) => ({
-      ...tx,
-      direction: getEvmHistoryDirection(tx, userAddress),
-    }));
+  const filteredTxs = providerTxs.filter((tx) =>
+    belongsToEvmHistoryAccount(tx, userAddress)
+  );
+  const refreshed = new Set(filteredTxs.map(evmHash));
 
   // Always use Ethereum for EVM
   const transactionType = TransactionsType.Ethereum;
@@ -470,35 +531,65 @@ export const validateAndManageUserTransactions = (
     ? (compact(clone(accountTransactions)) as UnifiedTransaction[])
     : [];
   const expired = new Set<string>();
-  const kept =
-    pendingHashes === undefined
-      ? updatedTxs
-      : updatedTxs.filter((tx) => {
-          const hash = evmHash(tx);
-          if (isExplorerOnlyPending(tx) && hash && !pendingHashes.has(hash)) {
-            expired.add(hash);
-            return false;
-          }
-          return true;
-        });
+  const kept = updatedTxs.filter((tx) => {
+    const id = rowKey(tx);
+    if (
+      id &&
+      (isExplorerOnlyPending(tx)
+        ? pendingHashes && !pendingHashes.has(id)
+        : providerTxs.some((fresh) =>
+            displacedNativePayment(tx, fresh, userAddress)
+          ))
+    ) {
+      expired.add(id);
+      return false;
+    }
+    return true;
+  });
 
   if (!expired.size && isEmpty(providerTxs)) return [];
-  const retainedSources = new Map(
+  const retained = new Map(
     kept
       .filter((tx) => !isExplorerOnlyPending(tx))
-      .map((tx) => [evmHash(tx), (tx as IEvmTransactionResponse).historySource])
+      .map((tx) => [evmHash(tx), tx as IEvmTransactionResponse])
   );
-  const result = treatAndSortTransactions([...kept, ...filteredTxs], 30).map(
-    (tx) => {
-      const evm = tx as IEvmTransactionResponse;
-      if (
-        evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
-        retainedSources.has(evmHash(evm))
+  const tracked = [...retained.values()].filter(isTrackedEvmAttempt);
+  const rows = [...kept, ...filteredTxs];
+  const sorted = treatAndSortTransactions(
+    rows,
+    tracked.length ? rows.length : EVM_ACTIVITY_LIMIT
+  );
+  const page = evmActivityPage(sorted, (tx) => {
+    const hash = evmHash(tx);
+    if (!isTransactionInBlock(tx)) return retained.has(hash);
+    const prior = retained.get(hash);
+    // A rapid receipt can settle any superseded attempt before indexing.
+    // Keep it until the vault clears its marker and retires the losing sends.
+    if (!refreshed.has(hash)) return Boolean(prior?.isReplaced);
+    return (
+      (prior && isTrackedEvmAttempt(prior)) ||
+      tracked.some((attempt) =>
+        isEvmNonceReplacement(attempt, tx, activeNetwork.chainId)
       )
-        return { ...tx, historySource: retainedSources.get(evmHash(evm)) };
-      return tx;
-    }
-  );
-  if (expired.size) expiredExplorerPending.set(result, expired);
+    );
+  });
+  const result = page.map((tx) => {
+    const evm = tx as IEvmTransactionResponse;
+    // An updated Frame can switch from a native credit to a token debit
+    // within the same inclusion. Derive the sign from the selected effects.
+    const row = refreshed.has(evmHash(evm))
+      ? { ...evm, direction: getEvmHistoryDirection(evm, userAddress) }
+      : tx;
+    if (
+      evm.historySource === EVM_TRANSACTION_HISTORY_SOURCE.ExplorerPending &&
+      retained.has(evmHash(evm))
+    )
+      return {
+        ...row,
+        historySource: retained.get(evmHash(evm))?.historySource,
+      };
+    return row;
+  });
+  if (expired.size) retiredExplorerRows.set(result, expired);
   return result;
 };

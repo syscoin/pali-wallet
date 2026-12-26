@@ -16,11 +16,11 @@ import {
   projectWalletBalance,
   projectWalletTokens,
 } from '../../../../shared/dappWalletReads';
-import {
-  getSmartAccountModulesProjection,
-  SmartAccountModulesProjectionError,
-} from '../../../../shared/smartAccountModules.ts';
+import { frameSiteNetwork } from '../../../../shared/frameSite';
+import { isFrameWeb3Message } from '../../../../shared/frameWeb3';
+import { assertSupportedSyscoinNetwork } from '../../../../shared/syscoinNetworkPolicy';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
+import { captureFrameApproval } from '../../handlers/nevmFrameApproval';
 import { getController } from 'scripts/Background';
 import { EthProvider } from 'scripts/Provider/EthProvider';
 import { SysProvider } from 'scripts/Provider/SysProvider';
@@ -44,7 +44,11 @@ import {
   reserveSendCallsBundle,
   resolveCallsStatus,
 } from './sendCallsBundles';
-import { IEnhancedRequestContext, MethodHandlerType } from './types';
+import {
+  IEnhancedRequestContext,
+  MethodHandlerType,
+  MethodRoute,
+} from './types';
 
 export {
   clearProviderCache,
@@ -62,6 +66,50 @@ function validateActiveAccount(context: IEnhancedRequestContext, account: any) {
   if (context.methodConfig.requiresActiveAccount && !account) {
     throw cleanErrorStack(ethErrors.provider.unauthorized('Not connected'));
   }
+}
+
+function reviewFrame(context: IEnhancedRequestContext) {
+  const { originalRequest } = context;
+  const { host, method } = originalRequest;
+  return requestCoordinator.coordinatePopupRequest(
+    context,
+    async () => {
+      const frame = captureFrameApproval(originalRequest);
+      try {
+        return await popupPromise({
+          host,
+          sender: originalRequest.sender,
+          signal: frame.signal,
+          route: MethodRoute.NevmFrame,
+          eventName: method,
+          frame,
+        });
+      } finally {
+        frame.dispose();
+      }
+    },
+    MethodRoute.NevmFrame
+  );
+}
+
+function frameGrant(host: string) {
+  const network = store.getState()?.vault?.activeNetwork;
+  return (
+    !!frameSiteNetwork(network) &&
+    getController().dapp.get(host)?.accountType === 'HDAccount'
+  );
+}
+
+async function connectFrame(context: IEnhancedRequestContext) {
+  const host = context.originalRequest.host;
+  const { dapp } = getController();
+  const address = await reviewFrame(context);
+  const current = dapp.getAccount(host);
+  if (!frameGrant(host) || !current || current.address !== address)
+    throw cleanErrorStack(
+      ethErrors.provider.unauthorized('Frame connection changed.')
+    );
+  return current.address;
 }
 
 // Wallet method handlers
@@ -128,13 +176,15 @@ export class WalletMethodHandler implements IMethodHandler {
         return null; // Already on the correct chain
       }
 
-      if (!networks.ethereum[targetChainId]) {
+      const target = networks.ethereum[targetChainId];
+      if (!target) {
         throw ethErrors.provider.custom({
           code: 4902,
           message:
             'Chain not found. Please add it first using wallet_addEthereumChain.',
         });
       }
+      assertSupportedSyscoinNetwork(target);
 
       return requestCoordinator.coordinatePopupRequest(
         context,
@@ -298,7 +348,7 @@ export class WalletMethodHandler implements IMethodHandler {
       }
 
       const popupData = this.getPopupData(methodName, params, host);
-      return requestCoordinator.coordinatePopupRequest(
+      const result = await requestCoordinator.coordinatePopupRequest(
         context,
         () =>
           popupPromise({
@@ -311,6 +361,13 @@ export class WalletMethodHandler implements IMethodHandler {
           }),
         methodConfig.popupRoute! // Explicit route parameter
       );
+      if (method === 'wallet_requestPermissions' && frameGrant(host)) {
+        const address = await connectFrame(context);
+        return projectDappPermissions(host, address, dapp.get(host).date, [
+          dapp.getNetwork().chainId,
+        ]);
+      }
+      return result;
     }
 
     // Handle non-popup methods
@@ -328,23 +385,32 @@ export class WalletMethodHandler implements IMethodHandler {
           return wallet.getChangeAddress(account.id);
 
         case 'getAccount':
-          return wallet.isUnlocked() ? projectWalletAccount(account) : null;
+          return wallet.isUnlocked()
+            ? projectWalletAccount(account, activeNetwork)
+            : null;
 
         case 'getBalance':
           return projectWalletBalance(
-            wallet.isUnlocked() ? account.balances[networkChain()] : null
+            wallet.isUnlocked() && !account.xpub?.startsWith('p2mrw1:')
+              ? account.balances[networkChain()]
+              : null
           );
 
         case 'getNetwork':
           return dapp.getNetwork();
 
         case 'getPublicKey':
-          return wallet.isUnlocked() ? account.xpub : null;
+          return wallet.isUnlocked() && !account.xpub?.startsWith('p2mrw1:')
+            ? account.xpub
+            : null;
 
         case 'getAddress':
           return wallet.isUnlocked() ? account.address : null;
 
         case 'getTokens': {
+          if (frameGrant(host)) return { ethereum: [], syscoin: [] };
+          if (account?.xpub?.startsWith('p2mrw1:'))
+            return { ethereum: [], syscoin: [] };
           const connectedDapp = dapp.get(host);
           if (
             !wallet.isUnlocked() ||
@@ -490,22 +556,6 @@ export class WalletMethodHandler implements IMethodHandler {
           }
           return wallet.getSysAssetMetadata(params[0], activeNetwork.url);
 
-        case 'getSmartAccountModules': {
-          // Read-only module inventory for the connected smart account.
-          try {
-            return getSmartAccountModulesProjection(
-              account,
-              activeNetwork.chainId
-            );
-          } catch (error) {
-            if (error instanceof SmartAccountModulesProjectionError)
-              throw cleanErrorStack(
-                ethErrors.rpc.invalidRequest(error.message)
-              );
-            throw error;
-          }
-        }
-
         case 'getCallsStatus':
           if (!params || params.length < 1 || typeof params[0] !== 'string') {
             throw cleanErrorStack(
@@ -534,11 +584,9 @@ export class WalletMethodHandler implements IMethodHandler {
               accountAddress: account?.address,
               chain: {
                 chainId: activeNetwork.chainId,
-                batchSupported: true,
-                atomicSupported: Boolean(
-                  account?.isSmartAccount &&
-                    account.smartAccount?.chainId === activeNetwork.chainId
-                ),
+                frameSupported: !!account && frameGrant(host),
+                batchSupported: false,
+                atomicSupported: false,
               },
             }
           );
@@ -596,23 +644,6 @@ export class WalletMethodHandler implements IMethodHandler {
         return { asset: params?.[0] || null };
       case 'addEthereumChain':
         return { chainConfig: params?.[0] };
-      case 'prepareSmartAccount':
-        return {
-          host,
-          request: params?.[0] || {},
-        };
-      case 'requestSmartAccountModuleInstall':
-        return {
-          action: 'install',
-          host,
-          module: params?.[0] || {},
-        };
-      case 'requestSmartAccountModuleUninstall':
-        return {
-          action: 'uninstall',
-          host,
-          module: params?.[0] || {},
-        };
       default:
         return {};
     }
@@ -680,9 +711,16 @@ export class EthMethodHandler implements IMethodHandler {
       });
     }
 
+    if (
+      (method === 'eth_sendTransaction' || isFrameWeb3Message(method)) &&
+      frameGrant(host)
+    )
+      return reviewFrame(context);
     // Handle requestAccounts - connection middleware ensures we're connected
     if (methodName === 'requestAccounts') {
       const account = dapp.getAccount(host);
+      if (!account && method === 'eth_requestAccounts' && frameGrant(host))
+        return [(await connectFrame(context)).toLowerCase()];
 
       if (!account) {
         throw cleanErrorStack(ethErrors.provider.unauthorized('Not connected'));

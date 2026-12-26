@@ -2,7 +2,9 @@ import { utils as syscoinUtils } from 'syscoinjs-lib';
 import { bufferUtils as syscoinBufferUtils } from 'syscointx-js';
 
 import { SYSX_ASSET_GUID } from '../shared/syscoinAssetIds.ts';
+import { UTXO_RAW_TX_BATCH_SIZE } from '../wallet/utxoReadRetry.ts';
 
+import { isP2MRScript } from './p2mrPaymentPsbt.ts';
 import type { Transaction } from 'bitcoinjs-lib';
 
 export const ALLOCATION_BURN_TO_SYSCOIN_VERSION = 138;
@@ -44,19 +46,22 @@ export type UtxoFeeReview = Readonly<{
   unsignedHash: string;
 }>;
 
+export const utxoQuoteFeeChanged = () =>
+  Object.assign(
+    new Error('Transaction or network fee changed. Review a new quote.'),
+    {
+      code: 'UTXO_QUOTE_FEE_CHANGED',
+      transactionNotBroadcast: true,
+    }
+  );
+
 export const assertUtxoBuilderFee = (
   fee: number,
   feeSatoshis: string
 ): void => {
   const exact = Number(feeSatoshis);
   if (!Number.isSafeInteger(exact) || exact / 1e8 !== fee)
-    throw Object.assign(
-      new Error('Transaction or network fee changed. Review a new quote.'),
-      {
-        code: 'UTXO_QUOTE_FEE_CHANGED',
-        transactionNotBroadcast: true,
-      }
-    );
+    throw utxoQuoteFeeChanged();
 };
 
 export const createUtxoFeeReview = (
@@ -83,19 +88,17 @@ export const assertUtxoFeeReview = (
     expected.unsignedHash !==
       createUtxoFeeReview(psbt, feeSatoshis).unsignedHash
   )
-    throw Object.assign(
-      new Error('Transaction or network fee changed. Review a new quote.'),
-      {
-        code: 'UTXO_QUOTE_FEE_CHANGED',
-        transactionNotBroadcast: true,
-      }
-    );
+    throw utxoQuoteFeeChanged();
 };
+
+export type RawTransactionBatchFetcher = (
+  txids: readonly string[]
+) => Promise<readonly string[] | undefined>;
 
 type RawTransactionFetcher = (txid: string) => Promise<unknown>;
 type FundingProgress = (completed: number, total: number) => void;
 
-const equalBytes = (left: Uint8Array, right: Uint8Array): boolean =>
+export const equalBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length &&
   left.every((value, index) => value === right[index]);
 
@@ -240,6 +243,39 @@ export const getExactAssetAllocations = (
   }
 };
 
+/** The SDK authorizes these exact bytes. Core verifies the NEVM inclusion proof. */
+export function assertSysxPayoutData(
+  script: Uint8Array,
+  version: 138 | 139 | 140
+) {
+  const payload = getCoreSyscoinPayload({ outs: [{ script }] });
+  const mint =
+    version === ALLOCATION_MINT_VERSION
+      ? syscoinBufferUtils.deserializeMintSyscoin(payload)
+      : undefined;
+  if (
+    mint &&
+    (!mint.txpath.length ||
+      mint.txpos >= mint.txparentnodes.length ||
+      mint.receiptpos >= mint.receiptparentnodes.length)
+  )
+    throw new Error('Incomplete SYSX mint proof');
+  const canonical = Buffer.concat([
+    syscoinBufferUtils.serializeAssetAllocations(
+      mint?.allocation ??
+        syscoinBufferUtils.deserializeAssetAllocations(payload)
+    ),
+    mint
+      ? syscoinBufferUtils.serializeMintSyscoin(mint)
+      : Buffer.alloc(version === ALLOCATION_BURN_TO_SYSCOIN_VERSION ? 1 : 0),
+  ]);
+  const expected = syscoinUtils.bitcoinjs.payments.embed({
+    data: [canonical],
+  }).output;
+  if (!expected || !equalBytes(script, expected))
+    throw new Error('Noncanonical SYSX payout data');
+}
+
 const getExactBurnDestination = (transaction: any): string | undefined => {
   if (transaction?.version !== ALLOCATION_BURN_TO_ETHEREUM_VERSION)
     return undefined;
@@ -302,12 +338,12 @@ const sumAssets = (
 };
 
 const verifyAssetConservation = (
-  transactionVersion: number,
+  transaction: Transaction,
   inputAssets: ISyscoinPsbtInputAsset[],
   outputAllocations: IExactAssetAllocation[]
 ) => {
-  const allowsSysxMintDelta =
-    transactionVersion === SYSCOIN_BURN_TO_ALLOCATION_VERSION;
+  const transactionVersion = transaction.version;
+  const convertsSys = transactionVersion === SYSCOIN_BURN_TO_ALLOCATION_VERSION;
   const versionsThatRequireMatchingAssetTotals = new Set([
     ALLOCATION_BURN_TO_SYSCOIN_VERSION,
     ALLOCATION_BURN_TO_ETHEREUM_VERSION,
@@ -315,24 +351,32 @@ const verifyAssetConservation = (
   ]);
 
   if (
-    inputAssets.length > 0 &&
-    !allowsSysxMintDelta &&
+    !convertsSys &&
     !versionsThatRequireMatchingAssetTotals.has(transactionVersion)
   ) {
-    throw new Error(
-      `Asset-bearing PSBT input ${
-        inputAssets[0]!.inputIndex
-      } is not allowed in transaction version ${transactionVersion}`
-    );
+    if (inputAssets.length)
+      throw new Error(
+        `Asset-bearing PSBT input ${
+          inputAssets[0]!.inputIndex
+        } is not allowed in transaction version ${transactionVersion}`
+      );
+    return;
   }
 
-  if (
-    !allowsSysxMintDelta &&
-    !versionsThatRequireMatchingAssetTotals.has(transactionVersion)
-  )
-    return;
-
   const inputTotals = sumAssets(inputAssets);
+  if (convertsSys) {
+    // A v139 payout can include existing SYSX. Only native SYS on the
+    // data output increases the authenticated input balance.
+    const converted = transaction.outs.find(
+      ({ script }) => script[0] === syscoinUtils.bitcoinjs.opcodes.OP_RETURN
+    )?.value;
+    if (!converted || converted < BigInt(0))
+      throw new Error('Invalid SYS conversion amount');
+    inputTotals.set(
+      SYSX_ASSET_GUID,
+      (inputTotals.get(SYSX_ASSET_GUID) ?? BigInt(0)) + converted
+    );
+  }
   const outputTotals = sumAssets(
     outputAllocations.flatMap((allocation) =>
       allocation.values.map(({ value }) => ({
@@ -344,7 +388,6 @@ const verifyAssetConservation = (
   const assetGuids = new Set([...inputTotals.keys(), ...outputTotals.keys()]);
 
   for (const assetGuid of assetGuids) {
-    if (allowsSysxMintDelta && assetGuid === SYSX_ASSET_GUID) continue;
     if (
       (inputTotals.get(assetGuid) || BigInt(0)) !==
       (outputTotals.get(assetGuid) || BigInt(0))
@@ -386,7 +429,9 @@ export const resolvePreviousTransactions = async (
   fetchRawTransaction: RawTransactionFetcher,
   maxRawBytes?: number,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParents?: ReadonlyMap<string, Transaction>,
+  fetchPreviousTransactions?: RawTransactionBatchFetcher
 ): Promise<Transaction[]> => {
   const previousTransactions = new Array(psbt.txInputs.length);
   const remoteInputIndexesByTxid = new Map<string, number[]>();
@@ -403,6 +448,14 @@ export const resolvePreviousTransactions = async (
     }
 
     const previousTxid = Buffer.from(txInput.hash).reverse().toString('hex');
+    if (reviewedParents) {
+      const parent = reviewedParents.get(previousTxid);
+      if (!parent)
+        throw new Error(`Missing reviewed parent for PSBT input ${inputIndex}`);
+      verifyPreviousTransaction(psbt, inputIndex, parent);
+      previousTransactions[inputIndex] = parent;
+      return;
+    }
     const inputIndexes = remoteInputIndexesByTxid.get(previousTxid);
     if (inputIndexes) {
       inputIndexes.push(inputIndex);
@@ -412,11 +465,7 @@ export const resolvePreviousTransactions = async (
   });
 
   const lookups = Array.from(remoteInputIndexesByTxid.entries());
-  const verifyParent = async ([previousTxid, inputIndexes]: [
-    string,
-    number[]
-  ]) => {
-    const response = await fetchRawTransaction(previousTxid);
+  const verifyBody = (inputIndexes: number[], response: unknown) => {
     const rawTransactionHex = getRawTransactionHex(response);
     if (
       !rawTransactionHex ||
@@ -436,16 +485,33 @@ export const resolvePreviousTransactions = async (
     }
   };
 
-  // Probe first, then finish each pair (including any Retry-After) before
-  // querying more parents. A throttled review thus has at most two retrying GETs.
-  const first = lookups[0];
-  if (first) {
-    onFundingProgress?.(0, lookups.length);
-    await verifyParent(first);
-    onFundingProgress?.(1, lookups.length);
+  const verifyParent = async ([txid, indexes]: [string, number[]]) =>
+    verifyBody(indexes, await fetchRawTransaction(txid));
+  const total = lookups.length;
+  if (total === 0) return previousTransactions;
+  onFundingProgress?.(0, total);
+  let completed = 0;
+  if (total > 1 && fetchPreviousTransactions) {
+    while (completed < total) {
+      const page = lookups.slice(completed, completed + UTXO_RAW_TX_BATCH_SIZE);
+      const bodies = await fetchPreviousTransactions(
+        page.map(([txid]) => txid)
+      );
+      if (bodies === undefined) break;
+      if (bodies.length !== page.length)
+        throw new Error('Incomplete Blockbook parent transaction batch');
+      page.forEach(([, indexes], i) => verifyBody(indexes, bodies[i]));
+      completed += page.length;
+      onFundingProgress?.(completed, total);
+    }
   }
-  if (schedule === 'fixed-deadline' && lookups.length > 1) {
-    let next = 1;
+  if (completed === total) return previousTransactions;
+
+  // On servers without batching, probe one parent before opening more reads.
+  await verifyParent(lookups[completed++]!);
+  onFundingProgress?.(completed, total);
+  if (schedule === 'fixed-deadline' && completed < total) {
+    let next = completed;
     let failed = false;
     const worker = async () => {
       while (!failed && next < lookups.length) {
@@ -460,7 +526,7 @@ export const resolvePreviousTransactions = async (
     await Promise.all(
       Array.from(
         {
-          length: Math.min(lookups.length - 1, FIXED_DEADLINE_PREVOUT_WORKERS),
+          length: Math.min(total - completed, FIXED_DEADLINE_PREVOUT_WORKERS),
         },
         worker
       )
@@ -468,7 +534,7 @@ export const resolvePreviousTransactions = async (
     return previousTransactions;
   }
   for (
-    let start = 1;
+    let start = completed;
     start < lookups.length;
     start += PREVOUT_LOOKUP_BATCH_SIZE
   ) {
@@ -483,7 +549,7 @@ export const resolvePreviousTransactions = async (
 const getVerifiedInputAssets = (
   psbt: any,
   previousTransactions: any[],
-  transactionVersion: number,
+  transaction: Transaction,
   outputAllocations: IExactAssetAllocation[]
 ): ISyscoinPsbtInputAsset[] => {
   const inputAssets = previousTransactions.flatMap(
@@ -507,7 +573,7 @@ const getVerifiedInputAssets = (
     }
   );
 
-  verifyAssetConservation(transactionVersion, inputAssets, outputAllocations);
+  verifyAssetConservation(transaction, inputAssets, outputAllocations);
 
   for (let inputIndex = 0; inputIndex < psbt.data.inputs.length; inputIndex++) {
     const metadata = getInputAssetMetadata(
@@ -602,11 +668,12 @@ export const getSyscoinPsbtValueSummary = (
     if (inputValue === undefined) {
       throw new Error(`Unable to verify PSBT input ${index}`);
     }
-    const isTaproot =
+    const supportsDefaultSighash =
       inputScript instanceof Uint8Array &&
-      inputScript.length === 34 &&
-      inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
-      inputScript[1] === 32;
+      (isP2MRScript(inputScript) ||
+        (inputScript.length === 34 &&
+          inputScript[0] === syscoinUtils.bitcoinjs.opcodes.OP_1 &&
+          inputScript[1] === 32));
     const baseSighashType =
       input.sighashType === undefined
         ? undefined
@@ -616,7 +683,7 @@ export const getSyscoinPsbtValueSummary = (
       input.sighashType !== undefined &&
       baseSighashType !== syscoinUtils.bitcoinjs.Transaction.SIGHASH_ALL &&
       !(
-        isTaproot &&
+        supportsDefaultSighash &&
         input.sighashType === syscoinUtils.bitcoinjs.Transaction.SIGHASH_DEFAULT
       )
     ) {
@@ -693,7 +760,10 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
   psbt: any,
   fetchRawTransaction: RawTransactionFetcher,
   onFundingProgress?: FundingProgress,
-  schedule: FundingReadSchedule = 'interactive'
+  schedule: FundingReadSchedule = 'interactive',
+  reviewedParents?: ReadonlyMap<string, Transaction>,
+  onVerifiedParents?: (parents: readonly Transaction[]) => void,
+  fetchPreviousTransactions?: RawTransactionBatchFetcher
 ): Promise<
   ReturnType<typeof getSyscoinPsbtValueSummary> & {
     inputAssets: ISyscoinPsbtInputAsset[];
@@ -706,20 +776,23 @@ export const getVerifiedSyscoinPsbtValueSummary = async (
     fetchRawTransaction,
     undefined,
     onFundingProgress,
-    schedule
+    schedule,
+    reviewedParents,
+    fetchPreviousTransactions
   );
   const summary = getSyscoinPsbtValueSummary(psbt, previousTransactions);
   const transaction = psbt.extractTransaction(true, true);
   const inputAssets = getVerifiedInputAssets(
     psbt,
     previousTransactions,
-    transaction.version,
+    transaction,
     summary.assetAllocations
   );
 
   const inputOutputs = previousTransactions.map(
     (previous, index) => previous.outs[psbt.txInputs[index].index]!
   );
+  onVerifiedParents?.(previousTransactions);
   return {
     ...summary,
     inputAssets,

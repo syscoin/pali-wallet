@@ -1,3 +1,5 @@
+import { isEvmHistoryFrame } from '../shared/evmHistory';
+
 // Common ERC-20 method signatures
 export const ERC20_METHOD_SIGNATURES = {
   '0xa9059cbb': 'transfer',
@@ -223,11 +225,18 @@ export const isContractInteraction = (tx: {
  * @returns A descriptive label for the transaction type
  */
 export const getTransactionTypeLabel = (
-  tx: { dataBytes?: number; input?: string; to?: string; value?: string | any },
+  tx: {
+    chainId?: number;
+    dataBytes?: number;
+    input?: string;
+    to?: string | null;
+    type?: number | string | null;
+    value?: unknown;
+  },
   isSent: boolean
 ): string => {
   if (!tx.to) {
-    return 'Contract Deploy';
+    return isEvmHistoryFrame(tx) ? 'Frame' : 'Contract Deploy';
   }
 
   if (isContractInteraction(tx)) {

@@ -14,7 +14,10 @@ import { ListLoadMore } from 'components/Loading/ListLoadMore';
 import { ConfirmationModal } from 'components/Modal';
 import { Tooltip } from 'components/Tooltip';
 import { useUtils } from 'hooks/index';
-import { useIncrementalList } from 'hooks/useIncrementalList';
+import {
+  INITIAL_VISIBLE_ITEMS,
+  useIncrementalList,
+} from 'hooks/useIncrementalList';
 import { RootState } from 'state/store';
 import { selectActiveAccountAssets } from 'state/vault/selectors';
 import {
@@ -151,7 +154,12 @@ export const EvmNftsList = ({
   }, [collections, state.searchValue, state.sortByValue]);
   const { visibleItems, visibleCount, hasMore, showMore } = useIncrementalList(
     filteredCollections,
-    JSON.stringify([scope, state.searchValue, state.sortByValue]),
+    JSON.stringify([
+      scope,
+      state.searchValue,
+      state.sortByValue,
+      state.nftsVisibleCount,
+    ]),
     state.nftsVisibleCount
   );
 
@@ -319,8 +327,11 @@ export const EvmNftsList = ({
       {hasMore && (
         <ListLoadMore
           onClick={() => {
-            showMore();
-            onVisibleCountChange?.(visibleCount + 50);
+            // Home owns the return count. A second local page would survive
+            // a search reset and reveal rows that Back cannot restore.
+            if (!onVisibleCountChange || state.nftsVisibleCount === undefined)
+              showMore();
+            onVisibleCountChange?.(visibleCount + INITIAL_VISIBLE_ITEMS);
           }}
           shown={visibleItems.length}
           total={filteredCollections.length}

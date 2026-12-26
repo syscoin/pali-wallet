@@ -10,7 +10,6 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { v4 as uuidv4 } from 'uuid';
 
 import dotsImage from 'assets/all_assets/dotsHeader.png';
 import { CanaryBadge } from 'components/CanaryBadge';
@@ -125,6 +124,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       '/external/add-EthChain',
       '/external/switch-EthChain',
       '/external/switch-UtxoEvm',
+      '/external/nevm-frame',
       '/external/sentry-operation',
       '/external/sentry-link',
       '/external/sentry-vote',
@@ -133,7 +133,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       '/external/tx/sign',
       '/external/tx/sign-psbt',
       '/external/tx/send/ethTx',
-      '/external/tx/send/calls',
       '/external/tx/decrypt',
       '/external/tx/encryptKey',
     ];
@@ -168,8 +167,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
         return t('titles.assetDetails');
       return t('titles.transactionDetails');
     }
-    if (path === '/home/smart-account')
-      return t('smartAccountHub.menuEntry').toUpperCase();
     if (path === '/receive')
       return `${t('receive.receiveTitle')} ${
         activeNetwork?.currency?.toUpperCase() || ''
@@ -192,7 +189,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
     // External transaction routes
     if (path === '/external/tx/send/confirm') return t('send.confirm');
     if (path === '/external/tx/send/ethTx') return t('send.send');
-    if (path === '/external/tx/send/calls') return t('send.batchTransaction');
     if (path === '/external/tx/sign') return t('send.sign');
     if (path === '/external/tx/ethSign') return t('send.sign');
     if (path === '/external/tx/encryptKey') return t('send.encryptKey');
@@ -202,6 +198,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
     // External dApp routes
     if (path === '/external/connect-wallet')
       return t('connections.connectAccount');
+    if (path === '/external/nevm-frame') return t('settings.pqFrameAccount');
     if (path === '/external/sentry-operation') return t('sentry.sentryUpdate');
     if (path === '/external/sentry-link') return t('sentry.linkSentryNode');
     if (path === '/external/sentry-vote')
@@ -220,6 +217,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
 
     // Settings routes
     if (path.startsWith('/settings')) {
+      if (path === '/settings/guardian') return t('guardian.title');
       if (path === '/settings/sentry') return t('sentry.sentryOperators');
       if (path === '/settings/about')
         return t('generalMenu.infoHelp').toUpperCase();
@@ -233,12 +231,7 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
         return t('settings.manageAccounts');
       if (path === '/settings/edit-account') return t('settings.editAccount');
 
-      if (path === '/settings/account/new')
-        return locationState?.smartAccountOnly === true
-          ? t('settings.createSmartAccount')
-          : t('settings.createAccount');
-      if (path === '/settings/account/smart-account-policy')
-        return t('settings.smartAccountAccountPolicy');
+      if (path === '/settings/account/new') return t('settings.createAccount');
       if (path === '/settings/account/import')
         return t('header.importAccount').toUpperCase();
       if (path === '/settings/account/private-key')
@@ -306,7 +299,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
       // External transaction routes
       '/external/tx/send/confirm',
       '/external/tx/send/ethTx',
-      '/external/tx/send/calls',
       '/external/tx/sign',
       '/external/tx/ethSign',
       '/external/tx/encryptKey',
@@ -348,42 +340,6 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
 
   // Back navigation handler
   const handleBackNavigation = useCallback(() => {
-    if (
-      location.pathname === '/settings/account/smart-account-policy' &&
-      location.state?.smartAccountPolicyView === 'recovery'
-    ) {
-      const { policyParentScroll, policyParentScrollPositions, ...state } =
-        location.state;
-      delete state.smartAccountPolicyView;
-      navigate(`${location.pathname}${location.search}${location.hash}`, {
-        replace: true,
-        state: {
-          ...state,
-          scrollPositions: {
-            ...policyParentScrollPositions,
-            'smart-account-policy': policyParentScroll || 0,
-          },
-          scrollRestorationKey: uuidv4(),
-        },
-      });
-      return;
-    }
-    if (
-      location.pathname === '/home/smart-account' &&
-      location.state?.smartAccountPicker?.open
-    ) {
-      navigate(`${location.pathname}${location.search}${location.hash}`, {
-        replace: true,
-        state: {
-          ...location.state,
-          smartAccountPicker: {
-            ...location.state.smartAccountPicker,
-            open: false,
-          },
-        },
-      });
-      return;
-    }
     // First check for navigation context
     const hasNavigationContext = location.state?.returnContext;
 
@@ -417,9 +373,11 @@ export const AppLayout: FC<IAppLayout> = ({ children }) => {
   // or reappear after reconnection without fresh authentication.
   const pageContent =
     (isContextChanging || connectionUnavailable) &&
-    normalizeWalletPathname(location.pathname) === '/receive' ? (
-      // A visible QR code can be used without clicking. Hide the old address
-      // as well as disabling controls until the account/network is confirmed.
+    ['/receive', '/settings/guardian'].includes(
+      normalizeWalletPathname(location.pathname)
+    ) ? (
+      // A visible QR code can be used without clicking. Unmount it until
+      // the account and network are confirmed.
       <p role="status">{message || t('buttons.loading')}</p>
     ) : connectionUnavailable &&
       SECRET_VIEW_ROUTES.has(normalizeWalletPathname(location.pathname)) ? (

@@ -1,3 +1,5 @@
+import { runInNewContext } from 'vm';
+
 import {
   assertJsonWorkBudget,
   assertPublicResponseBudget,
@@ -7,6 +9,47 @@ import {
 } from './requestPayloadBudget';
 
 describe('dapp JSON work budget', () => {
+  it.each(['firefox', 'chrome'])(
+    'admits page-realm JSON only in Firefox content scripts (%s)',
+    (target) => {
+      const page = runInNewContext(`({
+        Object, Array, date: new Date(),
+        request: { method: 'personal_sign', params: ['hello', '0x123'] }
+      })`);
+      const globals = ['window', 'TARGET_BROWSER'].map(
+        (key) =>
+          [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const
+      );
+      try {
+        Object.assign(globalThis, { window: page, TARGET_BROWSER: target });
+        jest.isolateModules(() => {
+          const { assertProviderRequestBudget: check } = jest.requireActual<
+            typeof import('./requestPayloadBudget')
+          >('./requestPayloadBudget');
+          expect(() =>
+            check({ method: 'eth_chainId', params: [] })
+          ).not.toThrow();
+          if (target === 'chrome') {
+            expect(() => check(page.request)).toThrow('non-JSON object');
+            return;
+          }
+          expect(() => check(page.request)).not.toThrow();
+          expect(() => check(page.date)).toThrow('non-JSON object');
+          expect(() => check(runInNewContext('({})'))).toThrow(
+            'non-JSON object'
+          );
+          page.request.params[0] = 'a'.repeat(DAPP_REQUEST_LIMITS.signingBytes);
+          expect(() => check(page.request)).toThrow('bytes');
+        });
+      } finally {
+        for (const [key, descriptor] of globals) {
+          if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+          else Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    }
+  );
+
   it('bounds public response work separately while preserving request, byte and depth limits', () => {
     const response = Array.from({ length: 12_000 }, () => 0);
     expect(() => assertPublicResponseBudget(response)).not.toThrow();

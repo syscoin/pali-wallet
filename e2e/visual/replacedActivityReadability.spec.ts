@@ -135,6 +135,7 @@ test('ordinary Load more retains readable replaced Activity with its mined winne
       (query) =>
         `https://blockbook.syscoin.org/api/v2/xpub/${bootstrapXpub}?${query}`
     ),
+    'https://blockbook.syscoin.org/api/v2/',
     'https://blockbook.syscoin.org/api/v2/tickers/currency',
     'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/addresses/addresses-darklist.json',
     'https://raw.githubusercontent.com/MyEtherWallet/ethereum-lists/master/src/urls/urls-darklist.json',

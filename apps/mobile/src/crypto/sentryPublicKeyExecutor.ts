@@ -9,10 +9,7 @@ const tag = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag)!
 const length = Object.getOwnPropertyDescriptor(typedArray, 'byteLength')!.get!;
 const offset = Object.getOwnPropertyDescriptor(typedArray, 'byteOffset')!.get!;
 const buffer = Object.getOwnPropertyDescriptor(typedArray, 'buffer')!.get!;
-const size = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)!.get!;
+const size = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')!.get!;
 
 /** Own the borrowed input synchronously, before any lazy native/SDK loading. */
 export function createSentryPublicKeyDeriver(
@@ -23,7 +20,8 @@ export function createSentryPublicKeyDeriver(
     try {
       if (signal.aborted) throw new Error('CANCELLED');
       if (!isAllowedSentryKeyRoleScheme(role, scheme)) throw new Error();
-      const expected = scheme === 'slh-dsa-shake-128s' ? 64 : 32;
+      if (scheme === 'shrincs-sha256') throw new Error();
+      const expected = 32;
       if (
         Reflect.apply(tag, secret, []) !== 'Uint8Array' ||
         Reflect.apply(length, secret, []) !== expected
@@ -31,12 +29,8 @@ export function createSentryPublicKeyDeriver(
         throw new Error();
       const backing: ArrayBuffer = Reflect.apply(buffer, secret, []);
       const start: number = Reflect.apply(offset, secret, []);
-      const backingSize: number = Reflect.apply(size, backing, []);
-      if (
-        scheme === 'slh-dsa-shake-128s' &&
-        (start !== 0 || backingSize !== expected)
-      )
-        throw new Error();
+      // The intrinsic getter rejects shared memory before copying a private key.
+      Reflect.apply(size, backing, []);
       owned = new Uint8Array(expected);
       owned.set(new Uint8Array(backing, start, expected));
       const derive = await load(scheme);

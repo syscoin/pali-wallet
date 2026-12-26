@@ -160,3 +160,31 @@ it('does not emit vendor calls, requires, evaluators or compressed runtime decod
   expect(generated).not.toMatch(/\bJSON\.parse\s*\(/);
   expect(generated.length).toBeLessThan(vendorSource.length);
 });
+
+it('keeps the network SDK lookup on the same chain objects', () => {
+  const rpc = require.resolve('@sidhujag/sysweb3-network/cjs/rpc.js');
+  const source = fs.readFileSync(rpc, 'utf8');
+  expect(source.match(/eth_chains_1\.[\w.]+/g)).toEqual([
+    'eth_chains_1.chains.getById',
+  ]);
+  const common = jest.requireActual('../../source/config/webpack.common');
+  const rule = common.module.rules.find(
+    (r: any) => r.resolve?.alias?.['eth-chains$']
+  );
+  expect(rule.test.test(rpc)).toBe(true);
+  expect(rule.test.test(vendorPath)).toBe(false);
+  const actual = jest.requireActual(rule.resolve.alias['eth-chains$']).chains;
+  const expected = jest.requireActual('eth-chains').chains;
+  const ids = Object.keys(vendorModule.chains);
+  for (const id of [
+    ...ids,
+    ...ids.map(Number),
+    57,
+    5700,
+    5757,
+    57057,
+    -1,
+    'unknown',
+  ])
+    expect(actual.getById(id)).toBe(expected.getById(id));
+});

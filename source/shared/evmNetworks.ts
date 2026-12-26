@@ -13,6 +13,7 @@ export const CHAIN_IDS = {
   ROLLUX_MAINNET: 570,
   ROLLUX_TESTNET: 57000,
   ETHEREUM_MAINNET: 1,
+  ETHEREUM_SEPOLIA: 11155111,
 } as const;
 
 const definitions = [
@@ -183,6 +184,22 @@ const optionalDefinitions = [
       coingeckoId: 'syscoin',
     },
   },
+  {
+    id: 'ethereum-sepolia',
+    name: 'Ethereum Sepolia Testnet',
+    color: '#8B9EEC',
+    testnet: true,
+    network: {
+      chainId: CHAIN_IDS.ETHEREUM_SEPOLIA,
+      url: 'https://ethereum-sepolia-rpc.publicnode.com',
+      label: 'Ethereum Sepolia Testnet',
+      default: false,
+      currency: 'eth',
+      kind: 'ethereum',
+      slip44: 60,
+      explorer: 'https://sepolia.etherscan.io',
+    },
+  },
 ] as const;
 export type EvmNetworkId =
   | (typeof definitions)[number]['id']
@@ -194,7 +211,7 @@ export type EvmNetworkDefinition = Readonly<{
   network: Readonly<{
     apiUrl?: string;
     chainId: number;
-    coingeckoId: string;
+    coingeckoId?: string;
     coingeckoPlatformId?: string;
     currency: string;
     default: boolean;
@@ -243,6 +260,27 @@ export function findRegisteredEvmNetwork({
     (item) =>
       (item.id === id || id === `custom:${item.network.chainId}`) &&
       matchesEndpoint(item)
+  );
+}
+
+// History capabilities are independent of wallet signing and activation policy.
+export const isNevmFrameChainId = (chainId: unknown) =>
+  chainId === CHAIN_IDS.SYSCOIN_MAINNET ||
+  chainId === CHAIN_IDS.SYSCOIN_NEVM_TESTNET;
+
+export const supportsFrameCandidates = (chainId: unknown) =>
+  isNevmFrameChainId(chainId) || chainId === CHAIN_IDS.ZKSYS_MAINNET;
+
+export const isFrameHistoryChain = (chainId: unknown) =>
+  supportsFrameCandidates(chainId) ||
+  chainId === CHAIN_IDS.ZKSYS_TANENBAUM_TESTNET;
+
+export function findFrameHistoryNetwork(chainId: string, rpcUrl: string) {
+  return EVM_NETWORK_DEFINITIONS.find(
+    ({ network }) =>
+      isFrameHistoryChain(network.chainId) &&
+      String(network.chainId) === chainId &&
+      network.url === rpcUrl
   );
 }
 

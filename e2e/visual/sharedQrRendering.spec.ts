@@ -3,6 +3,8 @@ import { createHash } from 'crypto';
 
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdRead,
+  bitcoinHdIdentifiers,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -28,16 +30,18 @@ test('Receive and Edit Account render the same public-address QR across network 
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createIsolatedVaultFixture();
     const routes = await installIsolatedVaultRoutes(
       wallet.context,
-      createIsolatedVaultFixture(),
-      server.url
+      fixture,
+      server.url,
+      bitcoinHdRead()
     );
     await wallet.step('import disposable synthetic wallet', async () => {
       await wallet!.importSeedAndCreatePassword();
     });
     for (const [label, group] of [
-      ['Syscoin Testnet', 'UTXO'],
+      ['Bitcoin', 'UTXO'],
       ['Syscoin NEVM Testnet', 'EVM'],
     ] as const) {
       await wallet.step(`compare both QR consumers on ${label}`, async () => {
@@ -48,6 +52,11 @@ test('Receive and Edit Account render the same public-address QR across network 
         const address = wallet!.page.locator('#qr-code + div p');
         await expect(address).not.toHaveText('');
         const publicAddress = await address.innerText();
+        expect(publicAddress).toBe(
+          group === 'UTXO'
+            ? bitcoinHdIdentifiers().address
+            : fixture.evmAddresses[0]
+        );
         const receiveSvg = await receive.evaluate((svg) => svg.outerHTML);
         expect(await receive.locator('path').count()).toBeGreaterThan(0);
 

@@ -7,6 +7,7 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import { installImportStatus } from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import {
   createIsolatedVaultFixture,
@@ -484,7 +485,7 @@ async function revealBalance(page: Page, row: Locator) {
 
 test('ordinary SPT preview preserves source-valid symbol readability', async ({}, info) => {
   test.setTimeout(180_000); // Existing bounded tokenImportTabSelection carrier budget.
-  expect(process.version).toBe('v26.12.1');
+  expect(process.version).toBe('v26.15.1');
   expect(info.config.workers).toBe(1);
   expect(info.retry).toBe(0);
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -758,8 +759,9 @@ test('ordinary SPT preview preserves source-valid symbol readability', async ({}
         await wallet.step(
           label + ' onboard and select the ordinary default UTXO network',
           async () => {
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork(NETWORK, 'UTXO');
+            await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
             await wallet!.ensureOnHome();
             await expect(page.locator('#home-balance')).toHaveText('0.001');
             await expect

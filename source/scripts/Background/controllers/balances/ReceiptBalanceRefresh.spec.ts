@@ -207,6 +207,57 @@ describe('receipt affected-key planning', () => {
     expect(result.owners.has(B)).toBe(true);
     expect(result.tokens.has(T)).toBe(true);
   });
+  it.each([57, 5700, 5757, 57057])(
+    'routes only EIP-7708 Frame participants to native balances on %i',
+    (chainId) => {
+      const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
+      const transfer = id('Transfer(address,address,uint256)');
+      const native = {
+        address: emitter.toUpperCase(),
+        topics: [transfer, topic(A), topic(B)],
+      };
+      const token = { address: T, topics: [transfer, topic(SA), topic(B)] };
+      const targets = receiptBalanceTargets({
+        chainId,
+        receipt: { type: '0x6', logs: [native, native, token] },
+        balanceRefreshTokenAddresses: [emitter],
+      });
+      expect([...targets.native]).toEqual([A, B]);
+      expect([...targets.tokens]).toEqual([T]);
+      expect([...targets.owners]).toEqual([SA, B]);
+
+      const known = receiptBalanceTargets({
+        chainId,
+        type: '6',
+        receipt: { type: 0, logs: [native] },
+      });
+      expect([...known.native]).toEqual([A, B]);
+      expect(known.tokens.size).toBe(0);
+
+      for (const control of [
+        { chainId, type: 2 },
+        { chainId: 1, type: 6 },
+      ]) {
+        const ordinary = receiptBalanceTargets({ ...control, logs: [native] });
+        expect(ordinary.native.size).toBe(0);
+        expect([...ordinary.tokens]).toEqual([emitter]);
+        expect([...ordinary.owners]).toEqual([A, B]);
+      }
+    }
+  );
+  it('includes the NEVM Frame fee payer even when there are no transfer logs', () => {
+    const tx = {
+      chainId: 57,
+      from: A,
+      reportedFrameFee: { asset: 'SYS', units: '11', payer: B },
+      logs: [],
+    };
+    expect([...receiptBalanceTargets({ ...tx, type: 6 }).native]).toEqual([
+      A,
+      B,
+    ]);
+    expect([...receiptBalanceTargets({ ...tx, type: 2 }).native]).toEqual([A]);
+  });
   it('handles AA inner token/native targets and the actual outer payer', () => {
     const result = receiptBalanceTargets({
       from: A,

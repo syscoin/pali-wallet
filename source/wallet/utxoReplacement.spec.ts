@@ -179,7 +179,7 @@ it('reports advancing verified parents during a slow cancellation review', async
 it('keeps positive fee quotes and rejects malformed quotes, HTTP failures and mismatched scope', async () => {
   const { url } = fixture().request.scope.network;
   await expect(
-    readUtxoReplacementFee(url, replacementRead(url, { result: '0.00001024' }))
+    readUtxoReplacementFee(url, replacementRead(url, { result: '0.00001000' }))
   ).resolves.toBe(1e-8);
   for (const body of [{}, { result: 0 }, { result: '0', error: 'backend' }]) {
     await expect(

@@ -14,7 +14,6 @@ jest.mock('utils/smartAccount/gas', () => ({
 }));
 
 import { EthereumTransactions } from '@sidhujag/sysweb3-keyring/cjs/transactions/ethereum';
-import { keccak256 } from 'ethers/crypto';
 import { Transaction } from 'ethers/transaction';
 import { recoverAddress } from 'ethers/transaction';
 import { Wallet } from 'ethers/wallet';
@@ -27,7 +26,6 @@ import { Contract, Interface } from 'utils/ethersV6Compat';
 import {
   encodeEcdsaValidatorInitData,
   estimateSmartAccountUserOpGas,
-  getPaliEntryPointAddress,
   paliEntryPointInterface,
   signSmartAccountActionHash,
 } from 'utils/smartAccount';
@@ -244,37 +242,16 @@ describe('smart-account owner signing intent', () => {
         },
         smartAccount: metadata as any,
       });
-      await expect(
-        controller.submitSmartAccountExecution(
-          {
-            accountId: 7,
-            executionContextId: prepared.executionContextId,
-            executions: prepared.executions,
-            gasPayer: prepared.gasPayer,
-            signature: signature.signature,
-            userOperation: prepared.userOperation,
-          },
-          captureSubmissionGuard(controller)
-        )
-      ).rejects.toThrow('malicious RPC rejects');
-
+      expect(controller).not.toHaveProperty('submitSmartAccountExecution');
       expect(recoverAddress(prepared.actionHash, signature.signature)).toBe(
         owner.address
       );
-      const disclosed = paliEntryPointInterface.decodeFunctionData(
-        'handleOps',
-        provider.estimateGas.mock.calls[0][0].data
-      )[0][0];
-      expect(disclosed.sender).toBe(ACCOUNT);
-      expect(disclosed.signature).toBe(signature.signature);
-      expect(provider.estimateGas.mock.calls[0][0].to).toBe(
-        getPaliEntryPointAddress(1)
-      );
-      unrelatedTransaction.signature = disclosed.signature;
+      expect(provider.estimateGas).not.toHaveBeenCalled();
+      unrelatedTransaction.signature = signature.signature;
       expect(Transaction.from(unrelatedTransaction.serialized).from).not.toBe(
         owner.address
       );
-      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).not.toHaveBeenCalled();
       expect(broadcast).not.toHaveBeenCalled();
       expect(prepared.actionHash).not.toBe(unrelatedTransaction.unsignedHash);
       expect(getUserOpHash).not.toHaveBeenCalled();
@@ -284,9 +261,8 @@ describe('smart-account owner signing intent', () => {
         ACCOUNT,
         prepared.actionHash
       );
-      expect(retained?.userOperation.signature).toBe('0x');
-      expect(retained?.signatureDigest).toBe(keccak256(signature.signature));
-      expect(journal.stored()).not.toContain(signature.signature);
+      expect(retained).toBeFalsy();
+      expect(journal.stored()).toBeUndefined();
     }
   );
 });

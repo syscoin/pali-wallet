@@ -8,8 +8,15 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
-import { createIsolatedVaultFixture } from '../harness/isolatedVaultFixture';
+import {
+  createIsolatedVaultFixture,
+  matchesInitialNevmHistory,
+} from '../harness/isolatedVaultFixture';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { extensionEvidence } from '../harness/testDappConformance';
@@ -445,7 +452,7 @@ for (const viewport of [
 ]) {
   test(`ordinary EVM recipient errors describe the actual native field at ${viewport.width}x${viewport.height}`, async ({}, info) => {
     test.setTimeout(240_000);
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -776,19 +783,10 @@ for (const viewport of [
           url.origin === 'https://explorer.tanenbaum.io' &&
           url.pathname === '/api'
         ) {
-          const action = url.searchParams.get('action') || '',
-            pending = action === 'pendingtxlist';
+          const action = url.searchParams.get('action') || '';
           if (
-            ['txlist', 'tokentx', 'pendingtxlist'].includes(action) &&
-            url.searchParams.get('module') === 'account' &&
             url.searchParams.get('address')?.toLowerCase() === owner &&
-            (pending || url.searchParams.get('sort') === 'desc') &&
-            exactKeys([
-              'module',
-              'action',
-              'address',
-              ...(pending ? [] : ['sort']),
-            ])
+            matchesInitialNevmHistory(url)
           )
             body = {
               status: '0',
@@ -832,6 +830,7 @@ for (const viewport of [
       });
       const releasePage = wallet.page;
       wallet.context.on('requestfailed', (request) => {
+        if (isAnsweredImportAbort(request)) return;
         if (isOfflineWalletReleaseAbort(request, releasePage)) return;
         if (/^https?:/.test(request.url()))
           httpFailures.push({ method: request.method(), url: request.url() });
@@ -891,6 +890,7 @@ for (const viewport of [
         `${viewport.width}x${viewport.height} genuine onboarding network and Send entry establish empty public inventory and untouched field state`,
         async () => {
           // The harness masks only the seed field as existing secret sanitation.
+          await installImportStatus(wallet!.context);
           await wallet!.importSeedAndCreatePassword();
           await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
           await wallet!.ensureOnHome();

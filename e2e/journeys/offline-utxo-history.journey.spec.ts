@@ -281,7 +281,7 @@ test('offline UTXO history: bridge value, native account change and pending deta
       'compact Activity shows its known account asset quantity and keeps unknown amounts blank without per-row reads',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         await expect(

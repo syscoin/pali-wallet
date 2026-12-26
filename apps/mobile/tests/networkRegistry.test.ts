@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EVM_NETWORK_DEFINITIONS, OPTIONAL_EVM_NETWORK_DEFINITIONS, createExtensionEvmNetworks, findRegisteredEvmNetwork } from '../../../source/shared/evmNetworks.ts';
+import { frameSiteNetwork } from '../../../source/shared/frameSite.ts';
+import { canReviewEvmDappRequest, isSupportedSyscoinNetwork } from '../../../source/shared/syscoinNetworkPolicy.ts';
 import { NATIVE_NETWORKS, createNativeNetwork, findKnownNativeNetwork, nativeSigningEnabled } from '../src/custody/networkContext.ts';
 import { NETWORKS } from '../src/core/networks.ts';
 import { RPC_ENDPOINTS, createBalanceReader } from '../src/platformRpc.ts';
@@ -20,12 +22,38 @@ test('extension defaults and all eight mobile read identities share one pure reg
     assert.equal(native.symbol, definition.network.currency.toUpperCase());
     assert.match(native.registrationHash, /^0x[0-9a-f]{64}$/);
     if (definition.testnet) assert.match(publicNetwork.name, /testnet/i);
-    assert.equal(nativeSigningEnabled(native.id), true);
+    assert.equal(nativeSigningEnabled(native.id), false);
   }
   assert.equal(new Set(NATIVE_NETWORKS.map((network) => network.registrationHash)).size, 8);
   assert.equal(NATIVE_NETWORKS.some(({ chainId }) => chainId === '57570'), false);
   assert.equal(NETWORKS.some(({ chainId }) => chainId === 57570), false);
   assert.equal(extension[57570], undefined);
+});
+
+test('only the saved Sepolia testnet endpoint supports ordinary Ethereum requests', () => {
+  const sepolia = OPTIONAL_EVM_NETWORK_DEFINITIONS.find(({ network }) => network.chainId === 11155111)!;
+  const registration = createNativeNetwork({ id: 'custom:11155111', name: sepolia.name, kind: 'evm',
+    chainId: '11155111', slip44: 60, rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com', symbol: 'ETH', decimals: 18, testnet: true });
+  assert.equal(NETWORKS.some(({ chainId }) => chainId === 11155111), false);
+  assert.equal(createExtensionEvmNetworks()[11155111], undefined);
+  assert.equal(findKnownNativeNetwork(registration.id), undefined);
+  assert.equal(findKnownNativeNetwork(registration.id, registration)?.registrationHash, registration.registrationHash);
+  assert.equal(frameSiteNetwork(registration), undefined);
+  for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4'])
+    assert.equal(canReviewEvmDappRequest(method, registration, 'HDAccount'), true);
+  for (const method of ['eth_sign', 'eth_signTransaction', 'wallet_sendCalls'])
+    assert.equal(canReviewEvmDappRequest(method, registration, 'HDAccount'), false);
+  for (const changed of [
+    { ...registration, testnet: false },
+    { ...registration, rpcUrl: 'https://wrong.invalid' },
+    { ...registration, rpcUrl: registration.rpcUrl + '/' },
+    { ...registration, rpcUrl: registration.rpcUrl + '?key=other' },
+  ]) {
+    const other = createNativeNetwork(changed);
+    assert.equal(findKnownNativeNetwork(other.id, other), undefined);
+    assert.equal(isSupportedSyscoinNetwork(other), false);
+    assert.equal(canReviewEvmDappRequest('eth_sendTransaction', other, 'HDAccount'), false);
+  }
 });
 
 test('optional Gateway metadata requires its exact saved RPC and supported registration identity', () => {

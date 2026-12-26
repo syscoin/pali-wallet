@@ -16,6 +16,6 @@ If you are migrating from an older Pali version, the safest path is to import yo
 8. Set a new wallet password.
 9. Verify your expected accounts and networks.
 
-## Smart accounts after migration
+Back up imported keys separately. A recovery phrase restores accounts derived from that phrase.
 
-Pali smart accounts are newer than the old docs. If you used a Smart Account and local metadata is missing, use the smart-account recovery flow in Settings. Recovery requires the relevant authenticator or guardian recovery path.
+[Frames and guardian alerts](../users/frames-and-guardians.md)

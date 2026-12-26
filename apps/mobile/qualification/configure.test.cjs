@@ -61,6 +61,13 @@ test('qualification configuration is explicit, isolated, and preserves the produ
     assert.notEqual(run().status, 0);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).main, 'index.ts');
     fs.writeFileSync(path.join(root, 'node_modules/@sidhujag/sysweb3-keyring/package.json'), JSON.stringify({ name: '@sidhujag/sysweb3-keyring', version: keyringVersion }));
+    const originalApp = fs.readFileSync(path.join(root, 'app.json'));
+    const originalPackage = fs.readFileSync(path.join(root, 'package.json'));
+    assert.notEqual(run({ PALI_PAYMENT_HISTORY_QUALIFICATION: '1', PALI_NATIVE_HTTP_QUALIFICATION: '1' }).status, 0);
+    assert.equal(run({ PALI_PAYMENT_HISTORY_QUALIFICATION: '1' }).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).main, 'qualification/payment-history-restart.native.tsx');
+    fs.writeFileSync(path.join(root, 'app.json'), originalApp);
+    fs.writeFileSync(path.join(root, 'package.json'), originalPackage);
     assert.equal(run().status, 0);
     const receipt = JSON.parse(fs.readFileSync(path.join(root, '.native-qualification.json')));
     assert.equal(receipt.keyringVersion, keyringVersion);
@@ -155,6 +162,7 @@ test('full SLH is manual, mutually exclusive, source/lock bound and never a prod
     const workflow = fs.readFileSync(path.resolve(path.dirname(require.resolve('./configure.test.cjs')), '../../../.github/workflows/mobile-native-qualification.yml'), 'utf8');
     assert.match(workflow, /full_slh:\n\s+description:[^\n]+\n\s+type: boolean\n\s+default: false/);
     assert.match(workflow, /PALI_SLH_FULL_EQUIVALENCE: \$\{\{ inputs\.full_slh && '1' \|\| '0' \}\}/);
-    assert.equal((workflow.match(/timeout-minutes: 90/g) || []).length, 2);
+    const { jobs } = require('js-yaml').load(workflow);
+    for (const name of ['ios-build', 'ios', 'android']) assert.equal(jobs[name]['timeout-minutes'], 90);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

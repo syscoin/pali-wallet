@@ -55,7 +55,7 @@ const chain = {
   era: 'legacy-v3' as const,
 };
 
-async function fixture() {
+async function fixture(allowOperatorPreparation = false) {
   let live = true;
   const check = () => {
     if (!live) throw new Error('CANCELLED');
@@ -129,9 +129,17 @@ async function fixture() {
   const funding = new syscoinUtils.bitcoinjs.Transaction();
   funding.addInput(Buffer.alloc(32, 1), 0);
   funding.addOutput(Buffer.from('51', 'hex'), 100000n);
+  const registered = new syscoinUtils.bitcoinjs.Transaction();
+  registered.addInput(Buffer.alloc(32, 2), 0);
+  const collateralScript = Buffer.from('0014' + 'ab'.repeat(20), 'hex');
+  registered.addOutput(collateralScript, 10000000000000n);
+  for (let i = 0; i < 256; i++) registered.addOutput(Buffer.from('51', 'hex'), 1n);
+  const strippedCollateral = registered.toHex();
+  registered.setWitness(0, [Buffer.from('abcd', 'hex')]);
+  funding.addOutput(collateralScript, 10000000000000n);
   const node = {
     proTxHash: 'a1'.repeat(32),
-    collateralOutpoint: { txid: 'b1'.repeat(32), vout: 1 },
+    collateralOutpoint: { txid: registered.getId(), vout: 0 },
     operatorPublicKey: keys[1]!.publicKey,
     ownerKeyId: sentryKeyId(keys[2]!.publicKey),
     votingKeyId: sentryKeyId(keys[0]!.publicKey),
@@ -175,6 +183,8 @@ async function fixture() {
     signatures = 0,
     posts = 0;
   let service = 'https://trusted.test';
+  let registeredRaw = registered.toHex();
+  let oversizeCollateral = false;
   let readHook: (() => Promise<void>) | undefined;
   let runCrypto: RunSentryCrypto = sdkCrypto();
   const fetcher: typeof fetch = async (url, init) => {
@@ -185,9 +195,17 @@ async function fixture() {
     const parsed = new URL(String(url));
     let body: unknown;
     if (parsed.pathname.endsWith('/voting-context')) body = voteContext;
-    else if (parsed.pathname.endsWith('/context')) body = { chain, node };
+    else if (parsed.pathname.endsWith('/context')) body = { chain, node, allowOperatorPreparation };
+    else if (parsed.pathname.endsWith('/collateral-transaction')) {
+      assert.equal(parsed.origin, service);
+      assert.equal(parsed.searchParams.get('proTxHash'), node.proTxHash);
+      assert.equal(parsed.searchParams.get('network'), 'mainnet');
+      body = { hex: strippedCollateral };
+    }
     else if (parsed.pathname.endsWith('/' + funding.getId()))
       body = { hex: funding.toHex() };
+    else if (parsed.pathname.endsWith('/' + registered.getId()))
+      body = { hex: registeredRaw, ...(oversizeCollateral && { metadata: '0'.repeat(2 * 1024 * 1024) }) };
     else throw new Error('Unexpected public read');
     const response = Response.json(body);
     Object.defineProperty(response, 'url', { value: String(url) });
@@ -272,6 +290,7 @@ async function fixture() {
       chain,
       network: SENTRY_NETWORKS.mainnet.encoding,
       node,
+      registeredCollateralTransactionHex: registered.toHex(),
       previousTransactions: [funding.toHex()],
       maxFeeSatoshis: '10000',
     }),
@@ -282,6 +301,8 @@ async function fixture() {
     setService: (next: string) => {
       service = next;
     },
+    setRegisteredRaw: (raw: string) => { registeredRaw = raw; },
+    oversizeCollateralMetadata: () => { oversizeCollateral = true; },
     holdReads: (hook: typeof readHook) => {
       readHook = hook;
     },
@@ -575,7 +596,7 @@ test('selected imported software WIF votes through the shared authority matcher,
   }
 });
 
-test('executor snapshots secrets before loading; missing SHAKE signing never enters the shared dispatcher', async () => {
+test('executor snapshots secrets before loading; missing SHRINCS signing never enters the shared dispatcher', async () => {
   const loading = Promise.withResolvers<RunSentryCrypto>();
   const execute = createSentryCryptoExecutor(() => loading.promise, null);
   const job: SentryCryptoJob = {
@@ -601,12 +622,12 @@ test('executor snapshots secrets before loading; missing SHAKE signing never ent
       {
         type: 'import',
         role: 'operator',
-        scheme: 'slh-dsa-shake-128s',
-        secretKey: '11'.repeat(64),
+        scheme: 'shrincs-sha256',
+        secretKey: '11'.repeat(48),
       },
       current
     ),
-    /SENTRY_SHAKE_EXECUTION_UNAVAILABLE/
+    /SENTRY_SHRINCS_EXECUTION_UNAVAILABLE/
   );
   await assert.rejects(
     refuse(
@@ -637,24 +658,55 @@ test('distinct signing qualification executes exact Core-format BLS and governan
   );
 });
 
-test('legacy operator preparation cannot route a PQ authorization through the classical executor', async () => {
-  const f = await fixture();
-  const request = buildSentryOperatorUpdate({
+function initialOperatorRequest(f: Awaited<ReturnType<typeof fixture>>) {
+  return buildSentryOperatorUpdate({
     chain,
     node: f.node,
     mode: 'initial',
     candidate: {
-      version: 1,
+      version: 2,
       profile: 1,
       keyVersion: 1,
-      publicKey: '23'.repeat(32),
+      publicKey: '23'.repeat(48),
       activatedHeight: 0,
       childKeyCommitmentHex:
-        '01000100eb0010000100000000000000' + '11'.repeat(32) + '22'.repeat(32),
+        '01000200eb0010000100000000000000' + '11'.repeat(32) + '22'.repeat(32),
     },
     inputs: [{ txid: f.funding.getId(), vout: 0 }],
     outputs: [{ valueSatoshis: '99000', scriptHex: '51' }],
   });
+}
+
+test('operator review checks the registered collateral transaction and shares a Blockbook lookup with fee inputs', async () => {
+  const f = await fixture(true);
+  const request = initialOperatorRequest(f);
+  const manager = f.adapter();
+  try {
+    const prepare = () => manager.operations.prepare(
+      request, 'https://dapp.test', current, { assertCurrent: current, signal: f.lifetime.signal }
+    );
+    const first = await prepare();
+    assert.equal(manager.operations.getApproval(first).review.operation, 'registerOperator');
+    assert.equal(f.counts().reads, 3);
+    f.setRegisteredRaw(f.funding.toHex());
+    await assert.rejects(prepare(), /does not match the registered collateral outpoint/);
+    const beforeFallback = f.counts().reads;
+    f.oversizeCollateralMetadata();
+    await prepare();
+    assert.equal(f.counts().reads - beforeFallback, 4, 'oversized Blockbook metadata uses the registered raw fallback');
+    const prior = f.counts().reads;
+    f.node.collateralOutpoint = { txid: f.funding.getId(), vout: 1 };
+    await prepare();
+    assert.equal(f.counts().reads - prior, 2, 'one context lookup and one transaction lookup');
+    assert.equal(f.counts().authentications, 0);
+  } finally {
+    manager.dispose();
+  }
+});
+
+test('legacy operator preparation cannot route a PQ authorization through the classical executor', async () => {
+  const f = await fixture();
+  const request = initialOperatorRequest(f);
   const context = { ...f.context(), allowOperatorPreparation: true };
   let signatures = 0;
   const execute = createSentryCryptoExecutor(
@@ -675,7 +727,7 @@ test('legacy operator preparation cannot route a PQ authorization through the cl
       },
       current
     ),
-    /SENTRY_SHAKE_EXECUTION_UNAVAILABLE/
+    /SENTRY_SHRINCS_EXECUTION_UNAVAILABLE/
   );
   assert.equal(signatures, 0);
 });

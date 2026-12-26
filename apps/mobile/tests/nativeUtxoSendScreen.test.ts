@@ -70,6 +70,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui,
     '../core/amounts': { formatBaseUnits }, './NativeLedger': { NativeLedgerConnectionModal: 'Ledger' },
     './IdleActivityBoundary': { IdleTextInput: 'Input' },
+    './NativeP2MRSigningProgress': { NativeP2MRSigningProgress: 'P2MRSigningProgress' },
     './UtxoRecipientQrScanner': { UtxoRecipientQrScanner: 'UtxoRecipientQrScanner' },
     '../../../../source/shared/syscoinAssetIds': { SYSX_ASSET_GUID, SYSX_ASSET_DECIMALS },
     '../../../../source/utils/syscoinAssetAmount': { isAssetAmountEqualToBalance, toEightDecimalBuilderAmount },
@@ -80,7 +81,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
   const prompt = screenFixture(new URL('../src/screens/SubmissionLeavePrompt.tsx', import.meta.url), 'SubmissionLeavePrompt', imports);
   imports['./SubmissionLeavePrompt'] = { SubmissionLeavePrompt: prompt.render };
   const module = { exports: {} as any };
-  runInNewContext(code, { module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
+  runInNewContext(code, { process: { env: {} }, module, exports: module.exports, Error, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi; assert(Object.hasOwn(imports, name), name); return imports[name]; } });
   const requests: any[] = []; let cancels = 0, confirmations = 0, networkChanges = 0, gate: Promise<void> | undefined, release: (() => void) | undefined;
   let preparationFailure: Error | undefined, confirmationFailure: Error | undefined, confirmationGate: Promise<void> | undefined, signatures = 0;
   const authorized: { review: NativeUtxoReview; credential: NativeOperationCredential }[] = [];
@@ -127,6 +128,7 @@ function fixture(asset?: NativeUtxoAsset, maximum?: string, localization = nativ
     progress(completed: number, total: number) { assert(fundingProgress); fundingProgress(completed, total); },
     hardware() { assert(hardware); return hardware(); }, backs: () => backs, backSubmissions,
     opens: () => opens,
+    enableCompactPayment() { Object.assign(service, { supportsCompactPayment: true }); },
     setReplacement(mode: NativeUtxoReplacement['mode']) { replacement = { txid: 'ab'.repeat(32), mode }; },
     seedDraft(draft: NonNullable<typeof initialDraft>) { initialDraft = draft; },
     holdConfirmation(wait: Promise<void>) { confirmationGate = wait; }, signatures: () => signatures,
@@ -152,6 +154,22 @@ for (const failure of ['DEVICE_UNLOCK_UNAVAILABLE', 'CANCELLED']) test(`${failur
     assert.deepEqual(f.authorized.map(value => value.credential.method), ['device', 'device']);
     assert.strictEqual(f.authorized[0]?.review, reviewed); assert.strictEqual(f.authorized[1]?.review, reviewed);
     assert.equal(f.signatures(), 1);
+  } finally { f.close(); }
+});
+
+for (const [code, key] of [
+  ['PAYMENT_HISTORY_PENDING', 'send.paymentHistoryPending'],
+  ['UTXO_FEE_RATE_EXCEEDED', 'send.utxoEffectiveFeeTooHigh'],
+] as const) test(`a refused quote leaves the draft ready to retry with ${code} guidance`, async () => {
+  const f = fixture();
+  try {
+    f.render(); await tick();
+    f.edit('Recipient address', 'bc1qfixture'); f.press('MAX');
+    f.failPreparation(Object.assign(new Error(), { code }));
+    f.review(); await tick();
+    assert(all(f.render()).some(node => node.props.title === nativeTranslationFixture.nativeI18n.t(key) ||
+      node.children.includes(nativeTranslationFixture.nativeI18n.t(key))));
+    assert.equal(f.signatures(), 0);
   } finally { f.close(); }
 });
 
@@ -548,11 +566,46 @@ test('UTXO fee sheet selection reaches a fresh prepare and cannot reuse consent'
   f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1');
   f.press('Network Fee · Automatic');
   const sheet = all(f.render()).find(node => node.type === 'NetworkFeeSheet'); assert(sheet);
+  assert.equal(sheet.props.requestedFeeRate, false);
   sheet.props.onApply({ kind: 'custom', satPerVbyte: '7' });
   assert(f.counts().cancels > 0);
   f.review(); await tick();
   assert.deepEqual(f.requests[0].feeChoice, { kind: 'custom', satPerVbyte: '7' });
   f.close();
+});
+
+test('only a potentially shorter signature explains the fixed SYS fee at review', async () => {
+  const f = fixture();
+  f.changeNetwork('syscoin'); f.enableCompactPayment(); f.render(); await tick();
+  try {
+    f.edit('Recipient address', 'sys1qfixture'); f.edit('Amount in SYS', '0.1');
+    f.press('Network Fee · Automatic');
+    const sheet = all(f.render()).find(node => node.type === 'NetworkFeeSheet')!;
+    assert.equal(sheet.props.requestedFeeRate, true);
+    sheet.props.onApply({ kind: 'custom', satPerVbyte: '7' });
+    f.review(); await tick();
+    const budget = languageMessages('en').send.p2mrFeeBudget;
+    const shown = () => all(f.render()).some(node => node.children.includes(budget));
+    Object.assign(f.reviews[0]!, { signsP2MRInputs: true });
+    assert(!shown());
+    Object.assign(f.reviews[0]!, { mayUseCompactSignature: true });
+    assert(shown());
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-fee')?.children.join(''), '0.000001 SYS');
+    f.press('Confirm and send'); await tick();
+    assert.strictEqual(f.authorized[0]!.review, f.reviews[0]);
+    assert(!shown());
+    assert.equal(all(f.render()).find(node => node.props.testID === 'native-utxo-outcome-fee')?.children.join(''), '0.000001 SYS');
+  } finally { f.close(); }
+});
+
+for (const context of ['asset', 'replacement']) test(`SYS ${context} keeps the ordinary fee sheet`, async () => {
+  const f = fixture(context === 'asset' ? { assetGuid: '123456', decimals: 3, symbol: 'SPT' } : undefined);
+  if (context === 'replacement') f.setReplacement('speed-up');
+  f.changeNetwork('syscoin'); f.enableCompactPayment(); f.render(); await tick();
+  try {
+    f.press('Network Fee · Automatic');
+    assert.equal(all(f.render()).find(node => node.type === 'NetworkFeeSheet')?.props.requestedFeeRate, false);
+  } finally { f.close(); }
 });
 
 test('Trezor UTXO resume keeps custom seven sat/vB, MAX and RBF in the actual form', async () => {
@@ -568,5 +621,21 @@ test('Trezor UTXO resume keeps custom seven sat/vB, MAX and RBF in the actual fo
     assert.deepEqual(f.requests[0], { recipient: 'bc1qfixture', amount: '', max: true, asset: undefined, rbf: false,
       feeChoice: { kind: 'custom', satPerVbyte: '7' } });
     assert.equal(f.signatures(), 0);
+  } finally { f.close(); }
+});
+
+
+test('P2MR sends show local signing consent before authorization and progress while confirming', async () => {
+  const f = fixture(); f.render(); await tick();
+  let finish!: () => void;
+  try {
+    f.edit('Recipient address', 'bc1qfixture'); f.edit('Amount in BTC', '0.1'); f.review(); await tick();
+    Object.assign(f.reviews[0]!, { signsP2MRInputs: true });
+    const pending = () => all(f.render()).some(node => node.type === 'P2MRSigningProgress');
+    assert(!pending());
+    assert(all(f.render()).some(node => node.children.includes('Pali will sign this transaction on this device with this account’s payment key.')));
+    f.holdConfirmation(new Promise(resolve => { finish = resolve; }));
+    f.press('Confirm and send'); await tick(); assert(pending());
+    finish(); await tick(); assert(!pending());
   } finally { f.close(); }
 });

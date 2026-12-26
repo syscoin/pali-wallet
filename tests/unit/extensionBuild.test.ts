@@ -63,15 +63,17 @@ function fixture(packageVersion = '5.0.0') {
       if (script.endsWith('generateManifest.js')) {
         writeFileSync(env.PALI_EXTENSION_MANIFEST!, JSON.stringify(version));
       } else {
-        mkdirSync(join(root, 'build/chrome'), { recursive: true });
+        const browser = env.TARGET_BROWSER!;
+        const suffix = browser === 'firefox' ? 'xpi' : 'zip';
+        mkdirSync(join(root, 'build', browser), { recursive: true });
         writeFileSync(
-          join(root, 'build/chrome/manifest.json'),
+          join(root, 'build', browser, 'manifest.json'),
           JSON.stringify(version)
         );
         writeFileSync(
           join(
             root,
-            `build/pali-wallet-${env.NODE_ENV}-chrome-${version.version}.zip`
+            `build/pali-wallet-${env.NODE_ENV}-${browser}-${version.version}.${suffix}`
           ),
           'fixture archive'
         );
@@ -143,6 +145,47 @@ test('production keeps its version and never allocates or inherits a Canary numb
       delete process.env.PALI_EXTENSION_STORE_BUILD;
     else process.env.PALI_EXTENSION_STORE_BUILD = previousStore;
   }
+});
+
+test('Firefox production uses its own manifest and XPI without changing the Chrome build', async () => {
+  const f = fixture();
+  const chrome = await buildExtension(['production'], f.ports);
+  const chromeManifest = join(f.root, 'build/chrome/manifest.json');
+  writeFileSync(chromeManifest, 'unrelated Chrome output');
+
+  // Capture the real package command, then run the wrapper with fake compiler ports.
+  mkdirSync(join(f.root, 'scripts'));
+  writeFileSync(
+    join(f.root, 'scripts/build-extension.cjs'),
+    'process.stdout.write(JSON.stringify(process.argv.slice(2)))'
+  );
+  const command = require('../../package.json').scripts['build:firefox'];
+  const result = spawnSync(command, {
+    shell: true,
+    cwd: f.root,
+    encoding: 'utf8',
+  });
+  expect(result.status).toBe(0);
+  const firefox = await buildExtension(JSON.parse(result.stdout), f.ports);
+  expect(firefox.receipt).toBeNull();
+  expect(f.reserve).not.toHaveBeenCalled();
+  expect(f.execute.mock.calls.map(([, , env]) => env.TARGET_BROWSER)).toEqual([
+    'chrome',
+    'chrome',
+    'firefox',
+    'firefox',
+  ]);
+  expect(firefox.artifact).toBe(
+    join(f.root, 'build/pali-wallet-production-firefox-5.0.0.xpi')
+  );
+  expect(readFileSync(chrome.artifact, 'utf8')).toBe('fixture archive');
+  expect(readFileSync(chromeManifest, 'utf8')).toBe('unrelated Chrome output');
+  expect(readFileSync(join(f.root, 'manifest.json'), 'utf8')).toBe(
+    'tracked manifest remains unchanged'
+  );
+  expect(existsSync(join(f.root, '.pali-build/extension-inflight'))).toBe(
+    false
+  );
 });
 
 test('an upgrade-test version selects its own series without publishing production', async () => {
@@ -221,6 +264,9 @@ test('an overlapping production build cannot overwrite an in-flight Canary manif
   await expect(buildExtension(['production'], f.ports)).rejects.toThrow(
     'Another extension build owns'
   );
+  await expect(
+    buildExtension(['production', '--firefox'], f.ports)
+  ).rejects.toThrow('Another extension build owns');
   unblock();
   await first;
   expect(f.reserve).toHaveBeenCalledTimes(1);
@@ -258,6 +304,8 @@ test.each(
     [],
     ['canary', '--version', '5.0.0.99'],
     ['production', '--store'],
+    ['canary', '--firefox'],
+    ['production', '--firefox', '--firefox'],
     ['canary', '--store', '--store'],
   ].map((args) => [args])
 )('rejects unsupported build arguments %j before allocation', (args) => {
@@ -292,6 +340,7 @@ test.each([
         env: {
           ...process.env,
           NODE_ENV: 'canary',
+          TARGET_BROWSER: 'chrome',
           MANIFEST_TYPE: String(manifestType),
           PALI_CANARY_BUILD_NUMBER: '65535',
           PALI_EXTENSION_MANIFEST: output,
@@ -348,25 +397,36 @@ test('both manifest templates and the committed manifest follow the package rele
 });
 
 test.each(['development', 'production'])(
-  'the real %s generator labels development without changing the numeric release version',
+  'the real %s generator distinguishes Chrome workers and Firefox event pages',
   (mode) => {
     const f = fixture();
-    const output = join(f.root, 'generated.json');
-    const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
-    execFileSync(
-      process.execPath,
-      [resolve('source/config/generateManifest.js')],
-      {
-        cwd: resolve('.'),
-        env: {
-          ...process.env,
-          NODE_ENV: mode,
-          MANIFEST_TYPE: 'MV3',
-          PALI_EXTENSION_MANIFEST: output,
-        },
-      }
+    const pkg = require('../../package.json');
+    const generate = (browser: string) => {
+      const output = join(f.root, browser, 'manifest.json');
+      execFileSync(
+        process.execPath,
+        [resolve('source/config/generateManifest.js')],
+        {
+          cwd: f.root,
+          env: {
+            NODE_ENV: mode,
+            TARGET_BROWSER: browser,
+            MANIFEST_TYPE: 'MV3',
+            PALI_EXTENSION_MANIFEST: output,
+          },
+        }
+      );
+      return JSON.parse(readFileSync(output, 'utf8'));
+    };
+    const manifest = generate('chrome');
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.background).toEqual({
+      service_worker: 'js/background.bundle.js',
+    });
+    expect(manifest).not.toHaveProperty('browser_specific_settings');
+    expect(manifest.permissions).toEqual(
+      expect.arrayContaining(['hid', 'offscreen'])
     );
-    const manifest = JSON.parse(readFileSync(output, 'utf8'));
     expect(manifest.version).toBe(pkg.version);
     expect(manifest.description).toBe(pkg.description);
     expect(manifest.icons[128]).toBe('assets/all_assets/favicon-32.png');
@@ -376,12 +436,102 @@ test.each(['development', 'production'])(
     expect(manifest.permissions.includes('webRequest')).toBe(
       mode === 'development'
     );
+    const firefox = generate('firefox');
+    expect(firefox).toMatchObject({
+      manifest_version: 3,
+      version: pkg.version,
+      action: manifest.action,
+      content_scripts: manifest.content_scripts,
+      host_permissions: manifest.host_permissions,
+      browser_specific_settings: {
+        gecko: {
+          id: '{b3e96b5f-b5bf-8b48-846b-52f430365e80}',
+          strict_min_version: '153.0',
+        },
+      },
+    });
+    expect(firefox.background).toEqual({
+      scripts: [
+        'js/wallet-base.bundle.js',
+        'js/wallet-state.bundle.js',
+        'js/wallet-core.bundle.js',
+        'js/background.bundle.js',
+      ],
+    });
+    expect(firefox.permissions).toEqual(
+      manifest.permissions.filter(
+        (permission: string) => !['hid', 'offscreen'].includes(permission)
+      )
+    );
+    for (const key of [
+      'minimum_chrome_version',
+      'externally_connectable',
+      'version_name',
+      'key',
+    ])
+      expect(firefox).not.toHaveProperty(key);
   }
 );
 
-test.each([false, true])(
-  'the development package command uses the platform shell without nested quotes (generation fails: %s)',
-  (failGeneration) => {
+test.each([
+  ['chrome', 'import-scripts'],
+  ['firefox', 'jsonp'],
+])('uses %s background chunk loading and output', (browser, loading) => {
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    MANIFEST_TYPE: 'MV3',
+    TARGET_BROWSER: browser,
+  });
+  try {
+    jest.isolateModules(() => {
+      const config = require('../../source/config/webpack.common');
+      expect(config.entry.background.chunkLoading).toBe(loading);
+      expect(config.output.path).toBe(resolve('build', browser));
+    });
+  } finally {
+    env.restore();
+  }
+});
+
+test.each([
+  ['production', 'MV2', '0'],
+  ['canary', 'MV3', '0'],
+  ['development', 'MV3', '1'],
+])(
+  'rejects Firefox %s %s with regtest=%s before writing',
+  (mode, type, regtest) => {
+    const f = fixture();
+    const output = join(f.root, 'generated.json');
+    const result = spawnSync(
+      process.execPath,
+      [resolve('source/config/generateManifest.js')],
+      {
+        cwd: f.root,
+        encoding: 'utf8',
+        env: {
+          NODE_ENV: mode,
+          TARGET_BROWSER: 'firefox',
+          MANIFEST_TYPE: type,
+          PALI_CANARY_BUILD_NUMBER: '47',
+          EXPO_PUBLIC_PALI_SHRINCS_REGTEST: regtest,
+          PALI_EXTENSION_MANIFEST: output,
+        },
+      }
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('Firefox');
+    expect(existsSync(output)).toBe(false);
+  }
+);
+
+test.each([
+  ['chrome', false],
+  ['chrome', true],
+  ['firefox', false],
+  ['firefox', true],
+] as const)(
+  'the %s development command carries the same manifest to watch mode (generation fails: %s)',
+  (browser, failGeneration) => {
     const f = fixture();
     const bin = join(f.root, 'node_modules/.bin');
     const scripts = join(f.root, 'scripts with spaces');
@@ -392,6 +542,7 @@ test.each([false, true])(
       require('node:fs').appendFileSync('events.jsonl', JSON.stringify({
         step: process.env.PALI_COMMAND_STEP || 'generate',
         mode: process.env.NODE_ENV, browser: process.env.TARGET_BROWSER,
+        manifest: process.env.PALI_EXTENSION_MANIFEST,
         args: process.argv.slice(2)
       }) + '\\n');
     `;
@@ -421,15 +572,16 @@ test.each([false, true])(
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: 'canary',
-      TARGET_BROWSER: 'firefox',
+      TARGET_BROWSER: browser === 'firefox' ? 'chrome' : 'firefox',
     };
+    delete env.PALI_EXTENSION_MANIFEST;
     const pathKey =
       Object.keys(env).find((key) => key.toLowerCase() === 'path') || 'PATH';
     env[pathKey] = `${bin}${process.platform === 'win32' ? ';' : ':'}${
       env[pathKey] || ''
     }`;
     const command = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
-      .scripts['dev:chrome'];
+      .scripts['dev:' + browser];
     const result = spawnSync(command, {
       shell: true,
       cwd: f.root,
@@ -443,15 +595,20 @@ test.each([false, true])(
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
+    const manifest =
+      browser === 'firefox'
+        ? '.pali-build/firefox-dev/manifest.json'
+        : undefined;
     expect(events).toEqual([
-      { step: 'generate', mode: 'development', browser: 'chrome', args: [] },
+      { step: 'generate', mode: 'development', browser, manifest, args: [] },
       ...(failGeneration
         ? []
         : [
             {
               step: 'webpack',
               mode: 'development',
-              browser: 'chrome',
+              browser,
+              manifest,
               args: ['--config', 'source/config/webpack.dev.js', '--watch'],
             },
           ]),

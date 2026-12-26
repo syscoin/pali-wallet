@@ -99,6 +99,25 @@ async function setup(hooks?: Parameters<typeof nodeConnection>[1]) {
   };
 }
 
+test('native protected storage reopens the wallet-scoped payment history checkpoint', async () => {
+  const f = await setup();
+  const wallet = '01'.repeat(32);
+  const scope = '02'.repeat(32);
+  try {
+    const first = await openWalletStorage(f.ports);
+    await first.paymentHistoryCheckpoint!(wallet).save(scope, 'public scan checkpoint');
+    await first.close();
+
+    const reopened = await openWalletStorage(f.ports);
+    assert.equal(await reopened.paymentHistoryCheckpoint!(wallet).load(scope), 'public scan checkpoint');
+    assert.equal(await reopened.paymentHistoryCheckpoint!('03'.repeat(32)).load(scope), undefined);
+    assert.equal(await reopened.paymentHistoryCheckpoint!(wallet).load('04'.repeat(32)), undefined);
+    await reopened.close();
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test('new storage provisions once, verifies device key metadata, and reopens without replacing it', async () => {
   const f = await setup();
   try {

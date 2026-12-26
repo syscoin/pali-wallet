@@ -46,7 +46,7 @@ jest.mock('state/store', () => ({
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
-import { getController } from '..';
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { AsyncMutex } from 'utils/asyncMutex';
 import { chromeStorage } from 'utils/storageAPI';
 
@@ -85,11 +85,15 @@ describe('wallet setup signing capability admission', () => {
           kind: 'syscoin',
           chainId: 57,
           slip44: 57,
+          utxoBackendChain: 'main',
           currency: 'sys',
           url: 'https://example.invalid',
         },
       },
       vaultGlobal: { activeSlip44: 57 },
+    };
+    mockState.vaultGlobal.networks = {
+      syscoin: { 57: { ...mockState.vault.activeNetwork } },
     };
     keyring = {
       isUnlocked: jest.fn(() => true),
@@ -126,21 +130,28 @@ describe('wallet setup signing capability admission', () => {
     wallet.resetRateLimit = jest.fn(async () => undefined);
   });
 
+  it('refuses a retired UserOperation submission before reading custody', async () => {
+    const assertCurrent = jest.fn();
+    const submit = jest.fn();
+    wallet.smartAccount = { submitSmartAccountExecution: submit };
+    await expect(
+      wallet.submitSmartAccountExecution(
+        {},
+        {
+          kind: 'document',
+          signal: new AbortController().signal,
+          assertCurrent,
+        }
+      )
+    ).rejects.toMatchObject({ transactionNotBroadcast: true });
+    expect(assertCurrent).not.toHaveBeenCalled();
+    expect(wallet.getActiveKeyring).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it.each([async () => undefined, () => true, false])(
-    'rejects non-synchronous smart-account approval guards before delegation',
+    'rejects non-synchronous owner-signing approval guards',
     async (guard) => {
-      const submit = jest.fn();
-      wallet.smartAccount = { submitSmartAccountExecution: submit };
-      await expect(
-        wallet.submitSmartAccountExecution(
-          {},
-          {
-            kind: 'document',
-            signal: new AbortController().signal,
-            assertCurrent: guard,
-          }
-        )
-      ).rejects.toThrow(/guard (must be synchronous|is not a function)/);
       await expect(
         wallet.signSmartAccountOperationOwnerInternal(
           'required-prepared-context',
@@ -148,7 +159,6 @@ describe('wallet setup signing capability admission', () => {
           guard
         )
       ).rejects.toThrow(/guard (must be synchronous|is not a function)/);
-      expect(submit).not.toHaveBeenCalled();
       expect(keyring.ethereumTransaction.ethSign).not.toHaveBeenCalled();
     }
   );
@@ -288,21 +298,27 @@ describe('wallet setup signing capability admission', () => {
     await expect(wallet.getRecommendedFee()).rejects.toThrow(/context/i);
   });
 
-  it('retains an acknowledged EVM hash when setup starts during submission and skips stale local persistence', async () => {
-    const acknowledged = { hash: `0x${'1'.repeat(64)}` };
-    (getController as jest.Mock).mockReturnValue({ wallet });
-    keyring.ethereumTransaction.sendFormattedTransaction = jest.fn(async () => {
-      wallet.isCreatingWallet = true;
-      return acknowledged;
-    });
-    wallet.sendAndSaveTransaction = jest.fn();
-    await expect(
-      wallet.sendAndSaveEthTransaction({}, false, undefined, undefined, {
-        assertCurrentContext: () => undefined,
-      })
-    ).resolves.toEqual(acknowledged);
-    expect(wallet.sendAndSaveTransaction).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    'keeps retired EVM routes closed before SDK access (recovery pending=%s)',
+    async (pending) => {
+      wallet.recoveryJournalPending = pending;
+      mockState.vault.activeNetwork = createExtensionEvmNetworks()[1];
+      expect(wallet.registerSmartAccountOnChain).toBeUndefined();
+      for (const attempt of [
+        () => wallet.deploySmartAccountInfrastructure(),
+        () => wallet.submitSmartAccountExecution({}),
+        () =>
+          wallet.sendAndSaveEthTransaction({}, false, undefined, undefined, {
+            assertCurrentContext: () => undefined,
+          }),
+      ]) {
+        await expect(Promise.resolve().then(attempt)).rejects.toMatchObject({
+          transactionNotBroadcast: true,
+        });
+      }
+      expect(wallet.getActiveKeyring).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects a setup transition after PSBT verification before calling any signer', async () => {
     let verified!: (value: any) => void;
@@ -325,16 +341,6 @@ describe('wallet setup signing capability admission', () => {
   it.each([
     ['speedUpEvmTransaction', ['hash', false, 1]],
     ['cancelEvmTransaction', ['hash']],
-    [
-      'sendAndSaveEthTransaction',
-      [
-        {},
-        false,
-        undefined,
-        undefined,
-        { assertCurrentContext: () => undefined },
-      ],
-    ],
     ['sendAndSaveTokenTransaction', ['ERC20', {}]],
     ['signSendAndSaveTransaction', [{ psbt: 'fixture' }]],
     [
@@ -346,9 +352,6 @@ describe('wallet setup signing capability admission', () => {
     ['deriveSLHDSASetupSecretForAccount', [{ accountIndex: 0 }]],
     ['signSLHDSAActionHash', [{}]],
     ['signSLHDSARecoveryTargetActionHash', [{}]],
-    ['registerSmartAccountOnChain', [{}]],
-    ['deploySmartAccountInfrastructure', []],
-    ['submitSmartAccountExecution', [{}]],
     ['submitSmartAccountGuardianPolicyTransaction', [{}]],
     ['submitSmartAccountGuardianStartRecovery', [{}]],
     ['submitPreparedSmartAccountGuardianStartRecovery', [{}]],
@@ -382,9 +385,9 @@ describe('wallet setup signing capability admission', () => {
     await expect(
       crypto.encrypt('plaintext fixture', 'fixture')
     ).rejects.toThrow('Wallet setup');
-    await expect(wallet.setActiveNetwork({ chainId: 1 })).rejects.toThrow(
-      'Wallet setup'
-    );
+    await expect(
+      wallet.setActiveNetwork(createExtensionEvmNetworks()[1])
+    ).rejects.toThrow('Wallet setup');
     expect(wallet.networkRequestGeneration).toBe(7);
     expect(wallet.getActiveKeyring).not.toHaveBeenCalled();
   });

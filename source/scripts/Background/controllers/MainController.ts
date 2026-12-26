@@ -37,6 +37,7 @@ import {
   getErc55Abi,
   isValidSYSAddress,
 } from '@sidhujag/sysweb3-utils';
+import { Network } from 'ethers/providers';
 import { Transaction } from 'ethers/transaction';
 import isEmpty from 'lodash/isEmpty';
 import isEqual from 'lodash/isEqual';
@@ -50,8 +51,10 @@ import {
   classifyDappGasEstimateError,
   DappFeeReviewError,
 } from '../../../shared/dappFeeReviewError';
-import { normalizeDappTransaction } from '../../../shared/dappTransaction';
-import { assertSupportedEvmFees } from '../../../shared/dappTransaction.ts';
+import {
+  assertSupportedEvmFees,
+  normalizeDappTransaction,
+} from '../../../shared/dappTransaction';
 import { readStoredDappPermissions } from '../../../shared/dappTypes';
 import { readWalletFee } from '../../../shared/dappWalletReads';
 import {
@@ -86,12 +89,12 @@ import {
   type EvmDappReviewPorts,
 } from '../../../shared/evmDappReview';
 import {
+  assertEvmFeeApprovalCurrent,
+  assertEvmFeeRefreshApproved,
   NATIVE_EVM_FEE_FUNDING,
   type EvmFeeFunding,
 } from '../../../shared/evmFeeApproval';
 import {
-  assertEvmFeeApprovalCurrent,
-  assertEvmFeeRefreshApproved,
   assertEvmSpeedUpExecutable,
   EvmFeeBalanceError,
 } from '../../../shared/evmFeeApproval';
@@ -99,10 +102,15 @@ import { assertSynchronousEvmFeeGuard } from '../../../shared/evmFeeGuard';
 import {
   EVM_TRANSACTION_HISTORY_SOURCE,
   getEvmExplorerHasMore,
+  getEvmExplorerPage,
   isEvmHistoryIncomplete,
   markEvmSmartOutcome,
   needsVisibleEvmPlacementCheck,
 } from '../../../shared/evmHistory';
+import {
+  findFrameHistoryNetwork,
+  isNevmFrameChainId,
+} from '../../../shared/evmNetworks';
 import {
   readFreshEvmState,
   verifyEvmCanonicalBlock,
@@ -115,24 +123,53 @@ import {
   observeEvmTransaction,
   readEvmRpcHash,
   readEvmRpcQuantity,
+  hasSurvivingFrameLogs,
+  readReportedFrameFee,
 } from '../../../shared/evmTransactionObservation';
 import { getEvmTransferCost } from '../../../shared/evmTransferCost';
 import {
   BLOCKBOOK_TICKER_PATH,
   readBlockbookNativeQuote,
 } from '../../../shared/nativeCoinQuotes';
+import { NEVM_HISTORY_PREFIX } from '../../../shared/nevmHistoryKey';
 import { snapshotNftTransferIntent } from '../../../shared/nftTransfer';
+import {
+  type PaymentWindowSnapshot,
+  type ReadPaymentBalanceWindow,
+  paymentWindowSnapshot,
+  ownsCachedPaymentScript,
+  requiredPaymentWatchRange,
+  scopedPublicShrincsGenesis,
+  usesP2MRPaymentSigner,
+} from '../../../shared/p2mrPaymentAddress';
+import {
+  REGTEST_SHRINCS_GENESIS,
+  isP2MRPaymentRegistration,
+  p2mrPaymentNetwork,
+  p2mrPaymentParameters,
+} from '../../../shared/p2mrPaymentAddress';
+import { p2mrAddressChain } from '../../../shared/p2mrPublication';
 import {
   capturePsbtEnvelope,
   type PsbtEnvelope,
 } from '../../../shared/psbtEnvelope';
 import { readPublicJson } from '../../../shared/publicMarketRead';
-import { isRecoveryPhraseWordCount } from '../../../shared/recoveryPhrase';
+import {
+  DEFAULT_GENERATED_PHRASE_WORD_COUNT,
+  isRecoveryPhraseWordCount,
+} from '../../../shared/recoveryPhrase';
 import { createRpcReadCapabilitiesOwner } from '../../../shared/rpcReadCapabilities';
+import { canonicalSentryNetwork } from '../../../shared/sentryNetworks';
 import {
   filterSmartAccountNativeRecipientOperations,
   isSmartAccountNativeRecipient,
 } from '../../../shared/smartAccountExecutions';
+import {
+  assertSupportedSyscoinNetwork,
+  rejectLegacyEvmSigning,
+  supportsEvmDappSigning,
+  supportsLegacyEvmWalletAccount,
+} from '../../../shared/syscoinNetworkPolicy';
 import { utxoFeeRateUnits } from '../../../shared/transactionFeeChoice';
 import {
   boundUtxoActivityParticipants,
@@ -159,8 +196,11 @@ import {
 import { assertRetainedSmartAccountExecution } from '../../../utils/smartAccount/executionSimulation';
 import { readSmartAccountNonce } from '../../../utils/smartAccount/financialReads';
 import { signSmartAccountOwnerIntent } from '../../../utils/smartAccount/ownerSigning.ts';
-import { getSmartAccountUserOpHash } from '../../../utils/smartAccount/userOperationHash';
 import { bindVerifiedSyscoinBurn } from '../../../utils/syscoinPsbtReview';
+import {
+  isMnemonicPaymentAccount,
+  isPendingShrincsAccount,
+} from '../../../wallet/accountRecords';
 import { assertAccountCreationAvailable } from '../../../wallet/accountRecords';
 import {
   createBrowserLocalPasskeyStorage,
@@ -174,8 +214,8 @@ import {
   EVM_SIGNED_RECORD_PREFIX,
 } from '../../../wallet/evmSignedRecords';
 import {
-  retainedEvmAssetPreflightConflict,
   type EvmSignedRecords,
+  retainedEvmAssetPreflightConflict,
   retainedEvmTransaction,
   type EvmSignedRetirementReadForChain,
 } from '../../../wallet/evmSignedRecords';
@@ -184,10 +224,19 @@ import {
   projectSavedEvmTransaction,
 } from '../../../wallet/evmSignedReplay';
 import {
+  rememberGuardianCreation,
+  takeGuardianCreation,
+  type GuardianOrigin,
+} from '../../../wallet/guardianOrigin';
+import {
   assertImportedRecoveryAccount,
   importAccountWithRecovery,
   type ImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import {
+  isEvmDappSigningKey,
+  isLegacyEvmWalletKey,
+} from '../../../wallet/legacyEvmWalletKey';
 import {
   createOwnedLocalPasskeyController,
   type LocalPasskeyAuthority,
@@ -199,7 +248,13 @@ import {
   type LocalPasskeyController,
 } from '../../../wallet/localPasskeyTypes';
 import {
+  bindP2MRPaymentSigner,
+  bindRegtestShrincsPayment,
+} from '../../../wallet/p2mrPaymentSigner';
+import {
+  reviewSysxTransfer,
   signVerifiedPsbt,
+  isP2MRScript,
   verifyPsbtEnvelope,
   type PsbtSigningPorts,
   type VerifiedSigningPsbt,
@@ -209,12 +264,8 @@ import {
   decodeSmartAccountOperations,
   observeSmartAccountOperations,
 } from '../../../wallet/smartAccountActivity';
-import { captureSignedSmartAccountOperation } from '../../../wallet/smartAccountAuthorization';
 import {
-  assertSmartAccountCancellation,
-  assertSmartAccountCancellationOperation,
   decodeSmartAccountCancellation,
-  smartAccountCancellationMetadata,
   type SmartAccountCancellationDispatch,
 } from '../../../wallet/smartAccountCancellation';
 import { projectSmartAccountSavedTransaction } from '../../../wallet/smartAccountSignedReplay';
@@ -223,6 +274,20 @@ import {
   createOwnedUtxoBlockbookRead,
   type UtxoBlockbookReadScope,
 } from '../../../wallet/utxoBlockbookReads';
+import { completePaymentHistoryForSweep } from '../../../wallet/utxoCompactDiscovery';
+import {
+  COMPACT_HISTORY_STORAGE_PREFIX,
+  extensionCompactHistoryCheckpointStore,
+} from '../../../wallet/utxoCompactHistoryStorage';
+import {
+  bindPaymentSuccessorReservation,
+  capturePaymentSuccessorPreview,
+  recordSignedPaymentSuccessor,
+  utxoCompactSuccessorJournal,
+  type UtxoCompactOutput,
+} from '../../../wallet/utxoCompactSuccessor';
+import { extensionUtxoCompactSuccessorStore } from '../../../wallet/utxoCompactSuccessorDb';
+import { walletPaymentReplacement } from '../../../wallet/utxoPaymentReplacementPort';
 import {
   availableUtxoReplacementKinds,
   prepareUtxoReplacement as buildUtxoReplacement,
@@ -266,6 +331,7 @@ import store from 'state/store';
 import {
   loadAndActivateSlip44Vault,
   persistAccountLabel,
+  persistPaymentAccountProfile,
   persistAccountCreation,
   persistAccountRemoval,
   persistAssetMutation,
@@ -361,15 +427,16 @@ import {
   Contract,
   formatUnits,
   getAddress,
+  id as hashText,
   isAddress,
+  keccak256,
+  parseUnits,
+  toUtf8Bytes,
 } from 'utils/ethersV6Compat';
 import { decodeTransactionData } from 'utils/ethUtil';
+import { projectEvmPage } from 'utils/evmActivityPage';
 import { getBlacklistTargetsForEvmCallWithContractType } from 'utils/evmCallBlacklist';
 import { getEoaNonceFromHistoryTransaction } from 'utils/evmNonce';
-import {
-  buildEvmMinedNonceIndex,
-  getEvmSettlementStatus,
-} from 'utils/evmReplacement';
 import {
   EVM_TRANSACTION_CONTEXT_CHANGED,
   IEvmTransactionContext,
@@ -397,6 +464,7 @@ import {
 } from 'utils/sentry/collateral';
 import { isSentryTransactionVersion } from 'utils/sentry/feeAuthorization';
 import { getSentryNetwork, SENTRY_NETWORKS } from 'utils/sentry/network';
+import { runSentryCrypto } from 'utils/sentry/workerClient';
 import {
   getSLHDSASessionGeneration,
   assertSLHDSASessionGeneration,
@@ -421,20 +489,18 @@ import {
 import type { SLHDSADispatchApproval } from 'utils/slhDsa/types';
 import type {
   PaliRecoveryTarget,
-  PaliSmartAccountAuthenticatorSetup,
   SmartAccountPackedUserOperation,
   SmartAccountGuardianRecoveryOperation,
 } from 'utils/smartAccount';
-import { requireSmartAccountAddressIdentity } from 'utils/smartAccount/addressIdentity';
 import {
   getPaliEntryPointAddress,
   paliEntryPointInterface,
 } from 'utils/smartAccount/contracts';
-import type { SmartAccountSubmitParams } from 'utils/smartAccount/submitOperation';
 import { chromeStorage } from 'utils/storageAPI';
 import {
   assertUtxoBuilderFee,
   assertUtxoFeeReview,
+  utxoQuoteFeeChanged,
   type UtxoFeeReview,
 } from 'utils/syscoinPsbtValues';
 import { getKnownTokenLogo } from 'utils/tokens';
@@ -513,6 +579,7 @@ import {
   recheckReviewedNativeEvmTransfer,
   readNativeEvmReviewBlock,
 } from './freshNativeGasEstimate';
+import { guardianWallets } from './guardianWallet';
 import { clearProviderCache } from './message-handler/requests';
 import {
   recordSendCallsBundle,
@@ -525,12 +592,11 @@ import {
 import { PaliEvents, PaliSyscoinEvents } from './message-handler/types';
 import {
   bindGenericEvmFeeDispatch,
-  captureGenericEvmFeeSdkEntryState,
   markGenericEvmFeeSdkEntered,
+  captureGenericEvmFeeSdkEntryState,
   captureGenericEvmFeeDispatch,
   consumeGenericEvmFeeReview,
   issueGenericEvmFeeReview,
-  readSettingsEvmFeeNonce,
   consumeNativeEvmFeeReview,
   discardNativeEvmFeeReview,
   issueNativeEvmFeeReview,
@@ -556,7 +622,7 @@ import {
   ITransactionsManager,
   type UtxoActivityDetailsReply,
 } from './transactions/types';
-import { didExpireAllExplorerPending } from './transactions/utils';
+import { didRetireAllExplorerRows } from './transactions/utils';
 import { getHistoryTransaction } from './transactions/utils';
 import { createUtxoActivityParticipantProjection } from './transactions/utxoActivityParticipants';
 import { clearFetchBackendAccountCache } from './utils/fetchBackendAccountWrapper';
@@ -693,6 +759,38 @@ const supportsRetainedSpeedUpIntent = (
 
 const utxoRecordsByWallet = new WeakMap<MainController, UtxoSignedRecords>();
 
+// The SDK captures its lifecycle synchronously, before the first await. Only
+// the reviewed wallet call may enter it, once, even while a send is pending.
+const reviewedWalletSends = new WeakMap<
+  KeyringManager,
+  {
+    nonce: NonNullable<EvmSubmissionContext['walletNonce']>;
+    operation: string;
+    reviewId?: string;
+  }
+>();
+
+function submitReviewedWalletSend<T>(
+  keyring: KeyringManager,
+  operation: 'send' | WalletTokenReviewPayload['type'],
+  nonce: NonNullable<EvmSubmissionContext['walletNonce']>,
+  submit: () => T,
+  reviewId?: string
+): T {
+  if (reviewedWalletSends.has(keyring))
+    throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+  reviewedWalletSends.set(keyring, {
+    operation: operation.toLowerCase(),
+    nonce,
+    reviewId,
+  });
+  try {
+    return submit();
+  } finally {
+    reviewedWalletSends.delete(keyring);
+  }
+}
+
 class EvmSubmissionError extends Error {
   readonly failure: Readonly<{
     signedTransactionHash?: string;
@@ -715,6 +813,35 @@ class EvmSubmissionError extends Error {
 type NativeBalanceUpdate =
   | { status: 'updated' | 'skipped' }
   | { error?: unknown; status: 'superseded' };
+
+type CompactPaymentReview = Readonly<{
+  inputs: ReturnType<
+    ReturnType<typeof createOwnedUtxoBlockbookRead>['paymentSuccessors']
+  >;
+  successor?: UtxoCompactOutput;
+}>;
+
+async function localPaymentWalletId(check: () => void) {
+  check();
+  // A phrase restore provisions a fresh vault salt. A normal lock and reopen keeps it.
+  const keys = await chromeStorage
+    .getItem('sysweb3-vault-keys')
+    .catch(() => undefined);
+  check();
+  if (typeof keys?.salt === 'string' && /^[0-9a-f]{32}$/.test(keys.salt))
+    return keys.salt as string;
+}
+
+async function compactSendJournal(check: () => void) {
+  const walletId = await localPaymentWalletId(check);
+  if (walletId)
+    return utxoCompactSuccessorJournal(
+      extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
+      walletId
+    );
+}
+
+class PublicPaymentStatusUnavailable extends Error {}
 
 class MainController {
   // Map of keyrings indexed by slip44
@@ -769,6 +896,7 @@ class MainController {
   private guardianNotificationScan?: Promise<void>;
   private smartOwnerInvalidators?: Set<() => void>;
   private utxoWalletReviewKey?: Promise<CryptoKey>;
+  private compactPaymentReviews?: Map<string, CompactPaymentReview>;
   private activeUtxoReads?: Set<AbortController>;
   private activeUtxoSpends?: Set<{ signal?: AbortSignal; url: string }>;
   private activeSelectedBalanceReads?: Set<AbortController>;
@@ -1014,6 +1142,8 @@ class MainController {
             key.startsWith('sysweb3-vault-') ||
             key.startsWith(EVM_SIGNED_RECORD_PREFIX) ||
             key.startsWith(UTXO_SIGNED_RECORD_PREFIX) ||
+            key.startsWith(NEVM_HISTORY_PREFIX) ||
+            key.startsWith(COMPACT_HISTORY_STORAGE_PREFIX) ||
             key.startsWith('pali-slh-dsa-state:') ||
             key.startsWith('sentry-operator-v1:') ||
             key.startsWith('sentry-settings-v1:') ||
@@ -1127,6 +1257,11 @@ class MainController {
   private readonly UTXO_PRICE_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache for price data
 
   constructor() {
+    guardianWallets.set(this, {
+      capture: () => this.accountMutationContext(),
+      getSeed: (password) => this.getSeed(password),
+      localVaultId: localPaymentWalletId,
+    });
     // Patch fetch to add Pali headers to all RPC requests
     patchFetchWithPaliHeaders();
 
@@ -1191,7 +1326,18 @@ class MainController {
     this.initializeKeyring(initialSlip44);
 
     this.assetsManager = AssetsManager();
-    this.transactionsManager = TransactionsManager();
+    this.transactionsManager = TransactionsManager((signal, check) => {
+      const { accounts, activeAccount, activeNetwork } = store.getState().vault;
+      const account = accounts[activeAccount.type][activeAccount.id];
+      return this.readCompactPayment(
+        account,
+        activeAccount.type,
+        activeNetwork,
+        signal,
+        check,
+        (read) => read.paymentSuccessorAddresses()
+      );
+    });
     this.balancesManager = BalancesManager();
     this.cancellablePromises = new CancellablePromises();
     this.smartAccount = new SmartAccountController({
@@ -1283,8 +1429,6 @@ class MainController {
           saveOptions
         ),
       reviewSettingsEvmFee: (...args) => this.reviewSettingsEvmFee(...args),
-      readSettingsEvmFeeNonce: (id, contractId) =>
-        readSettingsEvmFeeNonce(this, id, contractId),
       sendAndSaveTransaction: (tx, targetAccount, options) =>
         this.sendAndSaveTransaction(tx, targetAccount, options),
     });
@@ -1517,6 +1661,10 @@ class MainController {
     binding: PreparedUtxoReplacement;
     expires: number;
     id: string;
+    payment?: {
+      inputs: CompactPaymentReview['inputs'];
+      pages: readonly string[];
+    };
     predecessor: UtxoRetainedSubmission;
     scope: string;
     signedScope: UtxoSignedScope;
@@ -1663,7 +1811,30 @@ class MainController {
         url: network.url,
       },
     };
-    const binding = await signing.withRead(async (read) => {
+    const { binding, payment } = await signing.withRead(async (read) => {
+      const selected =
+        store.getState().vault.accounts[context.account.type]?.[
+          context.account.id
+        ];
+      const networkName = p2mrPaymentNetwork(context);
+      const pq =
+        context.account.type === KeyringAccountType.HDAccount &&
+        selected?.paymentProfile === 'p2mr-hd-v1' &&
+        (networkName === 'mainnet' || networkName === 'testnet');
+      if (pq) {
+        for (const page of selected.paymentWatchPages ?? [])
+          read.authorizeP2MRWatchPage(page);
+      }
+      const replacement = pq
+        ? walletPaymentReplacement(
+            read,
+            owner.genesisHash,
+            (seed) => signing.keyring.derivePaymentSuccessor(read, seed),
+            () => signing.keyring.discoverPaymentSuccessorOutputs(read),
+            runSentryCrypto,
+            assertWalletReviewCurrent
+          )
+        : undefined;
       const rate = await readUtxoReplacementFee(network.url, read);
       read.assertCurrent();
       const prepared = await buildUtxoReplacement({
@@ -1673,6 +1844,7 @@ class MainController {
         feeRateSatoshisPerVbyte:
           rate === undefined ? undefined : String(utxoFeeRateUnits(rate)),
         ...utxoReplacementReads(scope, read),
+        payment: replacement?.port,
         isOwnedAddress: (address) => address === context.account.address,
         assertCurrent: assertWalletReviewCurrent,
         onFundingProgress,
@@ -1681,7 +1853,13 @@ class MainController {
         PsbtUtils.fromPali(prepared.psbt, network)
       );
       read.assertCurrent();
-      return prepared;
+      return {
+        binding: prepared,
+        payment: replacement && {
+          inputs: replacement.inputs,
+          pages: read.paymentWatchPages(),
+        },
+      };
     }, authority?.signal);
     authority?.assertCurrent();
     assertWalletReviewCurrent();
@@ -1694,6 +1872,7 @@ class MainController {
     this.utxoReplacementReview = {
       id,
       binding,
+      payment,
       predecessor,
       scope: signing.walletReviewScope,
       signedScope: scope,
@@ -1786,13 +1965,17 @@ class MainController {
       ).review;
       await assertPredecessorCurrent();
       const signed = await this.signReviewedSyscoinPsbt(
-        { psbt: binding.psbt, utxoFeeReview: feeReview },
+        {
+          psbt: binding.psbt,
+          utxoFeeReview: feeReview,
+          replacementPayment: review.payment,
+        },
         signing,
         signing.context.account.type === KeyringAccountType.Trezor
           ? {
-              signPSBT: ({ psbt }, read) =>
+              signPSBT: ({ psbt: replacement }, read) =>
                 signTrezorReplacementPsbt({
-                  psbt,
+                  psbt: replacement,
                   scope: review.signedScope,
                   trezor: signing.keyring.trezorSigner,
                   assertCurrent: read.assertCurrent,
@@ -1801,7 +1984,15 @@ class MainController {
             }
           : undefined
       );
-      const { record: bound } = binding.bindSigned(signed);
+      const { record: bound } = await binding.bindSignedVerified(signed);
+      if (binding.paymentSuccessor) {
+        await recordSignedPaymentSuccessor(
+          await compactSendJournal(assertCurrent),
+          binding.paymentSuccessor,
+          bound.txid,
+          assertCurrent
+        );
+      }
       assertCurrent();
       const record = Object.freeze({
         owner: predecessor.owner,
@@ -1826,10 +2017,11 @@ class MainController {
             session: { keyring: signing.keyring, assertCurrent },
             records: this.getRetainedUtxoRecords(),
             signal: review.abort.signal,
-            fetch: submission.trackPost(record, (input, init) => {
+            disposition: submission,
+            fetch: (input, init) => {
               markInvoked();
               return globalThis.fetch(input, init);
-            }),
+            },
           })
         );
       };
@@ -2476,6 +2668,21 @@ class MainController {
     context: EvmSubmissionContext
   ) {
     this.assertWalletReadyForSigning();
+    const approval = reviewedWalletSends.get(keyring);
+    reviewedWalletSends.delete(keyring);
+    const { activeAccount, activeNetwork } = store.getState().vault;
+    if (
+      !approval ||
+      context.operation !== approval.operation ||
+      context.account.type !== activeAccount.type ||
+      context.account.id !== activeAccount.id ||
+      context.walletNonce?.nonce !== approval.nonce.nonce ||
+      context.walletNonce.source !== approval.nonce.source ||
+      context.review?.id !== approval.reviewId ||
+      context.origin ||
+      context.originalHash !== undefined
+    )
+      rejectLegacyEvmSigning(activeNetwork);
     const generation = this.walletSessionGeneration;
     const networkRequest = this.networkRequestGeneration;
     const navigation = getWalletNavigationScope();
@@ -2748,7 +2955,10 @@ class MainController {
     );
     if (!originalHash) throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
     const replacementChain = String(context.network.chainId);
-    const replacementOperation = context.operation;
+    const operation = context.operation;
+    if (operation !== 'speed-up' && operation !== 'cancel')
+      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    const replacementOperation = operation === 'cancel' ? 'cancel' : 'speed-up';
     const retainedIntent =
       context.operation === 'speed-up' &&
       selected.type !== KeyringAccountType.SmartAccount &&
@@ -3271,10 +3481,22 @@ class MainController {
       }
 
       assertCurrentSwitch();
-      const signerResult = await targetKeyring.setSignerNetwork(network);
-      assertCurrentSwitch();
-      if (!signerResult?.success) {
-        throw new Error('Failed to configure the selected network');
+      // The SDK's UTXO setup only checks for an xpub. A pending Syscoin
+      // payment account has none until activation and cannot sign yet.
+      const { activeAccount, accounts } = store.getState().vault;
+      const selected = accounts[activeAccount.type]?.[activeAccount.id];
+      const pendingPayment =
+        activeAccount.type === KeyringAccountType.HDAccount &&
+        selected?.xpub === '' &&
+        isPendingShrincsAccount(selected) &&
+        isP2MRPaymentRegistration(network) &&
+        isAccountCompatibleWithNetwork(selected, activeAccount.type, network);
+      if (!pendingPayment) {
+        const signerResult = await targetKeyring.setSignerNetwork(network);
+        assertCurrentSwitch();
+        if (!signerResult?.success) {
+          throw new Error('Failed to configure the selected network');
+        }
       }
 
       // Ensure the keyring is stored in the map (might have been done earlier, but be sure)
@@ -3352,6 +3574,30 @@ class MainController {
     ));
     let controls: DeviceUnlockControls | undefined;
     const keyring = new KeyringManager(host, {
+      signP2MRPayment: bindP2MRPaymentSigner(runSentryCrypto),
+      ...bindRegtestShrincsPayment(runSentryCrypto, async (network, check) => {
+        const guard = () => {
+          check();
+          const active = store.getState().vault.activeNetwork;
+          if (
+            active.kind !== 'syscoin' ||
+            active.chainId !== 31337 ||
+            active.slip44 !== 1 ||
+            network.kind !== active.kind ||
+            network.chainId !== active.chainId ||
+            network.slip44 !== active.slip44 ||
+            network.url !== active.url
+          )
+            throw new Error('Regtest SHRINCS network changed');
+        };
+        await this.withOwnedUtxoRead(
+          { kind: 'status', url: network.url },
+          guard,
+          (read) => read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS)
+        );
+      }),
+      readPublicShrincsPaymentStatus: (network, check) =>
+        this.readWalletPublicShrincsPaymentStatus(network, check),
       receiveDeviceUnlock: (value) => {
         controls = value;
       },
@@ -3641,68 +3887,151 @@ class MainController {
     authority?: UtxoDappSigningAuthority,
     onFundingProgress?: (completed: number, total: number) => void
   ) {
-    const signing = this.captureUtxoSigningContext(undefined, authority);
-    signing.assertSoftwareSpend([]);
-    const collateral = await this.getProtectedSentryOutpoints();
-    signing.assertCurrent();
-    const owner = this.utxoRecordOwner(
-      store.getState().vault.activeNetwork,
-      signing.context.account
-    );
-    const journal = await this.getRetainedUtxoRecords().fundingExclusions(
-      { keyring: signing.keyring, assertCurrent: signing.assertCurrent },
-      owner
-    );
-    signing.assertCurrent();
-    const excludedOutpoints = unionUtxoExclusions(
-      collateral,
-      journal.outpoints
-    );
-    return signing.withRead(async (read) => {
-      const result = await signing.transactions
-        .getEstimateSysTransactionFee({ ...params, excludedOutpoints }, read)
-        .catch((error) => {
-          read.assertCurrent();
-          if (params.token) throw error;
-          throw classifyUtxoQuoteFundingError(
-            error,
-            journal,
-            params.nativeSweep
-              ? undefined
-              : {
-                  amount: params.amount,
-                  collateral,
-                  quotedNativeValue: read.quotedNativeValue,
-                }
-          );
-        });
-      read.assertCurrent();
-      if (!result?.psbt) return result;
-      const envelope = capturePsbtEnvelope(result.psbt);
-      const { psbt, summary } = await this.verifySyscoinPsbt(
-        envelope,
-        read,
-        onFundingProgress
+    return this.retryPaymentAddress(async () => {
+      await this.prepareSelectedPaymentPages();
+      const signing = this.captureUtxoSigningContext(undefined, authority);
+      signing.assertSoftwareSpend([]);
+      const collateral = await this.getProtectedSentryOutpoints();
+      signing.assertCurrent();
+      const owner = this.utxoRecordOwner(
+        store.getState().vault.activeNetwork,
+        signing.context.account
       );
-      read.assertCurrent();
-      signing.assertSoftwareSpend(summary.inputScripts, psbt.txOutputs);
-      await this.assertNoSentryCollateralInputs(psbt);
-      read.assertCurrent();
-      this.assertOrdinaryUtxoInputsCurrent(psbt, signing.context);
-      // The builder reports a numeric fee derived from the funding snapshot.
-      // Never display or authorize it if authenticated prevouts disagree.
-      assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
-      const utxoFeeReview = await this.attestUtxoWalletReview(
-        signing.walletReviewScope,
-        createUtxoTransactionBinding(
+      const journal = await this.getRetainedUtxoRecords().fundingExclusions(
+        { keyring: signing.keyring, assertCurrent: signing.assertCurrent },
+        owner
+      );
+      signing.assertCurrent();
+      const excludedOutpoints = unionUtxoExclusions(
+        collateral,
+        journal.outpoints
+      );
+      return signing.withRead(async (read) => {
+        const payment = p2mrPaymentNetwork(signing.context);
+        const ordinaryPayment =
+          !authority &&
+          !params.token &&
+          signing.context.account.type === KeyringAccountType.HDAccount &&
+          signing.context.account.xpub.startsWith('p2mrw1:') &&
+          (payment === 'mainnet' || payment === 'testnet');
+        const capture = ordinaryPayment
+          ? capturePaymentSuccessorPreview(
+              SENTRY_NETWORKS[payment].genesisHash,
+              read.assertCurrent
+            )
+          : undefined;
+        const quoteRead = capture
+          ? {
+              ...read,
+              retainPaymentSuccessorPreview:
+                capture.retainPaymentSuccessorPreview,
+            }
+          : read;
+        const result = await signing.transactions
+          .getEstimateSysTransactionFee(
+            { ...params, excludedOutpoints },
+            params.nativeSweep
+              ? completePaymentHistoryForSweep(quoteRead)
+              : quoteRead
+          )
+          .catch((error) => {
+            read.assertCurrent();
+            if (params.token || requiredPaymentWatchRange(error)) throw error;
+            throw classifyUtxoQuoteFundingError(
+              error,
+              journal,
+              params.nativeSweep
+                ? undefined
+                : {
+                    amount: params.amount,
+                    collateral,
+                    quotedNativeValue: read.quotedNativeValue,
+                  }
+            );
+          });
+        read.assertCurrent();
+        if (!result?.psbt) return result;
+        const envelope = capturePsbtEnvelope(result.psbt);
+        const { psbt, summary } = await this.verifySyscoinPsbt(
+          envelope,
+          read,
+          onFundingProgress
+        );
+        read.assertCurrent();
+        signing.assertSoftwareSpend(
+          summary.inputScripts,
+          psbt.txOutputs,
+          read.ownsPaymentScript
+        );
+        await this.assertNoSentryCollateralInputs(psbt);
+        read.assertCurrent();
+        this.assertOrdinaryUtxoInputsCurrent(psbt, signing.context);
+        // The builder reports a numeric fee derived from the funding snapshot.
+        // Never display or authorize it if authenticated prevouts disagree.
+        assertUtxoBuilderFee(result.fee, summary.feeSatoshis);
+        // A manually entered balance stays fixed even if more funds arrive.
+        if (params.isMax && !params.nativeSweep && !params.token) {
+          const { slip44, currency } = store.getState().vault.activeNetwork;
+          const { networks } = getNetworkConfig(slip44, currency);
+          const script = syscoinjs.utils.bitcoinjs.address.toOutputScript(
+            params.receivingAddress,
+            slip44 === 1 ? networks.testnet : networks.mainnet
+          );
+          const [recipient] = psbt.txOutputs;
+          if (
+            psbt.version !== 2 ||
+            !recipient ||
+            !Buffer.from(recipient.script).equals(script) ||
+            !parseUnits(String(params.amount), 8).eq(
+              recipient.value + BigInt(summary.feeSatoshis)
+            )
+          )
+            throw utxoQuoteFeeChanged();
+        }
+        const binding = createUtxoTransactionBinding(
           psbt,
           summary.feeSatoshis,
           read.assertCurrent
-        ).review,
-        envelope
-      );
-      signing.assertWalletReviewCurrent();
-      return { ...result, psbt: envelope, utxoFeeReview };
+        );
+        const utxoFeeReview = await this.attestUtxoWalletReview(
+          signing.walletReviewScope,
+          binding.review,
+          envelope
+        );
+        signing.assertWalletReviewCurrent();
+        let mayUseCompactSignature = false;
+        if (capture) {
+          const successor = capture.forTransaction(
+            syscoinjs.utils.bitcoinjs.Transaction.fromBuffer(
+              psbt.data.globalMap.unsignedTx.toBuffer()
+            )
+          );
+          const outpoints = new Set(binding.outpoints);
+          const inputs = read
+            .paymentSuccessors()
+            .filter((entry) => outpoints.has(entry.txid + ':' + entry.vout));
+          // A payment to a reused address has an origin but no compact grant.
+          const candidates = inputs.filter((input) => !input.origin);
+          mayUseCompactSignature = candidates.length > 0;
+          if (mayUseCompactSignature) {
+            await binding.assertCompactFee(candidates, () =>
+              compactSendJournal(read.assertCurrent)
+            );
+            signing.assertWalletReviewCurrent();
+          }
+          if (inputs.length || successor) {
+            const reviews = (this.compactPaymentReviews ??= new Map());
+            reviews.set(utxoFeeReview.approvalTag, { inputs, successor });
+            if (reviews.size > 64) reviews.delete(reviews.keys().next().value!);
+          }
+        }
+        return {
+          ...result,
+          psbt: envelope,
+          utxoFeeReview,
+          ...(mayUseCompactSignature && { mayUseCompactSignature }),
+        };
+      });
     });
   }
 
@@ -3718,6 +4047,18 @@ class MainController {
 
   public validateWif(wif: string, targetNetwork?: any) {
     return (this.getActiveKeyring() as any).validateWif(wif, targetNetwork);
+  }
+
+  public async previewP2MRPaymentBackup(encoded: string) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const result = encoded.startsWith('sysshrincsdev1:')
+      ? await keyring.previewRegtestShrincsPaymentBackup(encoded)
+      : await keyring.previewP2MRPaymentBackup(encoded);
+    assertCurrent();
+    if (store.getState().vault.activeNetwork !== network)
+      throw new Error('Account import network changed. Please retry.');
+    return { address: result.address };
   }
 
   public getChangeAddress(id: number) {
@@ -3738,26 +4079,193 @@ class MainController {
     );
   }
 
-  private withUtxoAddressRead<T>(
+  private async withUtxoAddressRead<T>(
     id: number,
     operation: (
       keyring: KeyringManager,
       read: ReturnType<typeof createOwnedUtxoBlockbookRead>
     ) => Promise<T>
   ): Promise<T> {
+    await this.prepareSelectedPaymentPages();
     const owner = this.captureUtxoSigningContext();
     if (id !== owner.context.account.id)
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
-    return owner.withRead((read) => operation(owner.keyring, read));
+    return this.retryPaymentAddress(() => {
+      const selected = this.captureUtxoSigningContext();
+      return selected.withRead((read) => operation(selected.keyring, read));
+    });
   }
 
-  private async updateUtxoReceivingAddress(): Promise<string> {
+  private async retryPaymentAddress<T>(
+    operation: () => Promise<T>
+  ): Promise<T> {
+    const { activeAccount, activeNetwork, accounts } = store.getState().vault;
+    const xpub = accounts[activeAccount.type]?.[activeAccount.id]?.xpub;
+    try {
+      return await operation();
+    } catch (error) {
+      const range = requiredPaymentWatchRange(error);
+      const current = store.getState().vault;
+      if (
+        !range ||
+        !xpub?.startsWith('p2mrw1:') ||
+        current.activeNetwork !== activeNetwork ||
+        current.activeAccount.id !== activeAccount.id ||
+        current.activeAccount.type !== activeAccount.type ||
+        current.accounts[activeAccount.type]?.[activeAccount.id]?.xpub !== xpub
+      )
+        throw error;
+      await this.prepareSelectedPaymentPages(range);
+      return operation();
+    }
+  }
+
+  private async prepareSelectedPaymentPages(
+    range?: {
+      changeStart: number;
+      count: number;
+      receiveStart: number;
+    },
+    balance?: PaymentWindowSnapshot,
+    signal?: AbortSignal
+  ) {
+    const vault = store.getState().vault;
+    const selected = vault.activeAccount;
+    const account = vault.accounts[selected.type]?.[selected.id];
+    if (account?.paymentProfile !== 'p2mr-hd-v1') return;
+    const signing = this.captureUtxoSigningContext();
+    const known = new Set([account.xpub, ...(account.paymentWatchPages ?? [])]);
+    const pages = range
+      ? (
+          await signing.keyring.extendP2MRPaymentWatchPages(range)
+        ).paymentWatchPages?.filter((page) => !known.has(page)) ?? []
+      : (
+          await signing.withRead(
+            (read) => signing.keyring.discoverP2MRPaymentAccount(read),
+            signal,
+            balance
+          )
+        ).windows
+          .map((page) => page.descriptor)
+          .filter((page) => !known.has(page));
+    if (!pages.length) return;
+    const generation = this.walletSessionGeneration;
+    const check = () => {
+      signing.assertCurrent();
+      const current = store.getState().vault;
+      if (
+        current.accounts[selected.type]?.[selected.id]?.xpub !== account.xpub ||
+        current.activeAccount.type !== selected.type ||
+        current.activeAccount.id !== selected.id
+      )
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    check();
+    const latest = store.getState().vault.accounts[selected.type][selected.id];
+    const paymentWatchPages = [
+      ...new Set([...(latest.paymentWatchPages ?? []), ...pages]),
+    ];
+    await persistPaymentAccountProfile(
+      { ...latest, paymentWatchPages },
+      selected.type,
+      check,
+      () => this.walletSessionGeneration === generation,
+      true
+    );
+  }
+
+  private async refreshSelectedPaymentProfile() {
+    const { activeNetwork, activeAccount, accounts } = store.getState().vault;
+    const paymentNetwork = p2mrPaymentNetwork(activeNetwork);
+    if (activeNetwork.kind !== INetworkType.Syscoin || !paymentNetwork) return;
+    const account = accounts[activeAccount.type]?.[activeAccount.id];
+    if (!account) return;
+    const migrate =
+      paymentNetwork === 'regtest' &&
+      activeAccount.type === KeyringAccountType.Imported &&
+      !account.paymentProfile &&
+      account.paymentSuite === 'regtest-shrincs' &&
+      account.xpub === account.address;
+    if (!migrate && account.paymentProfile !== 'shrincs-pending') return;
+    const keyring = this.getActiveKeyring();
+    const generation = this.walletSessionGeneration;
+    const request = this.networkRequestGeneration;
+    if (
+      !keyring.isUnlocked() ||
+      !(await this.getP2MRPaymentActive().catch(() => false))
+    )
+      return;
+    const check = () => {
+      this.assertCurrentWalletSession(generation);
+      const vault = store.getState().vault;
+      if (
+        request !== this.networkRequestGeneration ||
+        vault.activeNetwork !== activeNetwork ||
+        vault.activeAccount.id !== account.id ||
+        vault.activeAccount.type !== activeAccount.type ||
+        vault.accounts[activeAccount.type][account.id] !== account
+      )
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    check();
+    let updated: IKeyringAccountState;
+    try {
+      updated = migrate
+        ? await keyring.migrateSingleAddressP2MRPaymentAccount()
+        : await keyring.activateP2MRPaymentAccount();
+    } catch (error) {
+      check();
+      // The SDK verifies the live profile again before deriving a window.
+      // A lost activation signal leaves the account pending for another try.
+      if (error instanceof PublicPaymentStatusUnavailable) return;
+      throw error;
+    }
+    check();
+    await persistPaymentAccountProfile(
+      updated,
+      activeAccount.type,
+      check,
+      () => this.walletSessionGeneration === generation
+    );
+  }
+
+  private updateUtxoReceivingAddress(): Promise<string> {
+    return this.retryPaymentAddress(() => this.issueUtxoReceivingAddress());
+  }
+
+  private async issueUtxoReceivingAddress(): Promise<string> {
+    await this.prepareSelectedPaymentPages();
     const owner = this.captureUtxoSigningContext();
     const { id, type } = owner.context.account;
-    const address = await owner.withRead((read) =>
-      owner.keyring.updateReceivingAddress(read)
-    );
+    const hd = owner.context.account.xpub.startsWith('p2mrw1:');
+    const { address, pages } = await owner.withRead(async (read) => {
+      if (hd) {
+        const selected = p2mrPaymentNetwork(owner.context);
+        if (!selected) throw new Error('Unrecognized payment network.');
+        await read.assertP2MRPaymentActive(
+          p2mrPaymentParameters(selected).genesisHash
+        );
+      }
+      return {
+        address: await owner.keyring.updateReceivingAddress(read),
+        pages: hd ? read.paymentWatchPages() : [],
+      };
+    });
     owner.assertWalletReviewCurrent();
+    if (hd) {
+      const account = store.getState().vault.accounts[type][id];
+      const generation = this.walletSessionGeneration;
+      const paymentWatchPages = [
+        ...new Set([...(account.paymentWatchPages ?? []), ...pages]),
+      ].filter((page) => page !== account.xpub);
+      await persistPaymentAccountProfile(
+        { ...account, address, paymentWatchPages },
+        type,
+        owner.assertWalletReviewCurrent,
+        () => this.walletSessionGeneration === generation
+      );
+      return address;
+    }
     store.dispatch(
       setAccountPropertyByIdAndType({
         id,
@@ -3837,10 +4345,44 @@ class MainController {
   private captureSentryWalletScope(): SentryWalletScope {
     this.assertWalletReadyForSigning();
     const { vault, vaultGlobal } = store.getState();
-    const rootPublicIdentity = vault.accounts.HDAccount?.[0]?.xpub;
+    const root = vault.accounts.HDAccount?.[0];
+    const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity)
       throw new Error('Unlock a seeded wallet to manage Sentry keys');
+    const account =
+      vault.accounts[vault.activeAccount.type]?.[vault.activeAccount.id];
     return {
+      ...(usesP2MRPaymentSigner(
+        vault.activeAccount.type,
+        account,
+        vault.activeNetwork
+      ) && {
+        selectedPaymentAddress: account.address,
+        ...(account.paymentProfile === 'p2mr-hd-v1' && {
+          latestP2MRChangeScript: async () => {
+            const signing = this.captureUtxoSigningContext();
+            if (
+              signing.context.account.id !== account.id ||
+              signing.context.account.xpub !== account.xpub ||
+              signing.context.account.type !== vault.activeAccount.type ||
+              signing.context.account.address !== account.address
+            )
+              throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+            return this.getRetainedUtxoRecords()
+              .addressDiscovery(
+                {
+                  keyring: signing.keyring,
+                  assertCurrent: signing.assertCurrent,
+                },
+                this.utxoRecordOwner(
+                  vault.activeNetwork,
+                  signing.context.account
+                )
+              )
+              .latestP2MRChangeScript();
+          },
+        }),
+      }),
       rootPublicIdentity,
       network: vault.activeNetwork,
       identity: JSON.stringify({
@@ -3863,8 +4405,18 @@ class MainController {
   }) {
     return (await this.getSentryController()).saveSettings(params);
   }
+  public async exportSentryOwner(params: { id: string; password: string }) {
+    return (await this.getSentryController()).exportOwner(params);
+  }
+  public async generateSentryOwner(params: {
+    label: string;
+    password: string;
+  }) {
+    return (await this.getSentryController()).generateOwner(params);
+  }
   public async importSentryKey(params: {
     label: string;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
@@ -3877,11 +4429,27 @@ class MainController {
   }
   public async importSentryKeys(params: {
     entries: Array<{ label: string; secretKey: string }>;
+    ownerMaster?: true;
     password: string;
     role?: SentryAuthorityRole;
     scheme: SentryAuthorityScheme;
   }) {
     return (await this.getSentryController()).importKeys(params);
+  }
+  public async reviewSentryWithdrawal(
+    reservation: import('utils/sentry/collateral').SentryCollateralReservation
+  ) {
+    return (await this.getSentryController()).reviewWithdrawal(reservation);
+  }
+  public async confirmSentryWithdrawal(params: {
+    acknowledgeNodeStops: boolean;
+    id: string;
+    password: string;
+  }) {
+    return (await this.getSentryController()).confirmWithdrawal(params);
+  }
+  public async cancelSentryWithdrawal() {
+    (await this.getSentryController()).cancelWithdrawal();
   }
   public async releaseSentryCollateral(params: {
     acknowledgeNodeStops: boolean;
@@ -3923,6 +4491,9 @@ class MainController {
   }
   public async cancelSentryVoteApproval(id: string) {
     return (await this.getSentryController()).votes.cancel(id);
+  }
+  public async reviewLocalSentryNode(proTxHash: string) {
+    return (await this.getSentryController()).reviewLocalNode(proTxHash);
   }
   public async prepareSentryLink(request: unknown, origin: string) {
     return (await this.getSentryController()).prepareLink(request, origin);
@@ -4046,7 +4617,9 @@ class MainController {
     return this.getActiveKeyring().getActiveAccount();
   }
 
-  public createNewSeed(wordCount = 12) {
+  public createNewSeed(
+    wordCount: number = DEFAULT_GENERATED_PHRASE_WORD_COUNT
+  ) {
     if (!isRecoveryPhraseWordCount(wordCount)) {
       throw new RangeError('Unsupported BIP39 word count');
     }
@@ -4056,6 +4629,7 @@ class MainController {
         'Generated phrase does not match the requested word count'
       );
     }
+    rememberGuardianCreation(this, phrase);
     return phrase;
   }
 
@@ -4188,6 +4762,7 @@ class MainController {
 
   private advanceWalletSession(): void {
     this.walletSessionGeneration += 1;
+    guardianWallets.get(this)?.retire?.();
     this.activeSelectedBalanceReads?.forEach((owner) => owner.abort());
     this.activeFiatReads?.forEach((owner) => owner.abort());
     this.localPasskeyControllers?.forEach((controller) => {
@@ -5200,8 +5775,7 @@ class MainController {
     // through KeyringManager methods for security
     store.dispatch(setLastLogin());
 
-    // Run full Pali update in background (non-blocking)
-    setTimeout(() => {
+    const refreshAfterUnlock = () => {
       if (generation !== this.walletSessionGeneration) return;
       // Fetch fresh fiat prices immediately after successful unlock
       Promise.all([
@@ -5219,7 +5793,7 @@ class MainController {
             )
         ),
       ]);
-    }, 10);
+    };
 
     // Start auto-lock timer if enabled (> 0)
     const { advancedSettings } = store.getState().vaultGlobal;
@@ -5242,11 +5816,21 @@ class MainController {
     }, 2000); // 2 seconds - enough time for all initialization
 
     check();
+    await this.refreshSelectedPaymentProfile();
+    check();
+    // An activation can outlast the timer. Schedule the balance read only
+    // once it can see the newly persisted address.
+    setTimeout(refreshAfterUnlock, 10);
     return true;
   }
 
-  public async createWallet(password: string, phrase: string): Promise<void> {
-    return this.runWalletSetup(false, password, phrase);
+  public async createWallet(
+    password: string,
+    phrase: string,
+    generated = false
+  ): Promise<void> {
+    const origin = takeGuardianCreation(this, phrase, generated);
+    return this.runWalletSetup(false, password, phrase, undefined, origin);
   }
 
   public async beginWalletRecovery(): Promise<string> {
@@ -5340,6 +5924,7 @@ class MainController {
     phrase: string,
     ticket: string
   ): Promise<void> {
+    takeGuardianCreation(this, phrase, false);
     return this.runWalletSetup(true, password, phrase, ticket);
   }
 
@@ -5347,7 +5932,8 @@ class MainController {
     recovery: boolean,
     password: string,
     phrase: string,
-    ticket?: string
+    ticket?: string,
+    origin?: GuardianOrigin
   ): Promise<void> {
     if (this.isCreatingWallet)
       throw new Error('Wallet creation is already in progress');
@@ -5367,7 +5953,8 @@ class MainController {
         ticket,
         walletStateGeneration,
         generation,
-        this.walletRecoveryContext()
+        this.walletRecoveryContext(),
+        origin
       );
     } finally {
       this.isCreatingWallet = false;
@@ -5394,7 +5981,8 @@ class MainController {
 
   private async createWalletExclusive(
     password: string,
-    phrase: string
+    phrase: string,
+    origin?: GuardianOrigin
   ): Promise<void> {
     // Check required crypto before any cleanup for the admitted new setup.
     if (!globalThis.crypto?.subtle || !globalThis.crypto?.getRandomValues) {
@@ -5479,6 +6067,15 @@ class MainController {
       // Use sync=true to ensure save completes before continuing
       await this.saveWalletState('create-wallet', true, true);
       this.assertCurrentWalletSession(creationGeneration, keyring);
+      if (origin) {
+        const check = () =>
+          this.assertCurrentWalletSession(creationGeneration, keyring);
+        await origin(
+          extensionUtxoCompactSuccessorStore(globalThis.indexedDB),
+          await localPaymentWalletId(check),
+          check
+        );
+      }
 
       // Start auto-lock timer if enabled (> 0)
       const { advancedSettings } = store.getState().vaultGlobal;
@@ -5491,9 +6088,14 @@ class MainController {
         }
       }
 
+      // Public HD accounts start pending. Probe only after setup has released
+      // its persistence lock, and leave a newer network to its own refresh.
+      const request = this.networkRequestGeneration;
+      const isCurrent = () =>
+        creationGeneration === this.walletSessionGeneration &&
+        request === this.networkRequestGeneration;
       setTimeout(() => {
-        if (creationGeneration !== this.walletSessionGeneration) return;
-        // Wrap in try-catch to prevent unhandled errors
+        if (!isCurrent()) return;
         Promise.all([
           this.setFiat().catch((error) =>
             console.error(
@@ -5501,12 +6103,18 @@ class MainController {
               error
             )
           ),
-          this.getLatestUpdateForCurrentAccount(false, true).catch((error) =>
-            console.error(
-              '[MainController] Failed to update account after wallet creation:',
-              error
+          this.refreshSelectedPaymentProfile()
+            .then(
+              () =>
+                isCurrent() &&
+                this.getLatestUpdateForCurrentAccount(false, true)
             )
-          ),
+            .catch((error) =>
+              console.error(
+                '[MainController] Failed to update account after wallet creation:',
+                error
+              )
+            ),
         ]);
       }, 10);
     } catch (error) {
@@ -5606,22 +6214,106 @@ class MainController {
     };
   }
 
+  public async restoreLegacySyscoinAccount(
+    label: string | undefined,
+    accountIndex: number
+  ) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    if (
+      network.kind !== INetworkType.Syscoin ||
+      !p2mrPaymentNetwork(network) ||
+      !Number.isSafeInteger(accountIndex) ||
+      accountIndex < 0 ||
+      accountIndex >= 0x80000000
+    )
+      throw new Error('Select a valid Syscoin legacy HD account index');
+    const derived = await keyring.restoreLegacySyscoinAccount(
+      accountIndex,
+      label
+    );
+    assertCurrent();
+    if (
+      !derived.isImported ||
+      !derived.xpub ||
+      !derived.xprv ||
+      !derived.address
+    )
+      throw new Error('Legacy HD account restoration failed');
+    const account = { ...derived, legacySyscoinDerivationIndex: accountIndex };
+    await this.storeCreatedAccount(
+      account,
+      KeyringAccountType.Imported,
+      assertCurrent
+    );
+    void this.getLatestUpdateForCurrentAccount(false, true).catch((error) =>
+      console.warn('[MainController] Legacy account refresh failed:', error)
+    );
+    return account;
+  }
+
+  public async createLegacyEvmAccount(label?: string) {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const { vault, vaultGlobal } = store.getState();
+    const network = vault.activeNetwork;
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(network)
+    )
+      return rejectLegacyEvmSigning(network);
+    const { chainId, url } = network;
+    const check = () => {
+      assertCurrent();
+      const live = store.getState();
+      if (
+        live.vault.activeNetwork !== network ||
+        network.chainId !== chainId ||
+        network.url !== url ||
+        live.vault.isBitcoinBased ||
+        live.vaultGlobal.activeSlip44 !== 60
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    };
+    assertCompleteHDAccountData(vault.accounts.HDAccount);
+    const account = await keyring.addNewAccount(label);
+    check();
+    if (!isLegacyEvmWalletKey(KeyringAccountType.HDAccount, account))
+      throw new Error('Legacy account creation failed');
+    await this.storeCreatedAccount(
+      account,
+      KeyringAccountType.HDAccount,
+      check
+    );
+    this.refreshActiveAccountLightweight('legacy EVM account creation');
+    return account;
+  }
+
   public async createAccount(
     label?: string,
-    accountType: KeyringAccountType = KeyringAccountType.HDAccount
+    accountType: KeyringAccountType = KeyringAccountType.HDAccount,
+    legacySyscoin = false
   ): Promise<IKeyringAccountState> {
+    const network = store.getState().vault.activeNetwork;
+    if (
+      network.kind === INetworkType.Ethereum ||
+      accountType === KeyringAccountType.SmartAccount
+    )
+      rejectLegacyEvmSigning(network);
     const { keyring, assertCurrent } = this.accountMutationContext();
-    if (accountType === KeyringAccountType.SmartAccount) {
-      return this.createSmartAccountRecord({ label });
-    }
 
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
-    const newAccount = await keyring.addNewAccount(label);
+    const newAccount = legacySyscoin
+      ? await keyring.addNewAccount(label, { legacySyscoin: true })
+      : await keyring.addNewAccount(label);
     assertCurrent();
     assertCompleteHDAccountData(store.getState().vault.accounts.HDAccount);
 
     // Validate account creation was successful before storing in Redux
-    if (!newAccount.address || !newAccount.xpub) {
+    if (
+      !isPendingShrincsAccount(newAccount) &&
+      (!newAccount.address || !newAccount.xpub)
+    ) {
       console.error(
         '[MainController] Account creation returned invalid data:',
         {
@@ -5644,7 +6336,10 @@ class MainController {
     // Double-check the account was stored correctly
     const { accounts } = store.getState().vault;
     const storedAccount = accounts.HDAccount[newAccount.id];
-    if (!storedAccount?.xpub) {
+    if (
+      !storedAccount?.xpub &&
+      !(storedAccount && isPendingShrincsAccount(storedAccount))
+    ) {
       console.error(
         '[MainController] WARNING: Account stored without xpub, attempting repair...'
       );
@@ -5667,96 +6362,9 @@ class MainController {
     return newAccount;
   }
 
-  public async createSmartAccount(params?: { label?: string }) {
-    if (params && ('address' in params || 'metadata' in params))
-      throw new Error(
-        'Smart account creation does not accept an address or metadata'
-      );
-    return this.createSmartAccountRecord({ label: params?.label });
-  }
-
-  private async createSmartAccountRecord(params: {
-    label?: string;
-  }): Promise<IKeyringAccountState> {
-    const { keyring, assertCurrent: assertWallet } =
-      this.accountMutationContext();
-    const networkRequest = this.networkRequestGeneration;
-    const assertWalletCurrent = () => {
-      assertWallet();
-      if (
-        !keyring.isUnlocked() ||
-        this.isNetworkSwitching ||
-        this.isAccountSwitching ||
-        this.networkRequestGeneration !== networkRequest
-      )
-        throw new Error(WALLET_SESSION_CHANGED_ERROR);
-    };
-    const bootstrap =
-      this.smartAccount.captureSmartAccountBootstrap(assertWalletCurrent);
-    const { assertCurrent } = bootstrap;
-    const chainId = store.getState().vault.activeNetwork.chainId;
-    assertCurrent();
-    const account = await keyring.createSmartAccount({
-      deriveAccount: bootstrap.deriveAccount,
-      label: params.label,
-    });
-    assertCurrent();
-    requireSmartAccountAddressIdentity(account, chainId);
-
-    await this.storeCreatedAccount(
-      account,
-      KeyringAccountType.SmartAccount,
-      assertCurrent
-    );
-
-    setTimeout(() => {
-      this.refreshActiveAccountLightweight('smart account creation');
-      store.dispatch(setIsPollingUpdate(false));
-      store.dispatch(setPostNetworkSwitchLoading(false));
-    }, 10);
-
-    return account;
-  }
-
-  public async prepareSmartAccount(params: {
-    accountIndex?: number;
-    authenticator: PaliSmartAccountAuthenticatorSetup;
-    label?: string;
-  }): Promise<{
-    address: string;
-    deploymentActionHash?: string;
-    deploymentExecution?: {
-      data: string;
-      deadline: number;
-      nonce: string;
-      target: string;
-      value: string;
-    };
-    deploymentExecutions?: Array<{
-      data: string;
-      deadline: number;
-      nonce: string;
-      target: string;
-      value: string;
-    }>;
-    factoryAddress: string;
-    metadata: ISmartAccountMetadata;
-  }> {
-    this.assertWalletReadyForSigning();
-    return this.smartAccount.prepareSmartAccount(params);
-  }
-
-  public async registerSmartAccountOnChain(
-    params: { accountId: number; expectedContext?: IEvmTransactionContext },
-    authority: SmartAccountControllerAuthority
-  ) {
-    this.assertWalletReadyForSigning();
-    if (authority?.kind !== 'document' || !authority.signal)
-      throw new Error('Owned document authority is required');
-    assertSynchronousEvmFeeGuard(authority.assertCurrent);
-    if (authority.signal.aborted)
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    return this.smartAccount.registerSmartAccountOnChain(params, authority);
+  public createSmartAccount(params?: { label?: string }): Promise<void>;
+  public async createSmartAccount() {
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async hydrateSmartAccount(
@@ -5814,9 +6422,8 @@ class MainController {
     return this.smartAccount.getSmartAccountInfrastructureStatus(forceRefresh);
   }
 
-  public deploySmartAccountInfrastructure(params?: { feeReviewId?: string }) {
-    this.assertWalletReadyForSigning();
-    return this.smartAccount.deploySmartAccountInfrastructure(params);
+  public deploySmartAccountInfrastructure() {
+    rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async prepareSmartAccountExecution(params: {
@@ -6018,35 +6625,11 @@ class MainController {
     );
   }
 
-  public async submitSmartAccountExecution(
-    params: SmartAccountSubmitParams,
-    authority: SmartAccountControllerAuthority
-  ) {
-    this.assertWalletReadyForSigning();
-    if (authority?.kind !== 'document' || !authority.signal)
-      throw new Error('Owned document authority is required');
-    const generation = this.walletSessionGeneration;
-    const assertCurrent = () => {
-      this.assertWalletReadyForSigning();
-      this.assertCurrentWalletSession(generation);
-      assertSynchronousEvmFeeGuard(authority.assertCurrent);
-      if (authority.signal.aborted)
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    assertCurrent();
-    return this.smartAccount.submitSmartAccountExecution(
-      params,
-      assertCurrent,
-      authority.confirmFee
-        ? async (review) => {
-            assertCurrent();
-            const id = await authority.confirmFee!(review);
-            assertCurrent();
-            return id;
-          }
-        : undefined,
-      authority.allowInlinePayerBudget === true
-    );
+  public submitSmartAccountExecution(
+    ...legacyRequest: unknown[]
+  ): Promise<never>;
+  public async submitSmartAccountExecution(): Promise<never> {
+    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async prepareSmartAccountGuardianRegistration(params: {
@@ -6280,6 +6863,7 @@ class MainController {
         // session state; avoid full vault serialization on this hot path.
         store.dispatch(setIsSwitchingAccount(false));
         ownsSwitchingAccount = false;
+        await this.refreshSelectedPaymentProfile();
 
         // Defer heavy operations to prevent blocking the UI
         if (sync) {
@@ -6432,6 +7016,7 @@ class MainController {
     syncUpdates = false,
     expectedRegistration?: string
   ): Promise<{ chainId: string; networkVersion: number }> {
+    assertSupportedSyscoinNetwork(network);
     if (this.isRemovingNetwork) {
       throw new Error(NETWORK_SWITCH_REMOVAL_ERROR);
     }
@@ -7013,6 +7598,7 @@ class MainController {
   }
 
   public async addCustomRpc(network: INetwork): Promise<INetwork> {
+    assertSupportedSyscoinNetwork(network);
     const generation = this.walletStateGeneration;
     if (this.isRemovingNetwork) {
       throw new Error(NETWORK_REMOVAL_IN_PROGRESS_ERROR);
@@ -7131,6 +7717,7 @@ class MainController {
     ) {
       throw new Error(NETWORK_REGISTRATION_CHANGED);
     }
+    assertSupportedSyscoinNetwork(network);
     const release = this.holdNetworkRegistration(network, 'edit');
     try {
       return await this.persistCustomRpc(network, true);
@@ -7298,7 +7885,11 @@ class MainController {
         );
     }
     let importedRecovery;
-    if (accountType === KeyringAccountType.Imported && target?.xprv) {
+    if (
+      accountType === KeyringAccountType.Imported &&
+      target?.xprv &&
+      target.legacySyscoinDerivationIndex === undefined
+    ) {
       const profileId =
         await this.getActiveKeyring().getPrivateRecordProfileId();
       assertCurrent();
@@ -7605,6 +8196,153 @@ class MainController {
     return importedAccount;
   }
 
+  public async getShrincsOwnerAndPaymentActive() {
+    const { assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    if (
+      network.kind !== INetworkType.Syscoin ||
+      !['mainnet', 'testnet'].includes(p2mrPaymentNetwork(network) ?? '')
+    )
+      return false;
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      assertCurrent,
+      (read) => read.getShrincsOwnerAndPaymentActive(network.chainId)
+    );
+  }
+
+  private readWalletPublicShrincsPaymentStatus(
+    network: Pick<INetwork, 'kind' | 'url' | 'chainId' | 'slip44'>,
+    check: () => void
+  ) {
+    const active = store.getState().vault.activeNetwork;
+    check();
+    const genesisHash = scopedPublicShrincsGenesis(network, active);
+    const guard = () => {
+      check();
+      if (store.getState().vault.activeNetwork !== active)
+        throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    };
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      guard,
+      async (read) => {
+        const status = await read
+          .getPublicShrincsPaymentStatus(genesisHash)
+          .catch(() => undefined);
+        guard();
+        if (!status)
+          throw new PublicPaymentStatusUnavailable(
+            'SHRINCS payment release capability is unavailable'
+          );
+        return status;
+      }
+    );
+  }
+
+  public async getP2MRPaymentActive(address?: string) {
+    const { assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    if (network.kind !== INetworkType.Syscoin || !p2mrPaymentNetwork(network))
+      return false;
+    if (
+      address !== undefined &&
+      (p2mrAddressChain(address, network.chainId) !== network.chainId ||
+        network.kind !== INetworkType.Syscoin ||
+        network.slip44 !== (network.chainId === 57 ? 57 : 1))
+    )
+      return false;
+    const guard = () => {
+      assertCurrent();
+      if (store.getState().vault.activeNetwork !== network)
+        throw new Error('Account creation network changed. Please retry.');
+    };
+    return this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      guard,
+      (read) =>
+        read.getP2MRPaymentActive(
+          p2mrPaymentNetwork(network) === 'regtest'
+            ? REGTEST_SHRINCS_GENESIS
+            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
+        )
+    );
+  }
+
+  public async createP2MRPaymentAccount(label?: string, fresh = false) {
+    if (fresh !== false)
+      throw new Error(
+        'Standalone payment key creation is no longer supported.'
+      );
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const network = store.getState().vault.activeNetwork;
+    const checkImportContext = () => {
+      assertCurrent();
+      const current = store.getState().vault.activeNetwork;
+      if (
+        current.kind !== network.kind ||
+        current.slip44 !== network.slip44 ||
+        current.chainId !== network.chainId ||
+        current.url !== network.url
+      )
+        throw new Error('Account creation network changed. Please retry.');
+    };
+    await this.withOwnedUtxoRead(
+      { kind: 'status', url: network.url },
+      checkImportContext,
+      (read) =>
+        read.assertP2MRPaymentActive(
+          p2mrPaymentNetwork(network) === 'regtest'
+            ? REGTEST_SHRINCS_GENESIS
+            : SENTRY_NETWORKS[getSentryNetwork(network)].genesisHash
+        )
+    );
+    const persist = async (
+      backup: string,
+      expected?: string,
+      paymentDerivationIndex?: number
+    ) => {
+      checkImportContext();
+      if (expected) {
+        const preview = await keyring.previewRegtestShrincsPaymentBackup(
+          backup
+        );
+        if (preview.publicKey !== expected)
+          throw Error('Fresh payment key mismatch.');
+        checkImportContext();
+      }
+      const imported = await importAccountWithRecovery(
+        keyring,
+        {
+          secret: backup,
+          label,
+          network: { kind: network.kind, slip44: network.slip44 },
+        },
+        checkImportContext
+      );
+      checkImportContext();
+      const account =
+        paymentDerivationIndex === undefined
+          ? imported.account
+          : { ...imported.account, paymentDerivationIndex };
+      await this.storeCreatedAccount(
+        account,
+        KeyringAccountType.Imported,
+        checkImportContext,
+        imported.recovery
+      );
+      return account;
+    };
+    const generated =
+      p2mrPaymentNetwork(network) === 'regtest'
+        ? await keyring.generateRegtestShrincsPaymentBackup()
+        : await keyring.generateP2MRPaymentBackup();
+    return persist(
+      generated.backup,
+      undefined,
+      generated.paymentDerivationIndex
+    );
+  }
   public validateWatchOnlyIdentifier(identifier: unknown): boolean {
     return isPublicWatchOnlyIdentifier(identifier);
   }
@@ -7861,353 +8599,23 @@ class MainController {
     return this.recordEvmReplacement(oldTxHash, chainID, newTxValue, false);
   }
 
-  public async speedUpEvmTransaction(
+  public speedUpEvmTransaction(
     txHash: string,
     isLegacy: boolean,
     chainId: number,
     signerAddress: string | undefined,
     options: EvmReplacementFeeApproval & { walletScope: IWalletNavigationScope }
-  ) {
+  ): ReturnType<
+    KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
+  >;
+  public async speedUpEvmTransaction(): ReturnType<
+    KeyringManager['ethereumTransaction']['sendTransactionWithEditedFee']
+  > {
     this.assertWalletReadyForSigning();
-    const { vault } = store.getState();
-    const accountInfo = { ...vault.activeAccount };
-    const account = { ...vault.accounts[accountInfo.type]?.[accountInfo.id] };
-    const network = { ...vault.activeNetwork };
-    const generation = this.walletSessionGeneration;
-    const networkRequest = this.networkRequestGeneration;
-    const { account: accountScope, network: networkScope } =
-      getWalletNavigationScope();
-    const isSmartAccount = accountInfo.type === KeyringAccountType.SmartAccount;
-    const contextError = (message = EVM_TRANSACTION_CONTEXT_CHANGED) =>
-      Object.assign(new Error(message), { transactionNotBroadcast: true });
-    if (
-      typeof txHash !== 'string' ||
-      !/^0x[0-9a-f]{64}$/i.test(txHash) ||
-      options?.walletScope?.account !== accountScope ||
-      options.walletScope.network !== networkScope
-    )
-      throw contextError();
-    const { approvedMaximumFee, previewOnly } = options;
-    if (
-      previewOnly !== true &&
-      (typeof approvedMaximumFee !== 'string' ||
-        !/^(0|[1-9][0-9]{0,77})$/.test(approvedMaximumFee))
-    )
-      throw contextError('Replacement fee approval required');
-    const feeApproval: EvmReplacementFeeApproval =
-      previewOnly === true
-        ? { previewOnly: true }
-        : { approvedMaximumFee: approvedMaximumFee! };
-    const findOriginal = (currentVault = vault) =>
-      currentVault.accountTransactions[accountInfo.type]?.[
-        accountInfo.id
-      ]?.ethereum?.[chainId]?.find(
-        (tx: any) => tx.hash?.toLowerCase() === txHash.toLowerCase()
-      ) as any;
-    if (
-      vault.isBitcoinBased ||
-      this.isResettingWallet ||
-      network.kind !== INetworkType.Ethereum ||
-      network.chainId !== chainId ||
-      !isAccountCompatibleWithNetwork(account, accountInfo.type, network)
-    )
-      throw contextError();
-    const keyring = this.getActiveKeyring();
-    const transactionController = keyring.ethereumTransaction;
-    const provider = transactionController.web3Provider;
-    const assertOwner = () => {
-      this.assertWalletReadyForSigning();
-      const currentScope = getWalletNavigationScope();
-      if (
-        this.isResettingWallet ||
-        this.walletSessionGeneration !== generation ||
-        this.networkRequestGeneration !== networkRequest ||
-        currentScope.account !== accountScope ||
-        currentScope.network !== networkScope ||
-        this.getActiveKeyring() !== keyring ||
-        keyring.ethereumTransaction !== transactionController ||
-        transactionController.web3Provider !== provider
-      )
-        throw contextError();
-    };
-    const retainedIntent = await (async () => {
-      if (
-        !supportsRetainedSpeedUpIntent(transactionController) ||
-        (findOriginal() && !this.retainedEvmRecords)
-      )
-        return undefined;
-      const session = { keyring, assertCurrent: assertOwner };
-      if (isSmartAccount)
-        return (
-          await this.getRetainedEvmRecords().readSmartAccountSpeedUpIntent(
-            session,
-            String(chainId),
-            account.address,
-            txHash.toLowerCase()
-          )
-        )?.original;
-      const saved = await this.getRetainedEvmRecords().readEoaSpeedUpIntent(
-        session,
-        String(chainId),
-        account.address,
-        txHash.toLowerCase()
-      );
-      return saved?.original.signer.id === accountInfo.id &&
-        saved.original.signer.type === accountInfo.type
-        ? saved.original
-        : undefined;
-    })();
-    assertOwner();
-    const retainedTx =
-      retainedIntent && Transaction.from(retainedIntent.unsignedTransaction);
-    const localOriginal = retainedTx && {
-      ...retainedIntent,
-      to: retainedTx.to,
-      value: retainedTx.value.toString(),
-      input: retainedTx.data,
-      ...(isSmartAccount && { smartAccountExecutionFrom: account.address }),
-    };
-    const original = findOriginal(store.getState().vault) ?? localOriginal;
-    const sender = original?.from?.toLowerCase();
-    const nonce = getEoaNonceFromHistoryTransaction(
-      { ...original, smartAccountExecutionFrom: undefined },
-      sender || ''
-    );
-    const isPendingOriginal = (tx: any) =>
-      tx &&
-      !tx.isReplaced &&
-      tx.status !== 'replaced' &&
-      !isTransactionInBlock(tx) &&
-      (isSmartAccount
-        ? tx.smartAccountExecutionFrom?.toLowerCase() ===
-          account.address?.toLowerCase()
-        : !tx.smartAccountExecutionFrom &&
-          tx.from?.toLowerCase() === account.address?.toLowerCase()) &&
-      (tx.chainId === undefined || Number(tx.chainId) === chainId);
-    if (
-      !sender ||
-      nonce === undefined ||
-      !isPendingOriginal(original) ||
-      (signerAddress && signerAddress.toLowerCase() !== sender)
-    )
-      throw contextError();
-
-    let targetAccount: { id: number; type: KeyringAccountType } | undefined;
-    if (isSmartAccount) {
-      for (const [type, accounts] of Object.entries(vault.accounts)) {
-        if (type === KeyringAccountType.SmartAccount) continue;
-        const found = Object.entries(accounts).find(
-          ([, value]) =>
-            value.address?.toLowerCase() === sender &&
-            isAccountCompatibleWithNetwork(
-              value,
-              type as KeyringAccountType,
-              network
-            ) &&
-            (type === KeyringAccountType.Ledger ||
-              type === KeyringAccountType.Trezor ||
-              Boolean(value.xprv))
-        );
-        if (found) {
-          targetAccount = {
-            id: Number(found[0]),
-            type: type as KeyringAccountType,
-          };
-          break;
-        }
-      }
-      if (
-        !targetAccount ||
-        (retainedIntent &&
-          (retainedIntent.signer.id !== targetAccount.id ||
-            retainedIntent.signer.type !== targetAccount.type))
-      )
-        throw contextError('Original gas payer unavailable locally');
-    }
-    const payerRef = targetAccount ?? accountInfo;
-
-    const assertCurrentContext = () => {
-      assertOwner();
-      const current = store.getState();
-      const currentAccount =
-        current.vault.accounts[accountInfo.type]?.[accountInfo.id];
-      const payer = current.vault.accounts[payerRef.type]?.[payerRef.id];
-      const tracked = findOriginal(current.vault) ?? localOriginal;
-      if (
-        current.vault.isBitcoinBased ||
-        !isAccountCompatibleWithNetwork(
-          currentAccount,
-          accountInfo.type,
-          network
-        ) ||
-        payer?.address?.toLowerCase() !== sender ||
-        !isAccountCompatibleWithNetwork(payer, payerRef.type, network) ||
-        !isPendingOriginal(tracked) ||
-        tracked.from?.toLowerCase() !== sender ||
-        Number(tracked.nonce) !== nonce
-      )
-        throw contextError();
-    };
-    let checkedOriginal:
-      | { data: string; from: string; to: string | null; value: bigint }
-      | undefined;
-    const validateOriginal = (transaction: any) => {
-      assertCurrentContext();
-      if (
-        isTransactionInBlock(transaction) ||
-        transaction.hash?.toLowerCase() !== txHash.toLowerCase() ||
-        getEoaNonceFromHistoryTransaction(transaction, sender) !== nonce ||
-        (transaction.chainId !== undefined &&
-          Number(transaction.chainId) !== chainId) ||
-        (original.to !== undefined &&
-          transaction.to?.toLowerCase() !== original.to?.toLowerCase()) ||
-        (original.value !== undefined &&
-          BigInt(String(transaction.value)) !==
-            BigInt(String(original.value))) ||
-        ((original.input !== undefined || original.data !== undefined) &&
-          (transaction.data || '0x').toLowerCase() !==
-            (original.input ?? original.data).toLowerCase())
-      )
-        throw contextError();
-      if (previewOnly)
-        checkedOriginal = {
-          from: sender,
-          to: transaction.to ?? null,
-          value: BigInt(String(transaction.value)),
-          data: transaction.data ?? '0x',
-        };
-    };
-    let broadcastStarted = false;
-    try {
-      assertCurrentContext();
-      if (retainedIntent)
-        await withEvmReadPhase(
-          provider,
-          assertCurrentContext,
-          async (phase) => {
-            const latest = await phase.send('eth_getTransactionCount', [
-              sender,
-              'latest',
-            ]);
-            assertCurrentContext();
-            if (readEvmRpcQuantity(latest) > BigInt(nonce))
-              throw contextError('Original transaction nonce was already used');
-          }
-        );
-      // History hints only avoid journal reads for ordinary sends. The shared
-      // journal is the authority for the signed cancellation and its lineage.
-      const retainedCancellation =
-        original.isCancel === true ||
-        (typeof original.to === 'string' &&
-          original.to.toLowerCase() === sender)
-          ? await this.getRetainedEvmRecords().readPendingCancellation(
-              { keyring, assertCurrent: assertCurrentContext },
-              {
-                chainId: String(chainId),
-                from: sender,
-                nonce,
-                originalHash: txHash.toLowerCase(),
-              }
-            )
-          : null;
-      assertCurrentContext();
-      const result = await transactionController.sendTransactionWithEditedFee(
-        txHash,
-        isLegacy,
-        {
-          ...feeApproval,
-          ...(retainedIntent ? { retainedIntent } : {}),
-          ...(retainedCancellation ? { retainedCancellation } : {}),
-          targetAccount,
-          assertCurrentContext,
-          validateOriginal,
-          beforeBroadcast: () => {
-            assertCurrentContext();
-            broadcastStarted = true;
-          },
-        }
-      );
-      if (previewOnly && !result.error && result.maximumFee !== undefined) {
-        const original = checkedOriginal;
-        if (!original) throw contextError();
-        if (!isEvmEmptySelfCall(original)) {
-          const total = original.value + BigInt(result.maximumFee);
-          const snapshot =
-            await this.getRetainedEvmRecords().captureAutoNonceSnapshot(
-              { keyring, assertCurrent: assertCurrentContext },
-              String(chainId),
-              sender
-            );
-          const affordable = await withEvmReadPhase(
-            provider,
-            assertCurrentContext,
-            async (phase) => {
-              const block = await readNativeEvmReviewBlock(
-                phase,
-                assertCurrentContext
-              );
-              const tag = `0x${BigInt(block.number).toString(16)}`;
-              const [latest, pending, canonicalBalance, pendingBalance] =
-                await Promise.all([
-                  phase.send('eth_getTransactionCount', [sender, tag]),
-                  phase.send('eth_getTransactionCount', [sender, 'pending']),
-                  phase.send('eth_getBalance', [sender, tag]),
-                  phase.send('eth_getBalance', [sender, 'pending']),
-                ]);
-              const available = await availableEvmReplacementBalance(
-                snapshot,
-                String(chainId),
-                sender,
-                Number(readEvmRpcQuantity(latest)),
-                Number(readEvmRpcQuantity(pending)),
-                nonce,
-                total,
-                {
-                  canonical: readEvmRpcQuantity(canonicalBalance),
-                  pending: readEvmRpcQuantity(pendingBalance),
-                },
-                assertCurrentContext
-              );
-              return total <= available;
-            }
-          );
-          assertCurrentContext();
-          if (!affordable)
-            return {
-              isSpeedUp: false,
-              error: true,
-              code: 'INSUFFICIENT_BALANCE',
-              transactionNotBroadcast: true,
-            };
-        }
-      }
-      if (retainedIntent && result.isSpeedUp && result.transaction?.hash) {
-        try {
-          await this.getRetainedEvmRecords().updatePhase(
-            { keyring, assertCurrent: assertOwner },
-            String(chainId),
-            sender,
-            result.transaction.hash.toLowerCase(),
-            'submitted'
-          );
-        } catch (error) {
-          // The provider acknowledged the replacement. Let the normal history
-          // path retain that result even if the journal update could not finish.
-          console.error(
-            'Replacement acknowledgement could not be stored',
-            error
-          );
-        }
-      }
-      return result;
-    } catch (error) {
-      throw Object.assign(error, {
-        transactionNotBroadcast: !broadcastStarted,
-      });
-    }
+    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
-  public async cancelEvmTransaction(
+  public cancelEvmTransaction(
     txHash: string,
     isLegacy: boolean | undefined,
     fallbackNonce: number | undefined,
@@ -8217,267 +8625,12 @@ class MainController {
       walletScope: IWalletNavigationScope;
     },
     options: EvmReplacementFeeApproval
-  ) {
+  ): ReturnType<KeyringManager['ethereumTransaction']['cancelSentTransaction']>;
+  public async cancelEvmTransaction(): ReturnType<
+    KeyringManager['ethereumTransaction']['cancelSentTransaction']
+  > {
     this.assertWalletReadyForSigning();
-    const vault = store.getState().vault;
-    const { accounts, activeNetwork, isBitcoinBased } = vault;
-    const activeAccount = { ...vault.activeAccount };
-    const account = accounts[activeAccount.type]?.[activeAccount.id];
-    const scope = getWalletNavigationScope();
-    if (
-      isBitcoinBased ||
-      !expectedContext ||
-      activeNetwork.kind !== INetworkType.Ethereum ||
-      expectedContext.chainId !== activeNetwork.chainId ||
-      expectedContext.walletScope?.account !== scope.account ||
-      expectedContext.walletScope?.network !== scope.network ||
-      typeof txHash !== 'string' ||
-      !/^0x[0-9a-f]{64}$/i.test(txHash) ||
-      typeof fallbackNonce !== 'number' ||
-      !Number.isSafeInteger(fallbackNonce) ||
-      fallbackNonce < 0 ||
-      typeof signerAddress !== 'string' ||
-      !/^0x[0-9a-f]{40}$/i.test(signerAddress) ||
-      !isAccountCompatibleWithNetwork(
-        account,
-        activeAccount.type,
-        activeNetwork
-      )
-    )
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    const normalizedSignerAddress = signerAddress.toLowerCase();
-    const canUseSignerOverride =
-      activeAccount.type === KeyringAccountType.SmartAccount;
-    if (
-      !canUseSignerOverride &&
-      normalizedSignerAddress &&
-      accounts[activeAccount.type]?.[
-        activeAccount.id
-      ]?.address?.toLowerCase() !== normalizedSignerAddress
-    )
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-
-    let targetAccount: { id: number; type: KeyringAccountType } | undefined;
-    if (canUseSignerOverride && normalizedSignerAddress) {
-      for (const accountType of Object.keys(accounts) as KeyringAccountType[]) {
-        if (accountType === KeyringAccountType.SmartAccount) {
-          continue;
-        }
-
-        const accountsById = accounts[accountType];
-        for (const [accountId, candidateAccount] of Object.entries(
-          accountsById
-        )) {
-          if (
-            candidateAccount?.address?.toLowerCase() ===
-              normalizedSignerAddress &&
-            isAccountCompatibleWithNetwork(
-              candidateAccount,
-              accountType,
-              activeNetwork
-            )
-          ) {
-            targetAccount = {
-              id: Number(accountId),
-              type: accountType,
-            };
-            break;
-          }
-        }
-
-        if (targetAccount) {
-          break;
-        }
-      }
-    }
-
-    if (
-      !targetAccount &&
-      activeAccount.type === KeyringAccountType.SmartAccount
-    ) {
-      throw new Error(
-        `Unable to find local signer ${signerAddress} for transaction cancellation`
-      );
-    }
-
-    const chainId = expectedContext.chainId;
-    const normalizedHash = txHash.toLowerCase();
-    const history = (currentVault = store.getState().vault) =>
-      currentVault.accountTransactions?.[activeAccount.type]?.[activeAccount.id]
-        ?.ethereum?.[chainId] || [];
-    const findOriginal = (currentVault = store.getState().vault) =>
-      history(currentVault).find(
-        (tx: any) => tx.hash?.toLowerCase() === normalizedHash
-      ) as any;
-    const outerNonce = (tx: any) =>
-      getEoaNonceFromHistoryTransaction(
-        { ...tx, smartAccountExecutionFrom: undefined },
-        normalizedSignerAddress
-      );
-    const isPendingOriginal = (
-      tx: any,
-      currentVault = store.getState().vault
-    ) =>
-      Boolean(
-        tx &&
-          tx.hash?.toLowerCase() === normalizedHash &&
-          tx.from?.toLowerCase() === normalizedSignerAddress &&
-          outerNonce(tx) === fallbackNonce &&
-          (tx.chainId === undefined || Number(tx.chainId) === chainId) &&
-          (canUseSignerOverride
-            ? tx.smartAccountExecutionFrom?.toLowerCase() ===
-              account.address.toLowerCase()
-            : !tx.smartAccountExecutionFrom) &&
-          getEvmSettlementStatus(
-            tx,
-            chainId,
-            buildEvmMinedNonceIndex(history(currentVault), chainId)
-          ) === 'pending'
-      );
-    if (!isPendingOriginal(findOriginal()))
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-
-    // An explorer nonce alone cannot authorize the SDK's missing-RPC fallback.
-    // Require a cached signed envelope whose hash commits to this exact nonce.
-    const readSignedSubmission = (tx: any): Transaction | null => {
-      try {
-        const quantity = (value: any) =>
-          value && typeof value === 'object'
-            ? value._hex ?? value.hex ?? value.toString()
-            : value;
-        const type =
-          tx.type === null || tx.type === undefined
-            ? undefined
-            : Number(tx.type);
-        const signed = Transaction.from(
-          typeof tx.raw === 'string'
-            ? tx.raw
-            : {
-                type,
-                chainId: tx.chainId,
-                nonce: outerNonce(tx),
-                to: tx.to,
-                value: quantity(tx.value),
-                data: tx.input ?? tx.data ?? '0x',
-                gasLimit: quantity(tx.gasLimit ?? tx.gas),
-                ...(type === 0 || type === 1
-                  ? { gasPrice: quantity(tx.gasPrice) }
-                  : {
-                      maxFeePerGas: quantity(tx.maxFeePerGas),
-                      maxPriorityFeePerGas: quantity(tx.maxPriorityFeePerGas),
-                    }),
-                ...(type === 1 || type === 2
-                  ? { accessList: tx.accessList ?? [] }
-                  : {}),
-                signature: tx.signature ?? { r: tx.r, s: tx.s, v: tx.v },
-              }
-        );
-        return (signed.type === 0 || signed.type === 1 || signed.type === 2) &&
-          signed.signature !== null &&
-          signed.hash === normalizedHash &&
-          signed.from?.toLowerCase() === normalizedSignerAddress &&
-          signed.chainId === BigInt(chainId) &&
-          signed.nonce === fallbackNonce
-          ? signed
-          : null;
-      } catch {
-        return null;
-      }
-    };
-    const keyring = this.getActiveKeyring();
-    const transactionController = keyring.ethereumTransaction;
-    const provider = transactionController.web3Provider;
-    const generation = this.walletSessionGeneration;
-    const networkRequest = this.networkRequestGeneration;
-    const approvedMaximumFee = options?.approvedMaximumFee;
-    const previewOnly = options?.previewOnly === true;
-    let usingFallback = false;
-    const assertCurrentContext = () => {
-      this.assertWalletReadyForSigning();
-      const currentScope = getWalletNavigationScope();
-      const currentVault = store.getState().vault;
-      const currentOriginal = findOriginal(currentVault);
-      const payerRef = targetAccount ?? activeAccount;
-      const payer = currentVault.accounts[payerRef.type]?.[payerRef.id];
-      if (
-        this.walletSessionGeneration !== generation ||
-        this.networkRequestGeneration !== networkRequest ||
-        currentScope.account !== scope.account ||
-        currentScope.network !== scope.network ||
-        this.getActiveKeyring() !== keyring ||
-        keyring.ethereumTransaction !== transactionController ||
-        transactionController.web3Provider !== provider ||
-        payer?.address?.toLowerCase() !== normalizedSignerAddress ||
-        !isAccountCompatibleWithNetwork(payer, payerRef.type, activeNetwork) ||
-        !isPendingOriginal(currentOriginal, currentVault) ||
-        (usingFallback && !readSignedSubmission(currentOriginal))
-      )
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    const validateOriginal = (transaction: any | null) => {
-      assertCurrentContext();
-      if (transaction === null) {
-        const signed = readSignedSubmission(findOriginal());
-        if (!signed) throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        usingFallback = true;
-        return;
-      }
-      if (
-        !transaction ||
-        transaction.hash?.toLowerCase() !== normalizedHash ||
-        transaction.from?.toLowerCase() !== normalizedSignerAddress ||
-        outerNonce(transaction) !== fallbackNonce ||
-        Number(transaction.chainId) !== chainId ||
-        isTransactionInBlock(transaction)
-      )
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    assertCurrentContext();
-    if (
-      !previewOnly &&
-      (typeof approvedMaximumFee !== 'string' ||
-        !/^(0|[1-9][0-9]{0,77})$/.test(approvedMaximumFee))
-    )
-      throw new Error('Cancellation fee approval required');
-    const send = provider.send.bind(provider);
-    await assertEvmCancellationPayerReady(
-      normalizedSignerAddress,
-      fallbackNonce,
-      (method, address, tag) => send(method, [address, tag]),
-      assertCurrentContext
-    );
-    assertCurrentContext();
-    if (!previewOnly)
-      await assertEvmCancellationFunds(
-        provider,
-        normalizedSignerAddress,
-        BigInt(approvedMaximumFee!),
-        assertCurrentContext
-      );
-    const result = await transactionController.cancelSentTransaction(
-      txHash,
-      isLegacy,
-      fallbackNonce,
-      {
-        assertCurrentContext,
-        validateOriginal,
-        targetAccount,
-        ...(previewOnly
-          ? { previewOnly: true as const }
-          : {
-              previewOnly: false as const,
-              approvedMaximumFee: approvedMaximumFee!,
-            }),
-      }
-    );
-    if (previewOnly && !result.error && result.maximumFee !== undefined)
-      await assertEvmCancellationFunds(
-        provider,
-        normalizedSignerAddress,
-        BigInt(result.maximumFee),
-        assertCurrentContext
-      );
-    return result;
+    return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
   }
 
   public async setEvmTransactionCancelSubmitted(
@@ -8882,12 +9035,13 @@ class MainController {
     network: INetwork,
     isBitcoinBased: boolean
   ): ActivityNotificationScope {
+    // The first watch window stays fixed while receive addresses rotate.
+    // Its descriptor exceeds the scope limit and reveals unrelated addresses.
+    const key = isBitcoinBased && account.xpub ? account.xpub : account.address;
     return {
       accountId: String(accountInfo.id),
       accountType: accountInfo.type,
-      accountAddress: isBitcoinBased
-        ? account.xpub || account.address
-        : account.address,
+      accountAddress: key?.startsWith('p2mrw1:') ? hashText(key) : key,
       chainId: String(network.chainId),
       networkType: isBitcoinBased ? 'utxo' : 'evm',
       networkKey: JSON.stringify([
@@ -9040,6 +9194,8 @@ class MainController {
     const { accounts, activeAccount, accountTransactions } =
       store.getState().vault;
     const currentAccount = accounts[activeAccount.type]?.[activeAccount.id];
+    if (isBitcoinBased && currentAccount?.paymentProfile === 'shrincs-pending')
+      return Promise.resolve();
     // Imports can reuse an inactive account id without a session change.
     // UTXO receiving addresses may rotate, but their xpub stays the owner.
     const identityOf = (account?: IKeyringAccountState) =>
@@ -9069,7 +9225,8 @@ class MainController {
       accountTransactions[activeAccount.type]?.[activeAccount.id];
     const setHistoryStatus = (
       state: 'pending' | 'ready' | 'error',
-      explorerHasMore?: boolean
+      explorerHasMore?: boolean,
+      displaced?: readonly string[]
     ) => {
       if (!isBitcoinBased && !activeNetwork.apiUrl) return;
       const status = store.getState().vaultGlobal.transactionHistoryStatus;
@@ -9093,6 +9250,14 @@ class MainController {
             requestId,
             ...(hasMore !== undefined && { explorerHasMore: hasMore }),
             ...(!isBitcoinBased && {
+              // Keep exhausted pages through polling noise. Only a different
+              // set of hidden confirmed transfers needs a fresh first window.
+              displacedEvmWindow:
+                state !== 'ready' && sameScope
+                  ? status.displacedEvmWindow
+                  : displaced?.length
+                  ? keccak256(toUtf8Bytes([...displaced].sort().join(',')))
+                  : undefined,
               checkedAt:
                 state === 'pending'
                   ? sameScope
@@ -9167,13 +9332,13 @@ class MainController {
               ]?.[isBitcoinBased ? 'syscoin' : 'ethereum']?.[
                 activeNetwork.chainId
               ] || [];
-            // Only an explicitly verified pending snapshot can retire an empty
-            // EVM bucket. Generic empty results keep the previous history.
+            // Only an explicit pending snapshot or checked displacement of the
+            // last indexed Frame payment can retire an empty EVM bucket.
             if (
               Array.isArray(txs) &&
               (isBitcoinBased ||
                 txs.length > 0 ||
-                didExpireAllExplorerPending(txs, previousTxs))
+                didRetireAllExplorerRows(txs, previousTxs))
             ) {
               const account = accounts[activeAccount.type]?.[activeAccount.id];
 
@@ -9261,11 +9426,26 @@ class MainController {
                 })
               );
               this.transactionUpdateCommitId = requestId;
+              const committed = isBitcoinBased
+                ? []
+                : store.getState().vault.accountTransactions[
+                    activeAccount.type
+                  ]?.[activeAccount.id]?.ethereum?.[activeNetwork.chainId] ||
+                  [];
+              const page = isBitcoinBased
+                ? undefined
+                : projectEvmPage(
+                    getEvmExplorerPage(txs),
+                    txs,
+                    committed,
+                    currentAccount.address
+                  );
               setHistoryStatus(
                 isEvmHistoryIncomplete(txs) ? 'error' : 'ready',
                 isBitcoinBased
                   ? getBlockbookHistoryHasMore(txs)
-                  : getEvmExplorerHasMore(txs)
+                  : page?.hasMore,
+                page?.displaced
               );
 
               const historySave = this.postSwitchHistorySave;
@@ -9273,11 +9453,6 @@ class MainController {
                 if (!historySave()) {
                   this.postSwitchHistorySave = undefined;
                 } else {
-                  const committed =
-                    store.getState().vault.accountTransactions[
-                      activeAccount.type
-                    ]?.[activeAccount.id]?.ethereum?.[activeNetwork.chainId] ||
-                    [];
                   if (!isEqual(previousTxs, committed))
                     this.schedulePostSwitchHistorySave(historySave);
                 }
@@ -9499,30 +9674,26 @@ class MainController {
       ),
     } as IEvmTransactionResponse & ISysTransaction;
 
+    const pending = {
+      chainId: activeNetwork.chainId,
+      networkType: isBitcoinBased
+        ? TransactionsType.Syscoin
+        : TransactionsType.Ethereum,
+      ...(!isBitcoinBased && { localEvmAcknowledged: true }),
+      transaction: txWithTimestamp,
+    };
     if (transactionOwners.length) {
       transactionOwners.forEach((owner) => {
         store.dispatch(
           setSingleTransactionToState({
+            ...pending,
             accountId: owner.id,
             accountType: owner.type,
-            chainId: activeNetwork.chainId,
-            networkType: isBitcoinBased
-              ? TransactionsType.Syscoin
-              : TransactionsType.Ethereum,
-            transaction: txWithTimestamp,
           })
         );
       });
     } else {
-      store.dispatch(
-        setSingleTransactionToState({
-          chainId: activeNetwork.chainId,
-          networkType: isBitcoinBased
-            ? TransactionsType.Syscoin
-            : TransactionsType.Ethereum,
-          transaction: txWithTimestamp,
-        })
-      );
+      store.dispatch(setSingleTransactionToState(pending));
     }
 
     // Notify about new pending transaction
@@ -9659,6 +9830,8 @@ class MainController {
           );
           assertCurrent();
         }
+        const compact =
+          review && this.compactPaymentReviews?.get(review.approvalTag);
         const approvedPsbt = PsbtUtils.fromPali(envelope, activeNetwork);
         // Reject a different unsigned envelope before resolving its inputs.
         // The actual fee is checked separately against verified prevouts.
@@ -9685,8 +9858,16 @@ class MainController {
 
         // The wallet HMAC binds the exact witness data checked against the parents at review.
         // Confirm still reads the selected outpoints immediately before signing.
+        // Ledger still requires full parent bytes. Fill its signing read from
+        // verified pages instead of letting the SDK issue a GET for every input.
         const verifiedWitnessPsbt =
-          review && approvedPsbt.data.inputs.every((input) => input.witnessUtxo)
+          review &&
+          !signing.usesLedger &&
+          !approvedPsbt.txOutputs.some(({ script }) => isP2MRScript(script)) &&
+          approvedPsbt.data.inputs.every(
+            (input) =>
+              input.witnessUtxo && !isP2MRScript(input.witnessUtxo.script)
+          )
             ? {
                 psbt: approvedPsbt,
                 summary: {
@@ -9704,6 +9885,7 @@ class MainController {
             isLedger: params.isLedger,
             ...(review && { utxoFeeReview: review }),
             verifyAvailableInputs: ordinary,
+            compact,
           },
           signing,
           undefined,
@@ -9722,6 +9904,14 @@ class MainController {
         >;
         if (transactionBinding) {
           signedTransaction = transactionBinding.bindSigned(verifiedSignedPsbt);
+          if (compact?.successor) {
+            await recordSignedPaymentSuccessor(
+              await compactSendJournal(assertCurrent),
+              compact.successor,
+              signedTransaction.txid,
+              assertCurrent
+            );
+          }
         } else {
           const { transaction, feeSatoshis } =
             extractUtxoSignedTransaction(verifiedSignedPsbt);
@@ -9819,6 +10009,48 @@ class MainController {
    * Atomic wrapper for EVM transactions
    * Combines send and save operations to ensure completion
    */
+  private captureLegacyEvmWallet() {
+    const { keyring, assertCurrent } = this.accountMutationContext();
+    const { vault, vaultGlobal } = store.getState();
+    const { activeAccount, activeNetwork } = vault;
+    const account = vault.accounts[activeAccount.type]?.[activeAccount.id];
+    if (
+      vault.isBitcoinBased ||
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsLegacyEvmWalletAccount(activeNetwork) ||
+      !isLegacyEvmWalletKey(activeAccount.type, account)
+    )
+      return rejectLegacyEvmSigning(activeNetwork);
+    const { chainId, url } = activeNetwork;
+    const xpub = account.xpub;
+    const identity = Object.freeze({
+      id: activeAccount.id,
+      type: activeAccount.type,
+      expectedAddress: account.address,
+    });
+    const check = () => {
+      assertCurrent();
+      const { vault: current, vaultGlobal: liveGlobal } = store.getState();
+      if (
+        current.isBitcoinBased ||
+        liveGlobal.activeSlip44 !== 60 ||
+        current.activeNetwork !== activeNetwork ||
+        current.activeNetwork.chainId !== chainId ||
+        current.activeNetwork.url !== url ||
+        !supportsLegacyEvmWalletAccount(current.activeNetwork) ||
+        current.activeAccount.id !== identity.id ||
+        current.activeAccount.type !== identity.type ||
+        current.accounts[identity.type]?.[identity.id] !== account ||
+        account.address !== identity.expectedAddress ||
+        account.xpub !== xpub ||
+        !isLegacyEvmWalletKey(identity.type, account)
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    };
+    check();
+    return { identity, keyring, assertCurrent: check };
+  }
+
   public async sendAndSaveEthTransaction(
     params: any,
     isLegacy?: boolean,
@@ -9861,739 +10093,211 @@ class MainController {
       transactionAccounts?: Array<{ id: number; type: KeyringAccountType }>;
     }
   ): Promise<IEvmTransactionResponse> {
-    let txResponse: IEvmTransactionResponse | undefined;
-    let submissionStarted = false;
-    const expectedContext = saveOptions?.expectedContext;
-    const selectedContext = saveOptions?.selectedContext ?? expectedContext;
-    const nativeReview = saveOptions?.nativeReview;
-    const hardwareScope = saveOptions?.hardwareScope && {
-      ...saveOptions.hardwareScope,
-    };
-    const authorizeDapp = saveOptions?.authorizeDapp;
-    const internal = typeof saveOptions?.assertCurrentContext === 'function';
-    let assertNativeReviewCurrent: (() => void) | undefined;
-    let walletNonce: ExtensionReviewedNonce | undefined;
-    let prepareNativeReview:
-      | (() => ReturnType<typeof recheckReviewedNativeEvmTransfer>)
-      | undefined;
-    const sessionGeneration = this.walletSessionGeneration;
-    const assertExpectedContext = (beforeSubmission = true) => {
-      if (beforeSubmission && !expectedContext) {
-        this.assertWalletReadyForSigning();
-        this.assertCurrentWalletSession(sessionGeneration);
-      }
-      if (!expectedContext) return;
-      const { vault, vaultGlobal } = store.getState();
-      const currentAccount =
-        vault.accounts?.[vault.activeAccount.type]?.[vault.activeAccount.id];
+    const markNotBroadcast = (cause: unknown) =>
+      Object.assign(cause instanceof Error ? cause : new Error(String(cause)), {
+        transactionNotBroadcast: true,
+      });
+    if (saveOptions?.authorizeDapp || saveOptions?.hardwareScope) {
+      const {
+        authorizeDapp,
+        dappApprovalOwner,
+        dappNonceApproval,
+        expectedContext,
+        genericReviewId,
+        hardwareScope,
+        submission,
+      } = saveOptions;
       if (
-        (beforeSubmission && this.getWalletSetupStatus()) ||
-        this.walletSessionGeneration !== sessionGeneration ||
-        (expectedContext.sessionGeneration !== undefined &&
-          this.walletSessionGeneration !== expectedContext.sessionGeneration) ||
-        this.isResettingWallet ||
-        vault.isBitcoinBased ||
-        vault.activeNetwork.chainId !== expectedContext.chainId ||
-        vault.activeNetwork.url !== expectedContext.rpcUrl ||
-        vaultGlobal.activeSlip44 !== expectedContext.slip44 ||
-        vault.activeAccount.id !== selectedContext!.account.id ||
-        vault.activeAccount.type !== selectedContext!.account.type ||
-        currentAccount?.address?.toLowerCase() !==
-          selectedContext!.account.address.toLowerCase() ||
-        (params.chainId !== undefined &&
-          params.chainId !== null &&
-          Number(params.chainId) !== expectedContext.chainId) ||
-        (params.from &&
-          params.from.toLowerCase() !==
-            expectedContext.account.address.toLowerCase()) ||
-        (targetAccount &&
-          (targetAccount.id !== expectedContext.account.id ||
-            targetAccount.type !== expectedContext.account.type))
+        targetAccount ||
+        transactionMetadata ||
+        saveOptions.nativeReview ||
+        !genericReviewId ||
+        submission?.kind !== 'transaction'
       )
-        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    };
-    const assertSynchronous = (guard?: () => void) => {
-      const result: unknown = guard?.();
-      if (result !== undefined) {
-        void Promise.resolve(result).catch(() => undefined);
-        throw new Error('Transaction approval must be synchronous');
-      }
-    };
-    const assertAuthority = () => {
-      assertSynchronous(saveOptions?.assertCurrentContext);
-      assertExpectedContext();
-      if (hardwareScope) {
-        this.assertAssetMutationContext(hardwareScope);
-        const { vault } = store.getState();
-        const selected = vault.activeAccount;
-        const account = vault.accounts[selected.type]?.[selected.id];
-        if (
-          targetAccount ||
-          vault.isBitcoinBased ||
-          !account?.address ||
-          ![KeyringAccountType.Ledger, KeyringAccountType.Trezor].includes(
-            selected.type
-          )
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-      }
-      assertSynchronous(authorizeDapp);
-      assertNativeReviewCurrent?.();
-    };
-    if (
-      [
-        Boolean(nativeReview),
-        Boolean(hardwareScope),
-        typeof authorizeDapp === 'function',
-        internal,
-      ].filter(Boolean).length !== 1 ||
-      (authorizeDapp &&
-        !Number.isSafeInteger(expectedContext?.sessionGeneration))
-    )
-      throw Object.assign(
-        new Error('Explicit transaction approval is required'),
-        {
-          transactionNotBroadcast: true,
-        }
-      );
-    if (
-      (authorizeDapp || hardwareScope) &&
-      saveOptions?.genericReviewId === undefined &&
-      saveOptions?.genericDispatchId === undefined
-    )
-      throw Object.assign(new Error('Reviewed transaction fees are required'), {
-        transactionNotBroadcast: true,
-      });
-    if (
-      saveOptions?.genericDispatchId !== undefined &&
-      (typeof saveOptions.genericDispatchId !== 'string' ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(saveOptions.genericDispatchId))
-    )
-      throw Object.assign(new Error('Invalid generic fee review dispatch'), {
-        transactionNotBroadcast: true,
-      });
-    const smartPayer =
-      transactionMetadata?.smartAccountExecution === true ||
-      transactionMetadata?.smartAccountDeploymentPrefund === true;
-    const settingsOperation = isSettingsEvmFeeOperation(transactionMetadata);
-    if (
-      saveOptions?.smartAccountCancellation &&
-      (!smartPayer || settingsOperation || !internal)
-    )
-      throw Object.assign(
-        new Error('Invalid Smart account cancellation authority'),
-        {
-          transactionNotBroadcast: true,
-        }
-      );
-    if (
-      settingsOperation &&
-      (!internal ||
-        (saveOptions?.genericReviewId === undefined &&
-          saveOptions?.genericDispatchId === undefined))
-    )
-      throw Object.assign(new Error('Reviewed transaction fees are required'), {
-        transactionNotBroadcast: true,
-      });
-    if (
-      smartPayer &&
-      !settingsOperation &&
-      saveOptions?.genericDispatchId === undefined
-    ) {
-      try {
-        assertAuthority();
-        if (
-          !internal ||
-          !targetAccount ||
-          !saveOptions?.feeFunding ||
-          typeof saveOptions.assertBeforeSign !== 'function' ||
-          typeof saveOptions.assertPendingState !== 'function' ||
-          typeof saveOptions.assertAssetState !== 'function'
-        )
-          throw new Error('Smart account payer approval is required');
-        const scope = getWalletNavigationScope();
-        const read = this.captureFreshEvmRead(scope);
-        const { vault, vaultGlobal } = store.getState();
-        const selected =
-          vault.accounts[vault.activeAccount.type]?.[vault.activeAccount.id];
-        const payer = vault.accounts[targetAccount.type]?.[targetAccount.id];
-        if (
-          !selected?.address ||
-          !payer?.address ||
-          vault.isBitcoinBased ||
-          targetAccount.type === KeyringAccountType.SmartAccount ||
-          payer.isSmartAccount
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        const selectedOwner: IEvmTransactionContext = Object.freeze({
-          account: Object.freeze({
-            ...vault.activeAccount,
-            address: selected.address,
-          }),
-          chainId: read.network.chainId,
-          rpcUrl: read.network.url,
-          slip44: vaultGlobal.activeSlip44,
-          sessionGeneration,
-        });
-        const payerOwner: IEvmTransactionContext = Object.freeze({
-          ...selectedOwner,
-          account: Object.freeze({ ...targetAccount, address: payer.address }),
-        });
-        const check = () => {
-          assertAuthority();
-          assertSynchronousEvmFeeGuard(saveOptions.assertBeforeSign!);
-          read.assertCurrent();
-          const live = store.getState().vault;
-          if (
-            live.activeAccount.id !== selectedOwner.account.id ||
-            live.activeAccount.type !== selectedOwner.account.type ||
-            live.accounts[selectedOwner.account.type]?.[
-              selectedOwner.account.id
-            ]?.address?.toLowerCase() !==
-              selectedOwner.account.address.toLowerCase() ||
-            live.accounts[payerOwner.account.type]?.[
-              payerOwner.account.id
-            ]?.address?.toLowerCase() !==
-              payerOwner.account.address.toLowerCase()
-          )
-            throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        };
-        check();
-        let request = normalizeDappTransaction(params);
-        if (
-          request.from.toLowerCase() !== payer.address.toLowerCase() ||
-          (request.chainId !== undefined &&
-            BigInt(request.chainId) !== BigInt(read.network.chainId))
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        let cancellation: SmartAccountCancellationDispatch | undefined;
-        if (saveOptions.smartAccountCancellation) {
-          const source = saveOptions.smartAccountCancellation;
-          assertSmartAccountCancellation(source.cancellation);
-          const operation = captureSignedSmartAccountOperation(
-            source.userOperation
-          );
-          assertSmartAccountCancellationOperation(
-            source.cancellation,
-            operation,
-            source.cancellation.validator
-          );
-          const descriptor = source.cancellation;
-          if (
-            typeof source.replaceOuter !== 'boolean' ||
-            descriptor.chainId !== read.network.chainId ||
-            descriptor.account.toLowerCase() !==
-              selected.address.toLowerCase() ||
-            request.to?.toLowerCase() !==
-              getPaliEntryPointAddress(descriptor.chainId).toLowerCase() ||
-            BigInt(request.value ?? '0') !== BigInt(0) ||
-            request.data.toLowerCase() !==
-              paliEntryPointInterface
-                .encodeFunctionData('handleOps', [[operation], payer.address])
-                .toLowerCase() ||
-            !isEqual(
-              transactionMetadata?.smartAccountOperationCancellation,
-              smartAccountCancellationMetadata(
-                descriptor,
-                getSmartAccountUserOpHash(operation, descriptor.chainId)
-              )
-            )
-          )
-            throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-          if (source.replaceOuter) {
-            const outer = descriptor.outer;
-            if (
-              !outer ||
-              outer.from.toLowerCase() !== payer.address.toLowerCase() ||
-              (request.nonce !== undefined &&
-                BigInt(request.nonce) !== BigInt(outer.nonce))
-            )
-              throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-            request = Object.freeze({
-              ...request,
-              nonce: `0x${outer.nonce.toString(16)}`,
-            });
-          }
-          cancellation = Object.freeze({
-            cancellation: descriptor,
-            replaceOuter: source.replaceOuter,
-            userOperation: operation,
-          });
-          saveOptions = {
-            ...saveOptions,
-            smartAccountCancellation: cancellation,
-          };
-        }
-        const explicit =
-          request.nonce === undefined
-            ? undefined
-            : reviewedExtensionNonce(request.nonce, 'manual');
-        return await this.prepareGenericEvmFeeReview(
-          request,
-          payerOwner,
-          explicit,
-          check,
-          { assertCurrentContext: check },
-          {
-            kind: 'smart-payer',
-            checkPendingState: saveOptions.assertPendingState ?? null,
-            request,
-            metadata: Object.freeze({ ...transactionMetadata }),
-            ...(cancellation ? { cancellation } : {}),
-          },
-          {
-            funding: saveOptions.feeFunding,
-            selectedContext: selectedOwner,
-            targetAccount,
-            transactionMetadata,
-            saveOptions,
-          }
-        );
-      } catch (error) {
-        if (error instanceof EvmSubmissionError)
-          throw Object.assign(error, error.failure);
-        throw Object.assign(
-          error instanceof Error ? error : new Error(String(error)),
-          {
-            transactionNotBroadcast: true,
-          }
-        );
-      }
-    }
-    if (saveOptions?.genericReviewId !== undefined) {
+        return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+
       let owned: ReturnType<typeof consumeGenericEvmFeeReview> | undefined;
+      let entered: (() => boolean) | undefined;
       try {
-        let reviewedContext = expectedContext;
-        const settings = settingsOperation
-          ? this.captureSettingsEvmFeeContext(
-              params,
-              targetAccount!,
-              transactionMetadata!,
-              saveOptions!
-            )
-          : undefined;
-        if (settings) reviewedContext = settings.payerContext;
-        if (!reviewedContext && hardwareScope) {
-          const { vault, vaultGlobal } = store.getState();
-          const account =
-            vault.accounts[vault.activeAccount.type]?.[vault.activeAccount.id];
-          if (!account?.address)
-            throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-          reviewedContext = {
-            account: { ...vault.activeAccount, address: account.address },
-            chainId: vault.activeNetwork.chainId,
-            rpcUrl: vault.activeNetwork.url,
-            slip44: vaultGlobal.activeSlip44,
-            sessionGeneration: this.walletSessionGeneration,
-          };
-        }
-        if (!reviewedContext) throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        let reviewAuthority: import('./nativeEvmFeeReviews').GenericEvmFeeAuthority;
-        if (settings) reviewAuthority = settings.authority;
-        else if (authorizeDapp && saveOptions.dappApprovalOwner)
-          reviewAuthority = {
-            kind: 'dapp',
-            request: saveOptions.dappApprovalOwner,
-          };
-        else if (hardwareScope) reviewAuthority = { kind: 'wallet' };
-        else throw new Error('Missing fee review authority');
-        owned = consumeGenericEvmFeeReview(
-          this,
-          saveOptions.genericReviewId,
-          reviewedContext,
-          assertAuthority,
-          Math.floor(performance.now()),
-          reviewAuthority
-        );
-        const expected = serializePreparedEvmTransaction(
-          owned.review.transaction
-        );
+        const now = Math.floor(performance.now());
         if (
-          !settings &&
-          serializePreparedEvmTransaction(
-            snapshotPreparedEvmTransaction(params)
-          ) !== expected
+          authorizeDapp &&
+          expectedContext &&
+          dappApprovalOwner &&
+          dappNonceApproval
+        ) {
+          owned = consumeGenericEvmFeeReview(
+            this,
+            genericReviewId,
+            expectedContext,
+            () => {
+              assertSynchronousEvmFeeGuard(authorizeDapp);
+              this.assertDappSigner(expectedContext);
+            },
+            now,
+            { kind: 'dapp', request: dappApprovalOwner }
+          );
+        } else if (
+          hardwareScope &&
+          !authorizeDapp &&
+          !expectedContext &&
+          !dappApprovalOwner &&
+          !dappNonceApproval &&
+          !saveOptions.genericDispatchId
+        ) {
+          const { context, assertCurrent } =
+            this.captureHardwareEvmWallet(hardwareScope);
+          owned = consumeGenericEvmFeeReview(
+            this,
+            genericReviewId,
+            context,
+            assertCurrent,
+            now,
+            { kind: 'wallet' }
+          );
+        } else {
+          return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+        }
+        const approved = owned.review.transaction;
+        const requested = snapshotPreparedEvmTransaction(params);
+        if (
+          (isLegacy !== undefined && isLegacy !== (approved.type === 0)) ||
+          (dappNonceApproval &&
+            (owned.walletNonce.nonce !== dappNonceApproval.nonce ||
+              owned.walletNonce.source !== dappNonceApproval.source)) ||
+          requested.from.toLowerCase() !== approved.from.toLowerCase() ||
+          serializePreparedEvmTransaction(requested) !==
+            serializePreparedEvmTransaction(approved)
         )
-          throw new Error('Generic fee review transaction changed');
+          throw new Error('Reviewed transaction changed');
+        entered = captureGenericEvmFeeSdkEntryState(this, genericReviewId);
         return await owned.review.submit(
-          assertAuthority,
-          (hash) => {
-            // The SDK response remains available to the existing saved-history path.
-            if (saveOptions.onBroadcast)
-              return saveOptions.onBroadcast({
-                hash,
-                nonce: owned!.walletNonce.nonce,
-              } as IEvmTransactionResponse);
-          },
-          settings ? { kind: 'transaction' } : saveOptions.submission!
+          owned.assertCurrent,
+          () => undefined,
+          submission
         );
       } catch (error) {
-        if (typeof error?.transactionNotBroadcast === 'boolean') throw error;
-        throw Object.assign(
-          error instanceof Error ? error : new Error(String(error)),
-          { transactionNotBroadcast: true }
-        );
+        if (!entered?.()) throw markNotBroadcast(error);
+        throw error;
       } finally {
         owned?.close();
       }
     }
+
+    if (
+      !saveOptions?.nativeReview ||
+      targetAccount ||
+      transactionMetadata ||
+      Object.keys(saveOptions).some((key) => key !== 'nativeReview')
+    )
+      return rejectLegacyEvmSigning(store.getState().vault.activeNetwork);
+
+    let response: IEvmTransactionResponse | undefined;
+    let signingEntered = false;
     try {
-      assertAuthority();
+      const { identity, keyring, assertCurrent } =
+        this.captureLegacyEvmWallet();
+      const { id, scope } = saveOptions.nativeReview;
+      const now = () => Math.floor(performance.now());
+      const stored = consumeNativeEvmFeeReview(this, id, now());
+      const read = this.captureFreshEvmRead(scope);
+      const check = () => {
+        assertCurrent();
+        stored.assertCurrent();
+        read.assertCurrent();
+        assertEvmFeeApprovalCurrent(stored.review.approval, now());
+      };
+      check();
       assertSupportedEvmFees(params, isLegacy);
-      const controller = getController();
-
-      if (nativeReview) {
-        const stored = consumeNativeEvmFeeReview(
-          this,
-          nativeReview.id,
-          Math.floor(performance.now())
-        );
-        const read = this.captureFreshEvmRead(nativeReview.scope);
-        const { accounts, activeAccount, isBitcoinBased } =
-          store.getState().vault;
-        const account = accounts[activeAccount.type]?.[activeAccount.id];
-        if (
-          targetAccount ||
-          isBitcoinBased ||
-          read.network.kind !== INetworkType.Ethereum ||
-          (activeAccount.type !== KeyringAccountType.HDAccount &&
-            activeAccount.type !== KeyringAccountType.Imported) ||
-          !account?.address ||
-          account.isSmartAccount ||
-          account.isLedgerWallet ||
-          account.isTrezorWallet
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        walletNonce = stored.review.walletNonce;
-        if (
-          params.nonce !== undefined &&
-          params.nonce !== null &&
-          reviewedExtensionNonce(params.nonce, walletNonce.source).nonce !==
-            walletNonce.nonce
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        const reviewedNonce = walletNonce;
-        const review = captureReviewedNativeEvmTransfer(
-          { ...params, nonce: reviewedNonce.nonce },
-          Boolean(isLegacy),
-          stored.review.approval.maximumFeeUnits,
-          account.address,
-          read.network.chainId,
-          read.overrides,
-          JSON.stringify([nativeReview.scope, read.network.url])
-        );
-        assertEvmFeeRefreshApproved(
-          stored.review.approval,
-          review.approval,
-          Math.floor(performance.now())
-        );
-        assertNativeReviewCurrent = () => {
-          stored.assertCurrent();
-          read.assertCurrent();
-          assertEvmFeeApprovalCurrent(
-            stored.review.approval,
-            Math.floor(performance.now())
-          );
-        };
-        prepareNativeReview = () =>
-          read.run((provider) =>
-            withEvmReadPhase(
-              provider,
-              assertNativeReviewCurrent!,
-              async (phase) => {
-                const block = await readNativeEvmReviewBlock(
-                  phase,
-                  assertNativeReviewCurrent!
-                );
-                const noncePlan = await this.inspectOrdinaryEvmNonce(
-                  read,
-                  account.address,
-                  {
-                    reviewed: reviewedNonce,
-                    assertCurrent: assertNativeReviewCurrent,
-                    quotePhase: { provider: phase, block },
-                  }
-                );
-                return recheckReviewedNativeEvmTransfer(
-                  stored.review,
-                  phase,
-                  assertNativeReviewCurrent!,
-                  noncePlan
-                );
-              }
-            )
-          );
-      }
-
-      // Check the call target and obvious calldata recipients/spenders.
-      for (const target of await getBlacklistTargetsForEvmCallWithContractType({
-        controller: controller.wallet,
-        data: params.data || params.input,
-        to: params.to,
-        web3Provider: controller.wallet.ethereumTransaction.web3Provider,
-      })) {
-        const blacklistResult = await blacklistService.checkAddress(
-          target.address
-        );
-        if (
-          blacklistResult.isBlacklisted &&
-          (blacklistResult.severity === 'critical' ||
-            blacklistResult.severity === 'high')
-        ) {
-          const fallbackReason =
-            target.type === 'approval'
-              ? 'Spender address is blacklisted'
-              : target.type === 'token-recipient'
-              ? 'Recipient address is blacklisted'
-              : 'Recipient address is blacklisted';
-          throw Object.assign(
-            new Error(
-              `Transaction blocked: ${
-                blacklistResult.reason || fallbackReason
-              }. Severity: ${blacklistResult.severity}`
-            ),
-            { transactionNotBroadcast: true }
-          );
-        }
-      }
-
-      const nativeTransaction = prepareNativeReview
-        ? await prepareNativeReview()
-        : undefined;
+      const reviewedNonce = stored.review.walletNonce;
       if (
-        hardwareScope &&
-        params.data === '0x' &&
-        !saveOptions?.genericDispatchId
-      ) {
-        const read = this.captureFreshEvmRead(hardwareScope);
-        const { activeAccount, accounts } = store.getState().vault;
-        const account = accounts[activeAccount.type]?.[activeAccount.id];
-        if (
-          read.network.kind !== INetworkType.Ethereum ||
-          typeof params.from !== 'string' ||
-          params.from.toLowerCase() !== account?.address?.toLowerCase() ||
-          Number(params.chainId) !== read.network.chainId
-        )
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        const approval = saveOptions?.dappNonceApproval;
-        if (!approval || params.nonce === undefined || params.nonce === null)
-          throw new Error('Hardware nonce approval is required');
-        const reviewed = reviewedExtensionNonce(params.nonce, approval.source);
-        if (reviewed.nonce !== approval.nonce)
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        await this.inspectOrdinaryEvmNonce(read, account.address, {
-          reviewed,
-          assertCurrent: assertAuthority,
-        });
-        walletNonce = reviewed;
-      }
-      if (authorizeDapp && !saveOptions?.genericDispatchId) {
-        const approval = saveOptions?.dappNonceApproval;
-        if (
-          !approval ||
-          !expectedContext ||
-          params.nonce === undefined ||
-          params.nonce === null
-        )
-          throw Object.assign(new Error('Dapp nonce approval is required'), {
-            transactionNotBroadcast: true,
-          });
-        const approvedNonce = reviewedExtensionNonce(
-          params.nonce,
-          approval.source
-        );
-        if (approvedNonce.nonce !== approval.nonce)
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        const read = this.captureFreshEvmRead(getWalletNavigationScope());
-        await this.inspectOrdinaryEvmNonce(
-          read,
-          expectedContext.account.address,
-          {
-            reviewed: approvedNonce,
-            assertCurrent: assertAuthority,
-          }
-        );
-        walletNonce = approvedNonce;
-      }
-      if (saveOptions?.genericDispatchId !== undefined) {
-        const approved = saveOptions.dappNonceApproval;
-        if (!approved || params.nonce === undefined || params.nonce === null)
-          throw new Error('Generic nonce approval is required');
-        const reviewed = reviewedExtensionNonce(params.nonce, approved.source);
-        if (reviewed.nonce !== approved.nonce)
-          throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-        walletNonce = reviewed;
-      }
-      assertAuthority();
-      const { accounts, activeAccount } = store.getState().vault;
-      const selectedAccount = accounts[activeAccount.type]?.[activeAccount.id];
-      const target = targetAccount ?? activeAccount;
-      const targetAccountExists = accounts[target.type]?.[target.id];
-      if (!selectedAccount || !targetAccountExists)
-        throw new Error('EVM signing account is unavailable');
-      const selectedIdentity = {
-        id: activeAccount.id,
-        type: activeAccount.type,
-        expectedAddress: selectedAccount.address,
-      };
-      const targetIdentity = {
-        id: target.id,
-        type: target.type,
-        expectedAddress: targetAccountExists.address,
-      };
+        params.nonce !== undefined &&
+        params.nonce !== null &&
+        reviewedExtensionNonce(params.nonce, reviewedNonce.source).nonce !==
+          reviewedNonce.nonce
+      )
+        throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+      const review = captureReviewedNativeEvmTransfer(
+        { ...params, nonce: reviewedNonce.nonce },
+        Boolean(isLegacy),
+        stored.review.approval.maximumFeeUnits,
+        identity.expectedAddress,
+        read.network.chainId,
+        read.overrides,
+        JSON.stringify([scope, read.network.url])
+      );
+      assertEvmFeeRefreshApproved(
+        stored.review.approval,
+        review.approval,
+        now()
+      );
+      const risk = await blacklistService.checkAddress(review.transaction.to);
+      check();
       if (
-        transactionMetadata?.smartAccountExecution === true &&
-        !saveOptions?.genericDispatchId
-      ) {
-        if (
-          typeof saveOptions?.assertPendingState !== 'function' ||
-          typeof saveOptions.assertAssetState !== 'function'
-        )
-          throw new Error('Smart account spendability approval is required');
-        await saveOptions.assertPendingState();
-        assertAuthority();
-        await saveOptions.assertAssetState();
-        assertAuthority();
-      }
-      const keyring = this.getActiveKeyring();
-      // No asynchronous work may intervene between this check and the
-      // keyring's synchronous capture of the account and network.
-      const assertBeforeSign = () => {
-        assertAuthority();
-        assertSynchronous(saveOptions?.assertBeforeSign);
-      };
-      const genericTransaction =
-        saveOptions?.genericDispatchId === undefined
-          ? undefined
-          : snapshotPreparedEvmTransaction(params);
-      assertBeforeSign();
-      if (saveOptions?.genericDispatchId !== undefined)
-        markGenericEvmFeeSdkEntered(this, saveOptions.genericDispatchId);
-      submissionStarted = true;
-      const ethereum = keyring.ethereumTransaction;
-      const sending =
-        saveOptions?.genericDispatchId !== undefined
-          ? ethereum.sendFormattedTransaction(genericTransaction!, isLegacy, {
-              assertCurrent: assertBeforeSign,
-              selectedAccount: selectedIdentity,
-              targetAccount: targetIdentity,
-              mode: 'reviewed-generic',
-              reviewId: saveOptions.genericDispatchId,
-              walletNonce: walletNonce!,
-            })
-          : nativeTransaction
-          ? ethereum.sendFormattedTransaction(nativeTransaction, isLegacy, {
-              assertCurrent: assertBeforeSign,
-              selectedAccount: selectedIdentity,
-              targetAccount: targetIdentity,
+        risk.isBlacklisted &&
+        (risk.severity === 'critical' || risk.severity === 'high')
+      )
+        throw new Error(
+          `Transaction blocked: ${
+            risk.reason || 'The recipient address is blacklisted'
+          }`
+        );
+      const prepared = await read.run((provider) =>
+        withEvmReadPhase(provider, check, async (phase) => {
+          const block = await readNativeEvmReviewBlock(phase, check);
+          const noncePlan = await this.inspectOrdinaryEvmNonce(
+            read,
+            identity.expectedAddress,
+            {
+              reviewed: reviewedNonce,
+              assertCurrent: check,
+              quotePhase: { provider: phase, block },
+            }
+          );
+          return recheckReviewedNativeEvmTransfer(
+            stored.review,
+            phase,
+            check,
+            noncePlan
+          );
+        })
+      );
+      check();
+      signingEntered = true;
+      response = (await submitReviewedWalletSend(
+        keyring,
+        'send',
+        reviewedNonce,
+        () =>
+          keyring.ethereumTransaction.sendFormattedTransaction(
+            prepared,
+            isLegacy,
+            {
+              assertCurrent: check,
+              selectedAccount: identity,
+              targetAccount: identity,
               mode: 'reviewed-native',
-              walletNonce,
-            })
-          : ethereum.sendFormattedTransaction(
-              expectedContext
-                ? {
-                    ...params,
-                    chainId: expectedContext.chainId,
-                    from: expectedContext.account.address,
-                  }
-                : walletNonce
-                ? { ...params, nonce: walletNonce.nonce }
-                : params,
-              isLegacy,
-              {
-                assertCurrent: assertBeforeSign,
-                selectedAccount: selectedIdentity,
-                targetAccount: targetIdentity,
-                mode: 'specialized',
-                ...(walletNonce && { walletNonce }),
-              }
-            );
-      txResponse = (await sending) as unknown as IEvmTransactionResponse;
-
-      // Preserve a deployment's acknowledged hash independently of whichever
-      // wallet/network the UI selects while the broadcast is in flight.
-      if (saveOptions?.onBroadcast) await saveOptions.onBroadcast(txResponse);
-      saveOptions?.assertCurrentContext?.();
-      assertExpectedContext(false);
-
-      // Save the transaction and discard its draft while retaining public browsing.
-      const txToSave = transactionMetadata
-        ? ({ ...txResponse, ...transactionMetadata } as IEvmTransactionResponse)
-        : txResponse;
-      // An acknowledged broadcast remains authoritative. A generic caller
-      // must not persist it into a wallet being replaced or another session.
-      if (
-        !expectedContext &&
-        (this.getWalletSetupStatus() ||
-          this.walletSessionGeneration !== sessionGeneration)
-      )
-        return txToSave;
-      await this.sendAndSaveTransaction(txToSave, targetAccount, saveOptions);
-
-      return txToSave;
+              walletNonce: reviewedNonce,
+            }
+          )
+      )) as unknown as IEvmTransactionResponse;
+      // A successful broadcast is authoritative even if context has left the
+      // send screen. Never copy the receipt into the replacement wallet.
+      assertCurrent();
+      await this.sendAndSaveTransaction(response, identity, {
+        isCurrentContext: () => {
+          try {
+            assertCurrent();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      });
+      return response;
     } catch (error) {
-      // Honor callers that retain browsing state (for example guardian settings).
-      try {
-        if (saveOptions?.clearNavigation !== false)
-          await clearTransactionNavigationState();
-      } catch (e) {
-        console.error(
-          '[MainController] Failed to clear navigation state on error:',
-          e
-        );
-      }
-      if (
-        (transactionMetadata?.smartAccountInfrastructureDeployment ||
-          transactionMetadata?.smartAccountExecution ||
-          expectedContext) &&
-        txResponse?.hash
-      ) {
-        throw Object.assign(
-          new Error(
-            error?.message || 'Deployment submission persistence failed'
-          ),
-          {
-            transactionHash: txResponse.hash,
-            ...(expectedContext || transactionMetadata?.smartAccountExecution
-              ? { transactionNotBroadcast: false }
-              : {}),
-            transactionNonce:
-              Number.isSafeInteger(txResponse.nonce) && txResponse.nonce >= 0
-                ? txResponse.nonce
-                : undefined,
-          }
-        );
-      }
-      if (
-        (transactionMetadata?.smartAccountInfrastructureDeployment ||
-          transactionMetadata?.smartAccountExecution ||
-          expectedContext ||
-          nativeReview ||
-          hardwareScope ||
-          authorizeDapp ||
-          internal) &&
-        !submissionStarted
-      ) {
-        throw Object.assign(
-          error instanceof Error
-            ? error
-            : new Error(
-                error?.message || 'Transaction rejected before submission'
-              ),
-          { transactionNotBroadcast: true }
-        );
-      }
-      if (
-        saveOptions?.genericDispatchId &&
-        submissionStarted &&
-        typeof error?.transactionNotBroadcast !== 'boolean'
-      )
-        throw Object.assign(
-          error instanceof Error ? error : new Error(String(error)),
-          {
-            transactionNotBroadcast: false,
-          }
-        );
+      if (response?.hash) return response;
+      if (!signingEntered) throw markNotBroadcast(error);
       throw error;
     }
   }
@@ -11542,6 +11246,18 @@ class MainController {
     return this.getRecommendedEvmNonce(address);
   }
 
+  private assertDappSigner(context: IEvmTransactionContext) {
+    const { vault, vaultGlobal } = store.getState();
+    const { type, id } = context.account;
+    if (
+      vaultGlobal.activeSlip44 !== 60 ||
+      !supportsEvmDappSigning(vault.activeNetwork, type) ||
+      !isEvmDappSigningKey(type, vault.accounts[type]?.[id])
+    )
+      rejectLegacyEvmSigning(vault.activeNetwork);
+    this.smartAccount.assertExpectedExecutionContext(context, undefined, false);
+  }
+
   public async reviewDappEvmFee(
     params: unknown,
     context: IEvmTransactionContext,
@@ -11556,11 +11272,7 @@ class MainController {
       throw new Error('Dapp transaction approval is required');
     const check = () => {
       assertSynchronousEvmFeeGuard(authorizeDapp);
-      this.smartAccount.assertExpectedExecutionContext(
-        context,
-        undefined,
-        false
-      );
+      this.assertDappSigner(context);
     };
     check();
     try {
@@ -11609,10 +11321,7 @@ class MainController {
     }
   }
 
-  public async reviewWalletEvmFee(
-    input: unknown,
-    scope: IWalletNavigationScope
-  ) {
+  private captureHardwareEvmWallet(scope: IWalletNavigationScope) {
     const read = this.captureFreshEvmRead(scope);
     const { activeAccount, accounts } = store.getState().vault;
     const account = accounts[activeAccount.type]?.[activeAccount.id];
@@ -11624,13 +11333,6 @@ class MainController {
       read.network.kind !== INetworkType.Ethereum
     )
       throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    const request = normalizeDappTransaction(input);
-    if (request.from.toLowerCase() !== account.address.toLowerCase())
-      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
-    const explicit =
-      request.nonce === undefined
-        ? undefined
-        : reviewedExtensionNonce(request.nonce, 'manual');
     const context: IEvmTransactionContext = {
       account: {
         id: activeAccount.id,
@@ -11642,12 +11344,42 @@ class MainController {
       slip44: read.network.slip44,
       sessionGeneration: this.walletSessionGeneration,
     };
+    const assertCurrent = () => {
+      read.assertCurrent();
+      this.assertDappSigner(context);
+    };
+    assertCurrent();
+    return { context, assertCurrent };
+  }
+
+  public async reviewWalletEvmFee(
+    input: unknown,
+    scope: IWalletNavigationScope
+  ) {
+    const { context, assertCurrent } = this.captureHardwareEvmWallet(scope);
+    const request = normalizeDappTransaction(input);
+    if (
+      request.from?.toLowerCase() !== context.account.address.toLowerCase() ||
+      !isAddress(request.to) ||
+      /^0x0{40}$/i.test(request.to) ||
+      request.data !== '0x' ||
+      request.accessList?.length ||
+      !BigInt(request.value ?? 0) ||
+      !request.gasLimit ||
+      !BigInt(request.gasPrice ?? request.maxFeePerGas ?? 0) ||
+      (!request.gasPrice && !request.maxPriorityFeePerGas)
+    )
+      throw new Error(EVM_TRANSACTION_CONTEXT_CHANGED);
+    const explicit =
+      request.nonce === undefined
+        ? undefined
+        : reviewedExtensionNonce(request.nonce, 'manual');
     return (
       await this.prepareGenericEvmFeeReview(
         request,
         context,
         explicit,
-        read.assertCurrent,
+        assertCurrent,
         { hardwareScope: { ...scope } },
         { kind: 'wallet' }
       )
@@ -11983,7 +11715,7 @@ class MainController {
             scope: JSON.stringify(expected),
             funding: payerDispatch?.funding ?? NATIVE_EVM_FEE_FUNDING,
             fundingProvider: provider,
-            ...(payerDispatch &&
+            ...((payerDispatch || feeAuthority.kind === 'wallet') &&
             (request.gasPrice !== undefined ||
               (request.maxFeePerGas !== undefined &&
                 request.maxPriorityFeePerGas !== undefined))
@@ -12266,6 +11998,66 @@ class MainController {
             ),
           callsMetadata
         );
+        if (feeAuthority.kind === 'dapp' || feeAuthority.kind === 'wallet') {
+          if (submission.kind !== 'transaction' || !walletNonce)
+            throw new Error('Reviewed transaction and nonce required');
+          for (const target of await getBlacklistTargetsForEvmCallWithContractType(
+            {
+              controller: getController().wallet,
+              data: transaction.data,
+              to: transaction.to,
+              web3Provider: read.keyring.ethereumTransaction.web3Provider,
+            }
+          )) {
+            const risk = await blacklistService.checkAddress(target.address);
+            if (
+              risk.isBlacklisted &&
+              (risk.severity === 'critical' || risk.severity === 'high')
+            )
+              throw new Error(risk.reason || 'Transaction blocked');
+          }
+          const { address: expectedAddress, type, id } = expected.account;
+          const identity = { expectedAddress, type, id };
+          assertCurrent();
+          markGenericEvmFeeSdkEntered(this, reviewId);
+          const response = (await submitReviewedWalletSend(
+            read.keyring,
+            'send',
+            walletNonce,
+            () =>
+              read.keyring.ethereumTransaction.sendFormattedTransaction(
+                transaction,
+                transaction.type === 0,
+                {
+                  assertCurrent,
+                  selectedAccount: identity,
+                  targetAccount: identity,
+                  mode: 'reviewed-generic',
+                  reviewId,
+                  walletNonce,
+                }
+              ),
+            reviewId
+          )) as unknown as IEvmTransactionResponse;
+          // Closing the popup after an acknowledgement cannot undo the broadcast.
+          try {
+            onBroadcast(response.hash);
+            await this.sendAndSaveTransaction(response, identity, {
+              clearNavigation: feeAuthority.kind === 'wallet',
+              isCurrentContext: () => {
+                try {
+                  check();
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            });
+          } catch (error) {
+            if (!response.hash) throw error;
+          }
+          return response;
+        }
         const work = this.sendAndSaveEthTransaction(
           transaction,
           transaction.type === 0,
@@ -12666,6 +12458,8 @@ class MainController {
     authority: IReviewedEvmTokenApproval
   ): Promise<IEvmTransactionResponse> {
     this.assertWalletReadyForSigning();
+    const legacy = this.captureLegacyEvmWallet();
+    legacy.assertCurrent();
     if (!authority || typeof authority.assertCurrent !== 'function')
       throw walletTokenReviewError();
     authority.assertCurrent();
@@ -12712,8 +12506,6 @@ class MainController {
     };
     let txResponse: IEvmTransactionResponse | undefined;
     try {
-      const controller = getController();
-
       // Check token recipient address against blacklist
       if (params.receiver) {
         const blacklistResult = await blacklistService.checkAddress(
@@ -12752,29 +12544,32 @@ class MainController {
       // The enrolled approval owns the exact intent. The SDK lifecycle checks
       // fresh asset state and nonce under the journal's dispatch admission.
       authority.assertCurrent();
-      switch (approval.type) {
-        case 'ERC20':
-          txResponse =
-            (await controller.wallet.ethereumTransaction.sendSignedErc20Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-        case 'ERC721':
-          txResponse =
-            (await controller.wallet.ethereumTransaction.sendSignedErc721Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-        case 'ERC1155':
-          txResponse =
-            (await controller.wallet.ethereumTransaction.sendSignedErc1155Transaction(
-              approval.transaction,
-              authority
-            )) as unknown as IEvmTransactionResponse;
-          break;
-      }
+      legacy.assertCurrent();
+      txResponse = (await submitReviewedWalletSend(
+        legacy.keyring,
+        approval.type,
+        { nonce: authority.nonce, source: 'automatic' },
+        () => {
+          const sdk = legacy.keyring.ethereumTransaction;
+          switch (approval.type) {
+            case 'ERC20':
+              return sdk.sendSignedErc20Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC721':
+              return sdk.sendSignedErc721Transaction(
+                approval.transaction,
+                authority
+              );
+            case 'ERC1155':
+              return sdk.sendSignedErc1155Transaction(
+                approval.transaction,
+                authority
+              );
+          }
+        }
+      )) as unknown as IEvmTransactionResponse;
 
       // A published hash remains authoritative after a context switch. Do not
       // file it into a newly selected chain/account or a replacement seed.
@@ -13199,15 +12994,51 @@ class MainController {
           const startTime = Date.now();
 
           try {
+            const selected = store.getState().vault.activeAccount;
+            let paymentBalance: PaymentWindowSnapshot | undefined;
+            if (
+              currentAccount.paymentProfile === 'p2mr-hd-v1' &&
+              selected.type === activeAccount.type &&
+              selected.id === activeAccount.id &&
+              this.getActiveKeyring().isUnlocked()
+            ) {
+              paymentBalance = paymentWindowSnapshot({
+                compact:
+                  currentAccount.paymentKeyDerivation === 'slip27-shrincs-v1',
+              });
+              await this.prepareSelectedPaymentPages(
+                undefined,
+                paymentBalance,
+                lifetime.signal
+              );
+              assertCurrent();
+            }
             const updatedBalance =
               await this.balancesManager.utils.getBalanceUpdatedForAccount(
-                currentAccount,
+                store.getState().vault.accounts[activeAccount.type][
+                  activeAccount.id
+                ],
                 isBitcoinBased,
                 activeNetwork.url,
                 {
                   signal: lifetime.signal,
                   assertCurrent,
                   identityContext: String(this.walletSessionGeneration),
+                  utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
+                  paymentBalance,
+                  readCompactBalance: (readWindow) =>
+                    this.readCompactPayment(
+                      store.getState().vault.accounts[activeAccount.type][
+                        activeAccount.id
+                      ],
+                      activeAccount.type,
+                      activeNetwork,
+                      lifetime.signal,
+                      assertCurrent,
+                      (read) => read.successorBalance(),
+                      readWindow,
+                      paymentBalance
+                    ),
                 }
               );
 
@@ -13422,6 +13253,22 @@ class MainController {
         '[getLatestUpdateForCurrentAccount] Active account not found in accounts map',
         activeAccount
       );
+      finishPolling();
+      return false;
+    }
+    // Pending accounts have no address to query. A failed balance read would
+    // incorrectly turn an otherwise successful network switch into an error.
+    if (
+      isBitcoinBased &&
+      activeAccountValues.paymentProfile === 'shrincs-pending'
+    ) {
+      if (
+        this.latestUpdate === update &&
+        session === this.walletSessionGeneration &&
+        networkRequest === this.networkRequestGeneration &&
+        store.getState().vault.activeAccount === activeAccount
+      )
+        store.dispatch(setPostNetworkSwitchLoading(false));
       finishPolling();
       return false;
     }
@@ -14162,6 +14009,8 @@ class MainController {
             ...tx,
             from: receipt.from || tx.from,
             to: receipt.to ?? tx.to,
+            // Ethers uses zero for an omitted receipt type. Keep a known Frame type.
+            type: receipt.type || tx.type,
             blockNumber: receiptBlock,
             balanceRefreshBlockNumber: Math.max(block, receiptBlock),
             blockHash: receipt.blockHash,
@@ -14184,7 +14033,7 @@ class MainController {
     const block = Number(tx.balanceRefreshBlockNumber || tx.blockNumber);
     if (!Number.isSafeInteger(block) || block <= 0) return;
     if (tx.chainId && Number(tx.chainId) !== network.chainId) return;
-    const targets = receiptBalanceTargets(tx);
+    const targets = receiptBalanceTargets(tx, network.chainId);
     const provider = this.ethereumTransaction?.web3Provider;
     if (!provider) return;
     // One shared, uncached head read per receipt, not one per affected token.
@@ -14743,6 +14592,11 @@ class MainController {
       await this.ensureActiveAccountCompatibleWithNetwork(network);
     assertCurrent();
 
+    if (isBitcoinBased) {
+      await this.refreshSelectedPaymentProfile();
+      assertCurrent();
+    }
+
     const historySaveScope = isBitcoinBased
       ? undefined
       : this.capturePostSwitchHistoryScope(isCurrent);
@@ -14900,21 +14754,29 @@ class MainController {
   // Transaction utilities from sysweb3-utils (previously from ControllerUtils)
   private txUtils = txUtils();
 
-  private verifySyscoinPsbt = async (
+  private async verifySyscoinPsbt(
     psbtData: any,
     read: ReturnType<typeof createOwnedUtxoBlockbookRead>,
     onFundingProgress?: (completed: number, total: number) => void
-  ) => {
+  ) {
     read.assertCurrent();
     const activeNetwork = store.getState().vault.activeNetwork;
-    return verifyPsbtEnvelope(
+    const verified = await verifyPsbtEnvelope(
       activeNetwork,
       psbtData,
       read,
       read.assertCurrent,
-      onFundingProgress
+      onFundingProgress,
+      async (transactionHex) => {
+        const id = psbtData?.sentryFeeAuthorization;
+        if (!id) throw new Error('SENTRY_FEE_AUTHORIZATION_REQUIRED');
+        const sentry = await this.getSentryController();
+        read.assertCurrent();
+        return sentry.getFeeParents(id, transactionHex);
+      }
     );
-  };
+    return verified;
+  }
 
   public async prepareSentryFeePsbt(
     psbtData: any,
@@ -14960,21 +14822,23 @@ class MainController {
   }
 
   private getSentryCollateralScope() {
-    const { vault } = store.getState();
+    const { vault, vaultGlobal } = store.getState();
     if (
       !vault.isBitcoinBased ||
       vault.activeNetwork.kind !== INetworkType.Syscoin
     )
       return undefined;
-    if (
-      !Object.values(SENTRY_NETWORKS).some(
-        (network) => network.chainId === vault.activeNetwork.chainId
-      )
-    )
-      return undefined;
-    const rootPublicIdentity = vault.accounts.HDAccount?.[0]?.xpub;
+    if (!canonicalSentryNetwork(vault.activeNetwork.chainId)) return undefined;
+    const root = vault.accounts.HDAccount?.[0];
+    const rootPublicIdentity = root?.paymentIdentity ?? root?.xpub;
     if (!rootPublicIdentity) return undefined;
-    const network = getSentryNetwork(vault.activeNetwork);
+    const network = getSentryNetwork({
+      ...vault.activeNetwork,
+      utxoBackendChain: resolvePinnedUtxoBackendChain(
+        vault.activeNetwork,
+        vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      ),
+    });
     return {
       walletIdentity: rootPublicIdentity,
       genesisHash: SENTRY_NETWORKS[network].genesisHash,
@@ -14989,11 +14853,18 @@ class MainController {
   private async assertNoSentryCollateralInputs(
     psbtOrResolve:
       | { txInputs: { hash: Uint8Array; index: number }[] }
-      | (() => { txInputs: { hash: Uint8Array; index: number }[] })
+      | (() => { txInputs: { hash: Uint8Array; index: number }[] }),
+    authorizedCollateralInput?: { txid: string; vout: number }
   ) {
     const reservations = await this.getProtectedSentryOutpoints();
     const protectedIds = new Set(
-      reservations.map(({ txid, vout }) => `${txid}:${vout}`)
+      reservations
+        .filter(
+          ({ txid, vout }) =>
+            txid !== authorizedCollateralInput?.txid ||
+            vout !== authorizedCollateralInput.vout
+        )
+        .map(({ txid, vout }) => `${txid}:${vout}`)
     );
     if (!protectedIds.size) return;
     const psbt =
@@ -15030,8 +14901,8 @@ class MainController {
       [KeyringAccountType.HDAccount, KeyringAccountType.Imported].includes(
         signing.context.account.type
       ) &&
-      typeof selectedAccount?.xprv === 'string' &&
-      selectedAccount.xprv.length > 0;
+      !!selectedAccount &&
+      (!!selectedAccount.xprv || isMnemonicPaymentAccount(selectedAccount));
     const activeNetwork = { ...vault.activeNetwork };
     const config = getNetworkConfig(
       activeNetwork.slip44,
@@ -15196,20 +15067,79 @@ class MainController {
     );
   }
 
+  private readCompactPayment<T>(
+    account: IKeyringAccountState,
+    type: KeyringAccountType,
+    network: INetwork,
+    signal: AbortSignal | undefined,
+    check: () => void,
+    project: (read: ReturnType<typeof createOwnedUtxoBlockbookRead>) => T,
+    readWindow?: ReadPaymentBalanceWindow,
+    paymentBalance?: PaymentWindowSnapshot
+  ) {
+    return this.withOwnedUtxoRead(
+      {
+        kind: 'wallet',
+        paymentBalance,
+        url: network.url,
+        address: account.address,
+        xpub: account.xpub,
+        paymentNetwork: p2mrPaymentNetwork(network),
+      },
+      check,
+      async (read) => {
+        for (const descriptor of account.paymentWatchPages ?? [])
+          read.authorizeP2MRWatchPage(descriptor);
+        await this.getActiveKeyring().discoverPaymentSuccessorOutputs(
+          readWindow
+            ? {
+                ...read,
+                discoverCompactOutputs: (derive, guard) =>
+                  read.discoverCompactOutputs(derive, guard, readWindow),
+              }
+            : read,
+          { id: account.id, type, expectedXpub: account.xpub }
+        );
+        check();
+        return project(read);
+      },
+      signal,
+      true
+    );
+  }
+
   private async withOwnedUtxoRead<T>(
     scope: UtxoBlockbookReadScope,
     assertCurrent: () => void,
     operation: (
       read: ReturnType<typeof createOwnedUtxoBlockbookRead>
     ) => Promise<T>,
-    approvalSignal?: AbortSignal
+    approvalSignal?: AbortSignal,
+    persistPaymentHistory = false
   ): Promise<T> {
     return this.withUtxoReadOwner(
       assertCurrent,
       (signal) =>
         withWalletBackend(scope.url, async () => {
+          const compactWallet =
+            persistPaymentHistory &&
+            scope.kind === 'wallet' &&
+            scope.xpub.startsWith('p2mrw1:') &&
+            (scope.paymentNetwork === 'mainnet' ||
+              scope.paymentNetwork === 'testnet');
+          const walletId =
+            compactWallet && (await localPaymentWalletId(assertCurrent));
           const read = createOwnedUtxoBlockbookRead(
-            scope,
+            scope.kind === 'wallet' && walletId
+              ? {
+                  ...scope,
+                  compactHistoryCheckpoint:
+                    extensionCompactHistoryCheckpointStore(
+                      chromeStorage,
+                      walletId
+                    ),
+                }
+              : scope,
             signal,
             assertCurrent,
             globalThis.fetch.bind(globalThis)
@@ -15300,14 +15230,37 @@ class MainController {
     const networkGeneration = this.networkRequestGeneration;
     const keyring = this.getActiveKeyring();
     const { vault, vaultGlobal } = store.getState();
-    const { currency } = vault.activeNetwork;
+    const { chainId, currency, kind, slip44 } = vault.activeNetwork;
     const pin = resolvePinnedUtxoBackendChain(
       vault.activeNetwork,
-      vaultGlobal.networks?.syscoin?.[vault.activeNetwork.chainId]
+      vaultGlobal.networks?.syscoin?.[chainId]
     );
+    // Cold-restored active copies may omit the backend pin. Only the matching
+    // registered endpoint can supply it for the signing policy.
+    assertSupportedSyscoinNetwork({
+      chainId,
+      kind,
+      slip44,
+      utxoBackendChain: pin,
+    });
     const selected = { ...vault.activeAccount };
     const account = vault.accounts[selected.type]?.[selected.id];
     if (!vault.isBitcoinBased || !account)
+      throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
+    if (
+      (account.paymentProfile ||
+        account.paymentSuite ||
+        p2mrAddressChain(account.address, vault.activeNetwork.chainId)) &&
+      (!isP2MRPaymentRegistration({
+        ...vault.activeNetwork,
+        utxoBackendChain: pin,
+      }) ||
+        !isAccountCompatibleWithNetwork(
+          account,
+          selected.type,
+          vault.activeNetwork
+        ))
+    )
       throw new Error(UTXO_SIGNING_CONTEXT_CHANGED);
     const context: IUtxoSigningContext = {
       account: {
@@ -15365,6 +15318,8 @@ class MainController {
         current.vault.activeAccount.type !== selected.type ||
         currentAccount?.address !== context.account.address ||
         currentAccount?.xpub !== context.account.xpub ||
+        currentAccount?.paymentProfile !== account.paymentProfile ||
+        currentAccount?.paymentSuite !== account.paymentSuite ||
         current.vault.activeNetwork.chainId !== context.chainId ||
         current.vault.activeNetwork.kind !== context.kind ||
         current.vault.activeNetwork.url !== context.rpcUrl ||
@@ -15391,7 +15346,8 @@ class MainController {
     };
     const assertSoftwareSpend = (
       inputScripts: readonly Uint8Array[],
-      outputs: readonly { script: Uint8Array }[] = []
+      outputs: readonly { script: Uint8Array }[] = [],
+      ownsPaymentScript?: (script: Uint8Array) => boolean
     ) => {
       assertWalletReviewCurrent();
       const current = store.getState().vault;
@@ -15404,18 +15360,53 @@ class MainController {
         selected.type !== KeyringAccountType.Trezor &&
         selectedAccount?.isLedgerWallet !== true &&
         selectedAccount?.isTrezorWallet !== true
-      )
+      ) {
+        const paymentNetwork = p2mrPaymentNetwork(context);
+        const ordinaryInputs = inputScripts.filter((script) => {
+          if (
+            paymentNetwork &&
+            selectedAccount?.paymentProfile === 'p2mr-hd-v1' &&
+            (ownsPaymentScript?.(script) ||
+              ownsCachedPaymentScript(selectedAccount, script, paymentNetwork))
+          )
+            return false;
+          if (
+            !paymentNetwork ||
+            !isP2MRScript(script) ||
+            selected.type !== KeyringAccountType.Imported ||
+            !selectedAccount?.address ||
+            (paymentNetwork === 'regtest' &&
+              selectedAccount.paymentSuite !== 'regtest-shrincs')
+          )
+            return true;
+          const decoded = syscoinjs.utils.bitcoinjs.address.fromBech32(
+            selectedAccount.address
+          );
+          return (
+            decoded.version !== 2 ||
+            decoded.prefix !==
+              p2mrPaymentParameters(paymentNetwork).encoding.bech32Hrp ||
+            !Buffer.from(decoded.data).equals(Buffer.from(script.subarray(2)))
+          );
+        });
         assertUtxoSoftwareSpend(context, [
-          ...inputScripts,
-          ...outputs.map(({ script }) => script),
+          ...ordinaryInputs,
+          ...outputs
+            .map(({ script }) => script)
+            .filter((script) => !paymentNetwork || !isP2MRScript(script)),
         ]);
+      }
     };
     assertCurrent();
     return {
       context,
+      usesLedger:
+        selected.type === KeyringAccountType.Ledger ||
+        account.isLedgerWallet === true,
       assertCurrent,
       walletReviewScope,
       assertWalletReviewCurrent,
+      dappReviewed: !!authority,
       assertSoftwareSpend,
       keyring,
       transactions: keyring.syscoinTransaction,
@@ -15423,20 +15414,38 @@ class MainController {
         operation: (
           read: ReturnType<typeof createOwnedUtxoBlockbookRead>
         ) => Promise<T>,
-        readSignal?: AbortSignal
+        readSignal?: AbortSignal,
+        paymentBalance?: PaymentWindowSnapshot
       ) =>
         this.withOwnedUtxoRead(
           {
             kind: 'wallet',
+            paymentBalance,
             url: context.rpcUrl,
             xpub: context.account.xpub,
             address: context.account.address,
+            paymentNetwork: p2mrPaymentNetwork(context),
           },
           assertWalletReviewCurrent,
-          (read) =>
-            operation(
+          async (read) => {
+            if (
+              account.paymentProfile === 'p2mr-hd-v1' &&
+              p2mrPaymentNetwork(context) === 'regtest'
+            ) {
+              await read.assertP2MRPaymentActive(REGTEST_SHRINCS_GENESIS);
+            }
+            return operation(
               Object.freeze({
                 ...read,
+                getP2MRIssuedState: () => {
+                  read.assertCurrent();
+                  return this.getRetainedUtxoRecords()
+                    .addressDiscovery(
+                      { keyring, assertCurrent: read.assertCurrent },
+                      this.utxoRecordOwner(vault.activeNetwork, context.account)
+                    )
+                    .getP2MRIssuedState();
+                },
                 allocateUtxoAddress: (
                   select: Parameters<
                     ReturnType<
@@ -15457,8 +15466,10 @@ class MainController {
                     .allocateUtxoAddress(select);
                 },
               })
-            ),
-          approvalSignal ?? readSignal
+            );
+          },
+          approvalSignal ?? readSignal,
+          !authority
         ),
     };
   }
@@ -15484,7 +15495,14 @@ class MainController {
     params: Omit<
       Parameters<MainController['signSyscoinPsbt']>[0],
       'expectedContext'
-    > & { verifyAvailableInputs?: boolean },
+    > & {
+      compact?: CompactPaymentReview;
+      replacementPayment?: {
+        inputs: CompactPaymentReview['inputs'];
+        pages: readonly string[];
+      };
+      verifyAvailableInputs?: boolean;
+    },
     signing: ReturnType<MainController['captureUtxoSigningContext']>,
     sdk: PsbtSigningPorts['sdk'] = signing.transactions,
     verifiedWitnessPsbt?: VerifiedSigningPsbt
@@ -15496,13 +15514,18 @@ class MainController {
       ReturnType<MainController['getSentryController']>
     >;
     const host: PsbtSigningPorts = {
+      paymentAddress: signing.context.account.address,
+      ledger: signing.context.account.type === KeyringAccountType.Ledger,
       network,
       sdk,
       assertCurrent,
       assertSoftwareSpend: signing.assertSoftwareSpend,
-      assertUnprotected: async (resolve, check) => {
+      assertUnprotected: async (resolve, check, authorizedCollateralInput) => {
         check();
-        await this.assertNoSentryCollateralInputs(resolve);
+        await this.assertNoSentryCollateralInputs(
+          resolve,
+          authorizedCollateralInput
+        );
         check();
       },
       withSignatureRelease: (operation) =>
@@ -15539,6 +15562,30 @@ class MainController {
     };
     signing.assertSoftwareSpend([]);
     return signing.withRead(async (read) => {
+      const replacementPayment = params.replacementPayment;
+      if (replacementPayment) {
+        const networkName = p2mrPaymentNetwork(signing.context);
+        if (networkName !== 'mainnet' && networkName !== 'testnet')
+          throw new Error('Expected a public SYS payment network');
+        await read.assertP2MRPaymentActive(
+          SENTRY_NETWORKS[networkName].genesisHash
+        );
+        for (const page of replacementPayment.pages)
+          read.authorizeP2MRWatchPage(page);
+        read.authorizeReviewedPaymentSuccessors(replacementPayment.inputs);
+      }
+      const compact = params.compact;
+      if (compact?.inputs.length)
+        read.authorizeReviewedPaymentSuccessors(compact.inputs);
+      const signingRead = compact?.inputs.length
+        ? {
+            ...read,
+            reservePaymentSuccessor: bindPaymentSuccessorReservation(
+              await compactSendJournal(assertCurrent),
+              read.observeCompactOutput
+            ),
+          }
+        : read;
       const verified =
         verifiedWitnessPsbt ??
         (await this.verifySyscoinPsbt(params.psbt, read));
@@ -15547,21 +15594,37 @@ class MainController {
         ? {
             ...host,
             sdk: {
-              async signPSBT(input, signingRead) {
+              async signPSBT(input, context) {
                 await read.assertReviewedInputsAvailable(
                   utxoInputOutpoints(verified.psbt.txInputs)
                 );
-                return sdk.signPSBT(input, signingRead);
+                return sdk.signPSBT(input, context);
               },
             } satisfies PsbtSigningPorts['sdk'],
           }
         : host;
-      return signVerifiedPsbt(confirmedHost, {
+      const ownedHost =
+        compact || replacementPayment
+          ? {
+              ...confirmedHost,
+              assertSoftwareSpend: (
+                inputs: readonly Uint8Array[],
+                outputs: readonly { script: Uint8Array }[]
+              ) =>
+                signing.assertSoftwareSpend(
+                  inputs,
+                  outputs,
+                  read.ownsPaymentScript
+                ),
+            }
+          : confirmedHost;
+      return signVerifiedPsbt(ownedHost, {
         psbt: PsbtUtils.toPali(verified.psbt),
         verified,
         review: params.utxoFeeReview ?? null,
+        dappReviewed: signing.dappReviewed,
         feeAuthorization: params.psbt?.sentryFeeAuthorization ?? null,
-        read,
+        read: signingRead,
         signal: read.signal,
         assertCurrent,
       });
@@ -15600,15 +15663,27 @@ class MainController {
       ) {
         throw new Error('Decoded outputs do not match the PSBT');
       }
+      const transfer = reviewSysxTransfer(
+        { psbt: verifiedPsbt, summary },
+        store.getState().vault.activeNetwork,
+        signing.context.account.address,
+        decoded
+      );
       const burn = bindVerifiedSyscoinBurn(
         verifiedPsbt.version,
         decoded.syscoin?.burn,
         summary.burnDestination
       );
       decoded.feeSatoshis = summary.feeSatoshis;
+      decoded.sysxConversionSatoshis =
+        transfer?.version === 139 ? transfer.amount : undefined;
       signing.assertCurrent();
       if (sentry) decoded.sentry = sentry;
+      // The decoder copies caller-supplied display metadata. Keep it out
+      // of the review and its JSON export alongside the verified amounts.
+      for (const input of decoded.vin ?? []) delete input.assetInfo;
       decoded.vout.forEach((output: any, index: number) => {
+        delete output.assetInfo;
         output.valueSatoshis = summary.outputValuesSatoshis[index];
       });
       if (decoded.syscoin) {
@@ -15710,6 +15785,7 @@ class MainController {
     scope: IWalletNavigationScope,
     recheck = false
   ) {
+    this.captureLegacyEvmWallet().assertCurrent();
     const read = this.captureFreshEvmRead(scope);
     const { vault } = store.getState();
     const account =
@@ -15843,6 +15919,7 @@ class MainController {
     const network = {
       ...(configuredNetwork ?? store.getState().vault.activeNetwork),
     };
+    assertSupportedSyscoinNetwork(network);
     const keyring = this.getActiveKeyring();
     const session = this.walletSessionGeneration;
     const generation = this.walletStateGeneration;
@@ -16355,8 +16432,39 @@ class MainController {
       }
 
       let receipt = null;
+      let rawFrameReceipt;
       try {
-        receipt = await provider.getTransactionReceipt(hash);
+        if (
+          reportUnavailable === true &&
+          tx.type === 6 &&
+          provider._getConnection().url === url &&
+          findFrameHistoryNetwork(String(chainId), url)
+        ) {
+          // Ethers drops Frame settlement fields. Normalize the same response
+          // so status and log indices retain their usual provider semantics.
+          rawFrameReceipt = await provider.send('eth_getTransactionReceipt', [
+            hash,
+          ]);
+          if (
+            rawFrameReceipt &&
+            isNevmFrameChainId(Number(chainId)) &&
+            rawFrameReceipt.type !== '0x6'
+          )
+            throw new Error('Unexpected NEVM Frame receipt type');
+          if (rawFrameReceipt)
+            receipt = provider._wrapTransactionReceipt(
+              {
+                ...rawFrameReceipt,
+                effectiveGasPrice:
+                  rawFrameReceipt.effectiveGasPrice ??
+                  rawFrameReceipt.gasPrice ??
+                  tx.gasPrice?.toString(),
+              },
+              Network.from(chainId)
+            );
+        } else {
+          receipt = await provider.getTransactionReceipt(hash);
+        }
       } catch (error) {
         if (reportUnavailable === true) throw error;
         console.log(
@@ -16372,8 +16480,14 @@ class MainController {
         tx.blockNumber !== undefined
       )
         throw new Error('Mined transaction receipt unavailable');
-      // Pending transactions have zero confirmations without a head lookup.
-      const latestBlock = receipt ? await provider.getBlockNumber() : 0;
+      // Both depend on the receipt, so let the provider batch the two reads.
+      // Keep the canonical header check even if the head lags on a replica.
+      const [latestBlock, block] = receipt
+        ? await Promise.all([
+            provider.getBlockNumber(),
+            provider.getBlock(receipt.blockNumber),
+          ])
+        : [0, null];
       check();
       const blockNumber = receipt
         ? this.convertHexValue(receipt.blockNumber, 'number')
@@ -16386,8 +16500,6 @@ class MainController {
       let timestamp = Math.floor(Date.now() / 1000);
       if (receipt) {
         try {
-          const block = await provider.getBlock(receipt.blockNumber);
-          check();
           const identity = {
             hash,
             from: tx.from,
@@ -16395,9 +16507,9 @@ class MainController {
             blockHash: tx.blockHash,
             blockNumber: tx.blockNumber,
           };
-          if (reportUnavailable === true && receipt.status == null) {
+          if (reportUnavailable === true && isNil(receipt.status)) {
             readHistoricalEvmReceiptRoot(receipt, String(chainId));
-            if (tx.type !== 0 || tx.blockHash == null || tx.blockNumber == null)
+            if (tx.type !== 0 || isNil(tx.blockHash) || isNil(tx.blockNumber))
               throw new Error('Historical transaction placement unavailable');
             assertEvmReceiptPlacement(identity, receipt, block);
           } else {
@@ -16415,7 +16527,7 @@ class MainController {
 
       // Convert status from hex to boolean for proper comparison
       const isSuccess =
-        receipt && receipt.status != null
+        receipt && !isNil(receipt.status)
           ? this.convertHexValue(receipt.status, 'number') === 1
           : null;
 
@@ -16426,6 +16538,21 @@ class MainController {
           tx.signature.legacyChainId !== BigInt(chainId))
       )
         throw new Error('History transaction network changed');
+      const placedFrame =
+        rawFrameReceipt &&
+        receipt?.index === tx.index &&
+        block?.transactions?.[tx.index]?.toLowerCase() === hash.toLowerCase();
+      const reportedFrameFee =
+        placedFrame &&
+        readReportedFrameFee(
+          rawFrameReceipt,
+          tx,
+          String(chainId),
+          url,
+          block?.baseFeePerGas ?? undefined
+        );
+      const partialFrame =
+        placedFrame && hasSurvivingFrameLogs(rawFrameReceipt);
       // Return transaction in the same format as API (normalize for Enhanced component)
       return {
         hash: tx.hash,
@@ -16448,6 +16575,8 @@ class MainController {
         gasLimit: this.convertHexValue(tx.gasLimit), // Enhanced component expects gasLimit
         nonce: this.convertHexValue(tx.nonce, 'number'),
         gasUsed: receipt ? this.convertHexValue(receipt.gasUsed) : null,
+        ...(reportedFrameFee && { reportedFrameFee }),
+        ...(partialFrame && { partialFrame }),
         // Use effectiveGasPrice from receipt if available (more accurate for EIP-1559)
         effectiveGasPrice: receipt
           ? this.convertHexValue(receipt.effectiveGasPrice ?? receipt.gasPrice)
@@ -17275,6 +17404,17 @@ class MainController {
           signal,
           assertCurrent: assertReadCurrent,
           identityContext: String(this.walletSessionGeneration),
+          utxoPaymentNetwork: p2mrPaymentNetwork(activeNetwork),
+          readCompactBalance: (readWindow) =>
+            this.readCompactPayment(
+              storedAccount,
+              resolvedType,
+              activeNetwork,
+              signal,
+              assertReadCurrent,
+              (read) => read.successorBalance(),
+              readWindow
+            ),
         }
       )
     );

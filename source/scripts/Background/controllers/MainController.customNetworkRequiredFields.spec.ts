@@ -14,13 +14,13 @@ jest.mock('./providers/utxoRpcVerification', () => ({
     const { findUtxoCoinByRegistration } = jest.requireActual(
       '@sidhujag/sysweb3-network'
     );
-    const coin = findUtxoCoinByRegistration({ chainId: 2, slip44: 2 });
+    const coin = findUtxoCoinByRegistration({ chainId: 57, slip44: 57 });
     return operation({
       assertCurrent,
       signal: new AbortController().signal,
       readJson: async (url: string) =>
         url.endsWith('/api/v2/')
-          ? { blockbook: { network: 'LTC' }, backend: { chain: 'main' } }
+          ? { blockbook: { network: 'SYS' }, backend: { chain: 'main' } }
           : { blockHash: coin.hashGenesisBlock },
     });
   },
@@ -32,6 +32,7 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   PsbtUtils: {},
 }));
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { loadState, walletPersistenceGate } from 'state/paliStorage';
 import store, { persistMainStateStrict } from 'state/store';
 import { setNetworks } from 'state/vaultGlobal';
@@ -52,10 +53,10 @@ const source: INetwork = {
 };
 const target: INetwork = {
   ...source,
-  chainId: 31337,
+  chainId: 5700,
   label: 'Custom synthetic chain',
   currency: 'tst',
-  url: 'https://custom.synthetic.invalid',
+  url: createExtensionEvmNetworks()[5700].url,
 };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 let wallet: any;
@@ -168,12 +169,12 @@ describe.each(['add', 'edit'] as const)(
         currency: ' tst ',
       };
       await invoke(proposal);
-      expect(store.getState().vaultGlobal.networks.ethereum[31337]).toEqual({
+      expect(store.getState().vaultGlobal.networks.ethereum[5700]).toEqual({
         ...proposal,
-        ...(mode === 'add' ? { default: false } : {}),
+        ...(mode === 'add' ? { default: false, coingeckoId: 'syscoin' } : {}),
       });
-      expect((await loadState()).vaultGlobal.networks.ethereum[31337]).toEqual(
-        store.getState().vaultGlobal.networks.ethereum[31337]
+      expect((await loadState()).vaultGlobal.networks.ethereum[5700]).toEqual(
+        store.getState().vaultGlobal.networks.ethereum[5700]
       );
       expect(writes).toBe(1);
     });
@@ -184,8 +185,9 @@ describe.each(['add', 'edit'] as const)(
         const utxo = {
           ...target,
           kind: INetworkType.Syscoin,
-          chainId: 111,
-          slip44: 111,
+          chainId: 57,
+          slip44: 57,
+          utxoBackendChain: 'main',
           currency: 'sys',
         } as unknown as INetwork;
         const invoke = await prepare(mode, utxo);
@@ -204,21 +206,23 @@ describe.each(['add', 'edit'] as const)(
       const utxo = {
         ...target,
         kind: INetworkType.Syscoin,
-        chainId: 2,
-        slip44: 2,
+        chainId: 57,
+        slip44: 57,
         label: '  Synthetic UTXO  ',
-        currency: ' LTC ',
+        currency: ' SYS ',
         utxoBackendChain: 'main',
       };
       const invoke = await prepare(mode, utxo);
       await invoke(utxo);
-      const live = store.getState().vaultGlobal.networks.syscoin[2];
+      const live = store.getState().vaultGlobal.networks.syscoin[57];
       expect(live).toEqual({
         ...utxo,
-        currency: 'ltc',
+        currency: 'sys',
         ...(mode === 'add' ? { default: false } : {}),
       });
-      expect((await loadState()).vaultGlobal.networks.syscoin[2]).toEqual(live);
+      expect((await loadState()).vaultGlobal.networks.syscoin[57]).toEqual(
+        live
+      );
       expect(writes).toBe(1);
       expect(globalThis.fetch).not.toHaveBeenCalled();
     });

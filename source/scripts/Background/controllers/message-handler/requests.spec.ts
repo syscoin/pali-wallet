@@ -6,6 +6,9 @@ jest.mock('@sidhujag/sysweb3-keyring', () => ({
   PsbtUtils: {},
 }));
 
+import { sentryP2MRAddress } from '@sidhujag/sysweb3-sentry/p2mr';
+
+import { SENTRY_NETWORKS } from '../../../../shared/sentryNetworks';
 import { getController } from 'scripts/Background';
 
 import { getMethodConfig } from './method-registry';
@@ -15,78 +18,25 @@ import { methodRequest } from './requests';
 describe.each([
   'wallet_requestSmartAccountModuleInstall',
   'wallet_requestSmartAccountModuleUninstall',
-])('%s public module schema admission', (method) => {
+])('%s is retired', (method) => {
   afterEach(() => jest.restoreAllMocks());
-
   it.each([
-    [{}],
-    [{ address: 'invalid-address', name: '', initData: 'not-hex' }],
-    [
-      [
-        {
-          address: 'public-address',
-          riskAcknowledged: true,
-          acknowledged: true,
-          privateKey: 'secret',
-        },
-        { address: 123 },
-      ],
-    ],
-  ])(
-    'preserves parser compatibility while forwarding only public fields: %p',
-    async (params) => {
-      const execute = jest
-        .spyOn(getPipelineInstance()!, 'execute')
-        .mockResolvedValueOnce(null);
-      await expect(
-        methodRequest('https://requester.example', {
-          method,
-          params: params as any,
-        })
-      ).resolves.toBeNull();
-      const raw = Array.isArray(params) ? params[0] : params;
-      const publicFields = Object.fromEntries(
-        Object.entries(raw).filter(
-          ([key, value]) =>
-            ['address', 'name', 'initData'].includes(key) && value !== undefined
-        )
-      );
-      expect(execute.mock.calls[0]![0].originalRequest.params).toEqual([
-        publicFields,
-      ]);
-      expect(
-        Object.isFrozen(execute.mock.calls[0]![0].originalRequest.params![0])
-      ).toBe(true);
-    }
-  );
-
-  it.each([
+    [{ address: '0x' + '11'.repeat(20), initData: '0x' }],
+    [{ address: null }],
     [undefined],
-    [null],
-    [[]],
-    [[null]],
-    [[[]]],
-    [[{ address: null }]],
-    [[{ name: false }]],
-    [[{ initData: 123 }]],
-  ])(
-    'preserves -32602 before account selection or UI for malformed input: %p',
-    async (params) => {
-      jest.mocked(getController).mockClear();
-      const execute = jest.spyOn(getPipelineInstance()!, 'execute');
-      await expect(
-        methodRequest('https://requester.example', {
-          method,
-          params: params as any,
-        })
-      ).rejects.toMatchObject({
-        code: -32602,
-        message: 'Invalid smart account module',
-      });
-      expect(execute).not.toHaveBeenCalled();
-      expect(getController).not.toHaveBeenCalled();
-    }
-  );
+  ])('refuses %p before account selection or UI', async (request) => {
+    jest.mocked(getController).mockClear();
+    const execute = jest.spyOn(getPipelineInstance()!, 'execute');
+    expect(getMethodConfig(method)).toBeUndefined();
+    await expect(
+      methodRequest('https://requester.example', {
+        method,
+        params: request ? [request] : undefined,
+      })
+    ).rejects.toMatchObject({ code: -32601 });
+    expect(execute).not.toHaveBeenCalled();
+    expect(getController).not.toHaveBeenCalled();
+  });
 });
 
 describe('public read lifetime propagation through actual method admission', () => {
@@ -174,47 +124,25 @@ describe('malformed transaction requests settle before admission', () => {
   );
 });
 
-describe('smart account preparation admission', () => {
-  afterEach(() => jest.restoreAllMocks());
-  const method = 'wallet_prepareSmartAccount';
-  const host = 'https://requester.example';
-  const removed = { id: 'p256-webauthn' };
-
+describe('retired ERC-4337 wallet RPC methods', () => {
   it.each([
-    { authenticator: removed },
-    { initialAuthenticator: removed },
-    { authenticator: { id: 'slh-dsa' }, initialAuthenticator: { id: 'ecdsa' } },
-    { authenticator: { id: 'ecdsa' }, policy: { authenticator: removed } },
-    { policy: { authenticator: [] } },
-    { policy: false },
-    { initialAuthenticator: null },
-    { authenticator: { id: 'ecdsa', config: { owners: [] } } },
-    null,
-  ])('rejects %p before opening any approval', async (request) => {
+    'wallet_prepareSmartAccount',
+    'wallet_getSmartAccountModules',
+    'wallet_requestSmartAccountModuleInstall',
+    'wallet_requestSmartAccountModuleUninstall',
+  ])('rejects %s before an approval or wallet lookup', async (method) => {
     jest.mocked(getController).mockClear();
     const execute = jest.spyOn(getPipelineInstance()!, 'execute');
-    await expect(
-      methodRequest(host, { method, params: [request] })
-    ).rejects.toMatchObject({
-      code: -32602,
-      message: expect.stringContaining('Supported authenticators'),
-    });
-    expect(execute).not.toHaveBeenCalled();
-    expect(getController).not.toHaveBeenCalled();
-  });
-
-  it.each([{}, { authenticator: { id: 'slh-dsa' } }])(
-    'forwards valid requests %p',
-    async (request) => {
-      const execute = jest
-        .spyOn(getPipelineInstance()!, 'execute')
-        .mockResolvedValue({});
-      await methodRequest(host, { method, params: [request] });
-      expect(execute.mock.calls[0][0].originalRequest.params).toEqual([
-        request,
-      ]);
+    try {
+      await expect(
+        methodRequest('https://requester.example', { method, params: [{}] })
+      ).rejects.toMatchObject({ code: -32601 });
+      expect(execute).not.toHaveBeenCalled();
+      expect(getController).not.toHaveBeenCalled();
+    } finally {
+      execute.mockRestore();
     }
-  );
+  });
 });
 
 describe('malformed signing/network requests settle before admission', () => {
@@ -423,6 +351,7 @@ describe('provider-facing signing methods', () => {
       })
     ).rejects.toMatchObject({
       code: 4200,
+      message: 'eth_sign is not supported.',
     });
   });
 });
@@ -496,4 +425,115 @@ describe('personal_sign byte encoding admission', () => {
       expect(params).toEqual(original);
     }
   );
+});
+
+describe('saved P2MR provider responses', () => {
+  afterEach(() => jest.restoreAllMocks());
+  it.each(['sys_getChangeAddress', 'wallet_getChangeAddress'])(
+    '%s publishes only active change children of the still-approved HD account',
+    async (method) => {
+      const origin = 'https://requester.example';
+      const { genesisHash } = SENTRY_NETWORKS.mainnet;
+      const descriptor = (start: number, receive: string, change: string) =>
+        [
+          'p2mrw1',
+          genesisHash,
+          start,
+          start,
+          receive.repeat(32),
+          change.repeat(32),
+        ].join(':');
+      const address = (root: string) =>
+        sentryP2MRAddress(root.repeat(32), 'sys');
+      const granted = {
+        id: 4,
+        address: address('11'),
+        xpub: descriptor(0, '11', '22'),
+        paymentProfile: 'p2mr-hd-v1',
+        paymentWatchPages: [descriptor(20, '33', '44')],
+      };
+      let account = granted;
+      const getNetwork = jest.fn(() => ({
+        kind: 'syscoin',
+        chainId: 57,
+        slip44: 57,
+      }));
+      const status = jest.fn(async () => true);
+      const assertCurrent = jest.fn();
+      const captureApproval = jest.fn(() => assertCurrent);
+      (getController as jest.Mock).mockReturnValue({
+        wallet: { getP2MRPaymentActive: status },
+        dapp: {
+          captureApproval,
+          getAccount: () => account,
+          getNetwork,
+        },
+      });
+      const execute = jest.spyOn(getPipelineInstance()!, 'execute');
+      const read = (result: string) => {
+        execute.mockResolvedValueOnce(result);
+        return methodRequest(origin, { method });
+      };
+      await expect(read(address('22'))).resolves.toBe(address('22'));
+      await expect(read(address('44'))).resolves.toBe(address('44'));
+      expect(captureApproval).toHaveBeenCalledWith(origin);
+      expect(assertCurrent).toHaveBeenCalledTimes(2);
+      expect(status).toHaveBeenLastCalledWith(address('44'));
+      getNetwork.mockReturnValueOnce({
+        kind: 'syscoin',
+        chainId: 5700,
+        slip44: 1,
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      for (const root of ['11', '33', '55'])
+        await expect(read(address(root))).rejects.toMatchObject({ code: 4100 });
+      status.mockResolvedValueOnce(false);
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      status.mockImplementationOnce(async () => {
+        account = { ...granted, id: 5 };
+        return true;
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4100 });
+      account = granted;
+      status.mockImplementationOnce(async () => {
+        account = { ...granted, paymentWatchPages: [] };
+        return true;
+      });
+      await expect(read(address('44'))).rejects.toMatchObject({ code: 4100 });
+      account = granted;
+      assertCurrent.mockImplementationOnce(() => {
+        throw Object.assign(new Error('Revoked'), { code: 4001 });
+      });
+      await expect(read(address('22'))).rejects.toMatchObject({ code: 4001 });
+    }
+  );
+
+  it('rechecks preparation and the approved account before returning its address', async () => {
+    const origin = 'https://requester.example';
+    const address = 'sys1z' + 'q'.repeat(52);
+    let connected = address;
+    const status = jest.fn(async () => true);
+    const assertCurrent = jest.fn();
+    (getController as jest.Mock).mockReturnValue({
+      wallet: { getP2MRPaymentActive: status },
+      dapp: {
+        captureApproval: () => assertCurrent,
+        getAccount: () => ({ address: connected }),
+      },
+    });
+    jest
+      .spyOn(getPipelineInstance()!, 'execute')
+      .mockResolvedValue({ address, xpub: address });
+    const read = () => methodRequest(origin, { method: 'sys_getAccount' });
+    await expect(read()).resolves.toEqual({ address, xpub: address });
+    expect(assertCurrent).toHaveBeenCalledTimes(1);
+    status.mockResolvedValueOnce(false);
+    await expect(read()).rejects.toMatchObject({ code: 4100 });
+    status.mockImplementationOnce(async () => {
+      connected = '';
+      return true;
+    });
+    await expect(read()).rejects.toMatchObject({ code: 4100 });
+    expect(status).toHaveBeenCalledTimes(3);
+  });
 });

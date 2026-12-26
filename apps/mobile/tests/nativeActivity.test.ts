@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { activityRowKey, findActivityRow, NativeActivity, type NativeActivityRuntime } from '../src/activity/nativeActivity.ts';
-import { ActivityExplorerReader, type ActivityFeed, type DiscoveredActivityCandidate } from '../src/activity/explorerReader.ts';
-import { ActivityReceiptReader, type ActivityTransactionObservation } from '../src/activity/receiptReader.ts';
+import { ActivityExplorerReader, decodeActivityPage, type ActivityFeed, type DiscoveredActivityCandidate } from '../src/activity/explorerReader.ts';
+import { ActivityFrameLimitError, ActivityReceiptError, ActivityReceiptReader, type ActivityFrameSummary, type ActivityTransactionObservation } from '../src/activity/receiptReader.ts';
+import { activityRowDirection } from '../src/activity/activityFiltering.ts';
 import { createActivityScope, DEFAULT_ACTIVITY_VIEW, type ActivityCandidate, type ArchivedActivityRecord, type EvmActivityReadScope as ActivityScope, type ActivityViewState, type LocalActivityRecord, type TerminalActivityRecord } from '../src/activity/types.ts';
 import { EVM_ACTIVITY_CURSOR_STALE, mapEvmExplorerTransaction, mapEvmExplorerTokenTransfer, getEvmHistoryDirection } from '../../../source/shared/evmHistory.ts';
 import { observeEvmTransaction, type EvmTransactionObservation } from '../../../source/shared/evmTransactionObservation.ts';
@@ -1000,6 +1001,37 @@ test('optional pending reads leave history usable, deduplicate mined and local r
   assert.equal(reopened.getSnapshot(), invalidated);
 });
 
+test('fresh pending replaces only a bare cached hash while confirmed history is empty', async () => {
+  const f = fixture({ network: 'syscoin-nevm', cached: [candidate(1), candidate(2)] });
+  const requests: string[] = [];
+  const explorer = new ActivityExplorerReader(async (url) => {
+    const action = new URL(url).searchParams.get('action')!;
+    requests.push(action);
+    const result = action === 'pendingtxlist' ? [1, 3].map(index => ({
+      hash: hash(index), from: OTHER, to: OWNER, nonce: String(index), value: '1', input: '0x',
+    })) : [];
+    return Response.json({ status: '1', result });
+  });
+  const activity = new NativeActivity(f.source, () => f.runtime, explorer, f.receipts);
+  await activity.refresh();
+  await until(() => activity.getSnapshot().rows.some(row => row.hash === hash(3)));
+  const rows = activity.getSnapshot().rows;
+  assert.deepEqual(rows.map(row => row.hash).sort(), [hash(1), hash(2), hash(3)]);
+  const fresh = rows.find(row => row.hash === hash(1))!;
+  assert.equal(fresh.indexedStatus, 'pending');
+  assert.equal(fresh.indexed?.from, OTHER);
+  assert.equal(fresh.candidate, undefined);
+  assert.equal(rows.find(row => row.hash === hash(2))?.candidate?.blockNumber, '998');
+  assert.deepEqual(f.cacheWrites.at(-1)?.rows, [1, 2].map(index => cachedCandidate(candidate(index))));
+  assert.deepEqual(requests.sort(), ['pendingtxlist', 'tokentx', 'txlist']);
+  assert.equal(f.receipts.calls.length, 0);
+
+  activity.inspect(hash(1));
+  await until(() => activity.getSnapshot().rows.find(row => row.hash === hash(1))?.observation?.status === 'confirmed');
+  assert.equal(activity.getSnapshot().rows.find(row => row.hash === hash(1))?.indexedStatus, undefined);
+  assert.equal(f.receipts.calls.length, 1);
+});
+
 test('a healthy feed remains visible when the other feed fails, with explicit partial coverage', async () => {
   const explorer = new FakeExplorer(({ feed }) => { if (feed === 'txlist') throw Error('offline'); return [candidate(1, 100, true)]; });
   const f = fixture({ explorer });
@@ -1321,6 +1353,133 @@ test('failed detail enrichment preserves indexed amount, recipient and status an
   assert.deepEqual(after.display, before.display); assert.equal(after.indexedStatus, 'confirmed');
   f.controller.inspect(hash(1)); await until(() => f.controller.getSnapshot().rows[0]?.observation?.status === 'confirmed');
   assert.equal(reads, 2);
+});
+
+const outerFrame: ActivityFrameSummary = {
+  hash: hash(1), from: OTHER, block: { hash: hash(501), number: '999' }, transactionIndex: 0, status: 'confirmed',
+};
+const framePage = (chainId: number, failed = false) => decodeActivityPage({ status: '1', result: [{
+  hash: outerFrame.hash, from: OTHER, to: '', type: '6', value: '0', nonce: '4',
+  blockNumber: outerFrame.block.number, blockHash: outerFrame.block.hash, confirmations: '2',
+  timeStamp: '1700000000', isError: failed ? '1' : '0',
+  [failed ? 'nativeTransferCandidates' : 'nativeTransfers']: [{ from: OTHER, to: OWNER, value: '21', logIndex: '2' }],
+}] }, 'txlist', OWNER, chainId);
+
+for (const [network, chain, status] of [
+  ['zksys', 5757, 'confirmed'], ['syscoin-nevm', 57, 'reverted'], ['syscoin-nevm-testnet', 5700, 'unknown'],
+] as const) test(`oversized Frame details on ${network} expose only the outer outcome through retry`, async () => {
+  const summary = { ...outerFrame, status };
+  let reads = 0;
+  const retry = deferred<ActivityTransactionObservation | null>();
+  const f = fixture({ network,
+    explorer: new FakeExplorer(({ feed }) => feed === 'txlist' ? framePage(chain, status === 'reverted') : []),
+    receipts: new FakeReceipts(() => {
+      if (++reads === 1) throw new ActivityFrameLimitError(summary);
+      return retry.promise;
+    }),
+  });
+  await f.controller.refresh();
+  const row = () => f.controller.getSnapshot().rows[0]!;
+  assert.equal(reads, 0);
+  if (status !== 'reverted') assert.equal(activityRowDirection(row(), OWNER), 'received');
+  f.controller.inspect(outerFrame.hash);
+  await until(() => !row().checking);
+  assert.deepEqual(row().frameDetailLimit, summary);
+  assert.equal(row().unavailable, true);
+  assert.equal(row().observation, undefined);
+  assert.equal(row().indexedStatus, undefined);
+  assert.equal(row().display, undefined);
+  assert.equal(row().indexed, undefined);
+  assert.equal(row().local, undefined);
+  assert.equal(row().retainedObservation, undefined);
+  assert.equal(row().replacementStatus, undefined);
+  assert.equal(activityRowDirection(row(), OWNER), 'unknown');
+  assert.equal(f.localReads.length, 0);
+  f.controller.inspect(outerFrame.hash);
+  assert.equal(row().frameDetailLimit, undefined);
+  assert.equal(row().checking, true);
+  assert.equal(row().display, undefined);
+  retry.resolve(null);
+  await until(() => !row().checking);
+  assert.equal(row().unavailable, true);
+  assert.equal(row().frameDetailLimit, undefined);
+  assert.equal(row().indexed, undefined);
+  assert.equal(reads, 2);
+});
+
+test('a mismatched or absent Frame summary never restores a payment or fabricates a placement', async () => {
+  let result: ActivityFrameSummary | null = null;
+  const f = fixture({ network: 'syscoin-nevm',
+    explorer: new FakeExplorer(({ feed }) => feed === 'txlist' ? framePage(57) : []),
+    receipts: new FakeReceipts(() => { throw new ActivityFrameLimitError(result); }),
+  });
+  await f.controller.refresh();
+  const row = () => f.controller.getSnapshot().rows[0]!;
+  for (result of [null, { ...outerFrame, hash: hash(2) }, { ...outerFrame, from: OWNER },
+    { ...outerFrame, block: { ...outerFrame.block, number: '998' } },
+    { ...outerFrame, block: { ...outerFrame.block, hash: hash(502) } }]) {
+    f.controller.inspect(outerFrame.hash);
+    await until(() => !row().checking);
+    assert.equal(row().unavailable, true);
+    assert.equal(row().frameDetailLimit, null);
+    assert.equal(row().display, undefined);
+    assert.equal(activityRowDirection(row(), OWNER), 'unknown');
+  }
+  const refreshing = f.controller.refresh();
+  assert(f.controller.getSnapshot().rows.every(entry => entry.frameDetailLimit === undefined));
+  await refreshing;
+  assert.equal(row().frameDetailLimit, undefined);
+  assert.equal(row().unavailable, false);
+});
+
+test('a late explorer page rechecks an oversized cached Frame against the new block without exposing token hints', async () => {
+  const delayed = deferred<readonly DiscoveredActivityCandidate[]>();
+  const f = fixture({ network: 'zksys', cached: [candidate(1, 999, true)],
+    explorer: new FakeExplorer(({ feed }) => feed === 'txlist' ? delayed.promise : []),
+    receipts: new FakeReceipts(() => { throw new ActivityFrameLimitError(outerFrame); }),
+  });
+  const refreshing = f.controller.refresh();
+  const row = () => f.controller.getSnapshot().rows[0]!;
+  await until(() => !!row()?.candidate?.tokenHint);
+  f.controller.inspect(outerFrame.hash);
+  await until(() => !row().checking);
+  assert.deepEqual(row().frameDetailLimit, outerFrame);
+  assert(!row().candidate?.tokenHint);
+  const [fresh] = framePage(5757);
+  delayed.resolve([{ ...fresh!, indexed: { ...fresh!.indexed, blockHash: hash(502) } }]);
+  await refreshing;
+  assert.equal(row().frameDetailLimit, null);
+  assert.equal(row().unavailable, true);
+  assert.equal(row().indexed, undefined);
+  assert.equal(row().display, undefined);
+  assert.deepEqual(f.cacheWrites.at(-1)?.rows, [cachedCandidate(fresh!)]);
+});
+
+test('only the scoped typed Frame limit error can publish an outer summary', async () => {
+  const delay = deferred<void>();
+  let reads = 0;
+  const f = fixture({ network: 'syscoin-nevm', cached: [candidate(1)],
+    receipts: new FakeReceipts(async () => {
+      if (++reads === 1) throw new ActivityReceiptError('DETAIL_LIMIT');
+      await delay.promise;
+      throw new ActivityFrameLimitError(outerFrame);
+    }),
+  });
+  const disconnect = f.controller.connect();
+  try {
+    await until(() => f.controller.getSnapshot().status === 'ready');
+    f.controller.inspect(outerFrame.hash);
+    await until(() => f.controller.getSnapshot().rows[0]?.unavailable === true);
+    assert.equal(f.controller.getSnapshot().rows[0]?.frameDetailLimit, undefined);
+    f.controller.inspect(outerFrame.hash);
+    assert.equal(reads, 2);
+    f.source.change({ account: { network: 'syscoin-nevm', address: OTHER } });
+    await until(() => f.controller.getSnapshot().accountAddress === OTHER && f.controller.getSnapshot().status === 'ready');
+    delay.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.receipts.calls[1]?.signal.aborted, true);
+    assert.deepEqual(f.controller.getSnapshot().rows, []);
+  } finally { disconnect(); }
 });
 
 test('late receipt results from the old account cannot populate the next account', async () => {

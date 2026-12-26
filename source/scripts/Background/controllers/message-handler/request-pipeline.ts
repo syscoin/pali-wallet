@@ -11,7 +11,24 @@ import {
 } from '../../../../shared/dappEncryptionRequest';
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
+import {
+  frameSiteCall,
+  frameSiteNetwork,
+  frameSiteOrigin,
+} from '../../../../shared/frameSite';
+import {
+  isFrameWeb3Message,
+  readFrameWeb3Message,
+} from '../../../../shared/frameWeb3';
+import {
+  assertSupportedSyscoinNetwork,
+  assertZksysDappPolicy,
+  canReviewEvmDappRequest,
+  isLegacyEvmDappSigningMethod,
+  legacyEvmSigningDisabledReason,
+} from '../../../../shared/syscoinNetworkPolicy';
 import { DAPP_REQUEST_LIMITS } from '../../../../utils/requestPayloadBudget';
+import { isEvmDappSigningKey } from '../../../../wallet/legacyEvmWalletKey';
 import {
   getMessageSignGrantReplacement,
   watchConnectedMessageSignGrant,
@@ -69,6 +86,25 @@ const NETWORK_RECOVERY_METHODS = new Set([
   'eth_changeUTXOEVM',
   'sys_changeUTXOEVM',
 ]);
+// Bind sends and messages before either queue. A network switch cannot
+// turn a Frame request into an ordinary Ethereum signature, or vice versa.
+const siteRoutes = new WeakMap<IEnhancedRequestContext, string>();
+function checkZksysPolicy(context: IEnhancedRequestContext) {
+  const { method, host } = context.originalRequest;
+  const network = store.getState()?.vault?.activeNetwork;
+  if (method === 'eth_sendTransaction' || isFrameWeb3Message(method)) {
+    const target = frameSiteNetwork(network);
+    const route = target ? target.chainId + '/' + target.genesis : 'legacy';
+    if (siteRoutes.has(context) && siteRoutes.get(context) !== route)
+      throw cleanErrorStack(
+        ethErrors.provider.unauthorized('The connected network changed.')
+      );
+    siteRoutes.set(context, route);
+    if (target && frameSiteOrigin(network, host)) return;
+  }
+  assertZksysDappPolicy(method, network);
+}
+
 const isNetworkReadyForRequest = (context: IEnhancedRequestContext) => {
   const { networkStatus } = store.getState().vaultGlobal;
   const { method } = context.originalRequest;
@@ -216,6 +252,7 @@ class RequestCoordinator {
       this.popupGuards.delete(context);
       if (guard) await guard();
       assertRequestActive(context.originalRequest.signal);
+      checkZksysPolicy(context);
       return await popupFunction();
     } catch (error) {
       throw error;
@@ -348,6 +385,7 @@ export class RequestPipeline {
 
   async execute(context: IEnhancedRequestContext): Promise<any> {
     assertRequestActive(context.originalRequest.signal);
+    checkZksysPolicy(context);
     const origin = context.originalRequest.host;
     const originCount = this.pendingByOrigin.get(origin) || 0;
     if (
@@ -507,6 +545,8 @@ export const networkStatusMiddleware: Middleware = async (context, next) => {
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
+  // A request can wait behind another approval or a network change.
+  checkZksysPolicy(context);
   return next();
 };
 
@@ -705,6 +745,7 @@ export const utxoEvmSwitchMiddleware: Middleware = async (context, next) => {
   }
 
   if (validatePrefixAndCurrentChain) {
+    assertSupportedSyscoinNetwork(targetNetwork);
     const eventName =
       originalRequest.method === 'sys_switchChain'
         ? 'sys_switchChain'
@@ -1008,6 +1049,23 @@ export const accountSwitchingMiddleware: Middleware = async (context, next) => {
         'Active account not found. Please select a valid account.'
       )
     );
+  }
+
+  if (
+    frameSiteNetwork(vault.activeNetwork) &&
+    dapp.get(originalRequest.host)?.accountType === 'HDAccount'
+  ) {
+    // Frame senders are derived per chain. A site must never select an HD
+    // wallet by supplying a base EOA in place of its approved sender.
+    const grant = dapp.get(originalRequest.host);
+    if (
+      grant.accountId !== activeAccount.id ||
+      grant.accountType !== activeAccount.type
+    )
+      throw cleanErrorStack(
+        ethErrors.provider.unauthorized('Select the connected account first.')
+      );
+    return next();
   }
 
   // Check if the request has a 'from' address that we need to validate
@@ -1427,7 +1485,7 @@ export const blacklistCheckingMiddleware: Middleware = async (
           to: txParams.to,
           web3Provider: controller.ethereumTransaction.web3Provider,
         }),
-        'eth_sendTransaction'
+        originalRequest.method
       );
     }
   }
@@ -1453,11 +1511,108 @@ export const blacklistCheckingMiddleware: Middleware = async (
   return next();
 };
 
+/** Frame requests must never fall through to an ordinary Ethereum signer. */
+export const frameLaunchSigningMiddleware: Middleware = async (
+  context,
+  next
+) => {
+  const { method } = context.originalRequest;
+  if (isLegacyEvmDappSigningMethod(method)) {
+    const { vault, vaultGlobal } = store.getState();
+    const { activeNetwork, activeAccount, accounts } = vault;
+    const profile = frameSiteNetwork(activeNetwork);
+    if (
+      profile &&
+      (activeAccount.type === 'HDAccount' ||
+        profile.chainId === 5757 ||
+        getController().dapp.get(context.originalRequest.host)?.accountType ===
+          'HDAccount')
+    ) {
+      checkZksysPolicy(context);
+      const { host, params } = context.originalRequest;
+      const { dapp } = getController();
+      const grant = dapp.get(host);
+      const address = dapp.getAccount(host)?.address;
+      if (method !== 'eth_sendTransaction' && !isFrameWeb3Message(method))
+        throw cleanErrorStack(
+          ethErrors.provider.unsupportedMethod('Use a supported Frame request.')
+        );
+      if (
+        vault.isBitcoinBased ||
+        vaultGlobal.activeSlip44 !== 60 ||
+        !frameSiteOrigin(activeNetwork, host) ||
+        !address ||
+        !grant ||
+        grant.accountType !== 'HDAccount' ||
+        activeAccount.type !== grant.accountType ||
+        activeAccount.id !== grant.accountId ||
+        !isEvmDappSigningKey(
+          'HDAccount',
+          accounts.HDAccount?.[activeAccount.id]
+        )
+      )
+        throw cleanErrorStack(
+          ethErrors.provider.unauthorized(
+            'Connect the selected Frame account first.'
+          )
+        );
+      try {
+        if (isFrameWeb3Message(method))
+          readFrameWeb3Message(
+            method,
+            params ?? [],
+            profile.chainId,
+            host,
+            address,
+            profile.genesis
+          );
+        else
+          frameSiteCall(params ?? [], profile.chainId, address, {
+            network: activeNetwork,
+            origin: host,
+          });
+      } catch {
+        throw cleanErrorStack(
+          ethErrors.rpc.invalidParams(
+            isFrameWeb3Message(method)
+              ? 'Check the signing request and selected Frame account.'
+              : 'Invalid Frame transaction or sender.'
+          )
+        );
+      }
+      return next();
+    }
+    if (
+      !vault.isBitcoinBased &&
+      vaultGlobal.activeSlip44 === 60 &&
+      canReviewEvmDappRequest(method, activeNetwork, activeAccount.type) &&
+      isEvmDappSigningKey(
+        activeAccount.type,
+        accounts[activeAccount.type]?.[activeAccount.id]
+      )
+    )
+      return next();
+    throw cleanErrorStack(
+      ethErrors.provider.unsupportedMethod(
+        legacyEvmSigningDisabledReason(activeNetwork)
+      )
+    );
+  }
+  return next();
+};
+
+// Batch signing stays disabled before any network, connection or account prompts.
+const batchSigningPolicyMiddleware: Middleware = (context, next) =>
+  context.originalRequest.method === 'wallet_sendCalls'
+    ? frameLaunchSigningMiddleware(context, next)
+    : next();
+
 // Create the default pipeline
 export function createDefaultPipeline(): RequestPipeline {
   return new RequestPipeline()
     .use(networkStatusMiddleware) // Check network status first
     .use(spamFilterMiddleware) // Check spam filter early to block spam requests
+    .use(batchSigningPolicyMiddleware)
     .use(hardwareWalletMiddleware)
     .use(networkCompatibilityMiddleware)
     .use(utxoEvmSwitchMiddleware) // Handle network switching
@@ -1465,8 +1620,10 @@ export function createDefaultPipeline(): RequestPipeline {
     .use(authenticationMiddleware) // Auth check before connection
     .use(connectionMiddleware) // Connection after auth
     .use(accountSwitchingMiddleware)
+    .use(frameLaunchSigningMiddleware)
     .use(typedDataValidationMiddleware) // Validate typed data before showing popup
-    .use(blacklistCheckingMiddleware); // Check blacklist before executing transaction
+    .use(blacklistCheckingMiddleware)
+    .use(frameLaunchSigningMiddleware); // Recheck after asynchronous blacklist lookups.
   // Method handler middleware is added in requests.ts
 }
 

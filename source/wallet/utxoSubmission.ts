@@ -337,8 +337,12 @@ export async function submitReviewedUtxo({
   fetch,
   signal,
   sender,
+  disposition,
 }: UtxoSubmissionRequest &
-  Readonly<{ sender: Pick<ISyscoinTransactions, 'sendTransaction'> }>) {
+  Readonly<{
+    disposition?: ReturnType<typeof createUtxoSubmissionDisposition>;
+    sender: Pick<ISyscoinTransactions, 'sendTransaction'>;
+  }>) {
   const record = snapshotUtxoSubmission(candidate);
   const { rawTransaction, txid, url, owner } = record;
   const controller = new AbortController();
@@ -349,6 +353,41 @@ export async function submitReviewedUtxo({
     checkAborted(controller.signal);
     session.assertCurrent();
   };
+  const isPaymentReplacement =
+    record.operation === 'wallet' &&
+    !!record.replacementOf &&
+    record.owner.account.type === 'HDAccount' &&
+    record.owner.account.xpub.startsWith('p2mrw1:') &&
+    (owner.chainId === 57 || owner.chainId === 5700);
+  // The first POST can reach the node even if fetch loses the response. Reuse its
+  // exact signed bytes while this approval and its authenticated journal entry are current.
+  const transport: typeof fetch = isPaymentReplacement
+    ? async (input, init) => {
+        try {
+          return await fetch(input, init);
+        } catch (cause) {
+          if (!(cause instanceof TypeError)) throw cause;
+          if (signal?.aborted) throw cause;
+          assertCurrent();
+          const retained = await records.replacementCandidate(
+            session,
+            owner,
+            txid,
+            true
+          );
+          if (
+            !retained ||
+            retained.url !== url ||
+            !matchesUtxoSignedDigest(retained, rawTransaction)
+          )
+            throw cause;
+          if (signal?.aborted) throw cause;
+          assertCurrent();
+          return fetch(input, init);
+        }
+      }
+    : fetch;
+  const dispatchPost = disposition?.trackPost(record, transport) ?? transport;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let admitted = false;
   let preparing = false;
@@ -410,7 +449,7 @@ export async function submitReviewedUtxo({
               attempted = true;
               timer = setTimeout(() => controller.abort(), ACK_TIMEOUT_MS);
               const pending = post(
-                fetch,
+                dispatchPost,
                 url,
                 rawTransaction,
                 controller.signal,

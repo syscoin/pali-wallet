@@ -86,10 +86,6 @@ describe('Pali cancellation through the manifest-pinned installed SDK', () => {
   let syntheticCredential: jest.Mock;
   let networkDenied: jest.Mock;
   let hardwareDenied: jest.Mock;
-  const rows = () =>
-    mockState.vault.accountTransactions[mockState.vault.activeAccount.type][
-      mockState.vault.activeAccount.id
-    ].ethereum[CHAIN];
   const run = (previewOnly = false) =>
     wallet.cancelEvmTransaction(
       HASH,
@@ -104,9 +100,6 @@ describe('Pali cancellation through the manifest-pinned installed SDK', () => {
         ? { previewOnly: true }
         : { approvedMaximumFee: '999999999999999999999999' }
     );
-  const unsignedRequest = () =>
-    jest.mocked(sendLocalEvmTransaction).mock.calls[0]?.[2];
-
   beforeEach(() => {
     jest.clearAllMocks();
     mockState = {
@@ -117,7 +110,7 @@ describe('Pali cancellation through the manifest-pinned installed SDK', () => {
           kind: 'ethereum',
           chainId: CHAIN,
           slip44: 60,
-          url: 'https://synthetic.invalid',
+          url: 'https://rpc.syscoin.org',
         },
         accounts: {
           HDAccount: { 0: { address: PAYER, xpub: 'synthetic-public' } },
@@ -229,244 +222,48 @@ describe('Pali cancellation through the manifest-pinned installed SDK', () => {
     const installed = jest.requireActual(
       '@sidhujag/sysweb3-keyring/package.json'
     );
-    const manifest = jest.requireActual('../../../../package.json');
+    const { readQualificationSdkPin } = jest.requireActual(
+      '../../../../apps/mobile/scripts/qualification-sdk.cjs'
+    );
     expect(installed.version).toBe(
-      manifest.dependencies['@sidhujag/sysweb3-keyring']
+      readQualificationSdkPin(process.cwd()).version
     );
     expect(jest.isMockFunction(sdk.cancelSentTransaction)).toBe(false);
   });
 
-  it('does not promote unbranded signer error fields into unsent evidence', async () => {
-    jest.mocked(sendLocalEvmTransaction).mockRejectedValueOnce(
-      Object.assign(new Error('untrusted signer error'), {
-        transactionNotBroadcast: true,
-        signedTransactionHash: HASH,
-      })
-    );
-    await expect(run()).resolves.toEqual({ isCanceled: false, error: true });
-  });
-
-  it('admits a matching authenticated lookup only to the denied unsigned boundary', async () => {
-    await expect(run()).resolves.toEqual({
-      isCanceled: false,
-      error: true,
-      transactionNotBroadcast: true,
-    });
-    expect(provider.getTransaction).toHaveBeenCalledWith(HASH);
-    expect(syntheticCredential).toHaveBeenCalledTimes(1);
-    expect(sendLocalEvmTransaction).toHaveBeenCalledTimes(1);
-    expect(unsignedRequest()).toMatchObject({
-      nonce: NONCE,
-      from: PAYER,
-      to: PAYER,
-      type: 0,
-    });
-    expect(unsignedRequest().value.toString()).toBe('0');
-  });
-
-  it.each(['latest', 'pending'])(
-    'refuses cancellation preview when %s returns delegation',
-    async (blocked) => {
-      provider.send.mockImplementation(
-        async (method: string, [, tag]: string[]) =>
-          method === 'eth_getTransactionCount'
-            ? NONCE_HEX
-            : tag === blocked
-            ? `0xef0100${'33'.repeat(20)}`
-            : '0x'
-      );
-      await expect(run(true)).rejects.toThrow(
-        'Unable to verify a code-free cancellation payer'
-      );
-      expect(provider.getTransaction).not.toHaveBeenCalled();
-      expect(syntheticCredential).not.toHaveBeenCalled();
-      expect(provider.send.mock.calls).toEqual([
-        ['eth_getTransactionCount', [PAYER.toLowerCase(), 'latest']],
-        ['eth_getCode', [PAYER.toLowerCase(), 'latest']],
-        ['eth_getCode', [PAYER.toLowerCase(), 'pending']],
-      ]);
-    }
-  );
-
-  it('does not reuse preview code observations for approved signing', async () => {
-    await expect(run(true)).resolves.toMatchObject({
-      isCanceled: false,
-      maximumFee: expect.any(String),
-    });
-    provider.send.mockImplementation(
-      async (method: string, [, tag]: string[]) =>
-        method === 'eth_getTransactionCount'
-          ? NONCE_HEX
-          : tag === 'latest'
-          ? '0x00'
-          : '0x'
-    );
-    await expect(run()).rejects.toThrow(
-      'Unable to verify a code-free cancellation payer'
-    );
-    expect(provider.send).toHaveBeenCalledTimes(7);
-    expect(syntheticCredential).not.toHaveBeenCalled();
-    expect(sendLocalEvmTransaction).not.toHaveBeenCalled();
-  });
-
-  it('discards a held code-free preview after a network request A-B-A', async () => {
-    const entered = deferred<void>(),
-      released = deferred<string>();
-    provider.send.mockImplementation(
-      async (method: string, [, tag]: string[]) => {
-        if (method === 'eth_getTransactionCount') return NONCE_HEX;
-        if (tag === 'latest') {
-          entered.resolve();
-          return released.promise;
-        }
-        return '0x';
-      }
-    );
-    const expected = getWalletNavigationScope();
-    const rejected = expect(run(true)).rejects.toThrow();
-    await entered.promise;
-    wallet.networkRequestGeneration += 2;
-    expect(getWalletNavigationScope()).toEqual(expected);
-    released.resolve('0x');
-    await rejected;
-    expect(provider.getTransaction).not.toHaveBeenCalled();
-    expect(syntheticCredential).not.toHaveBeenCalled();
-  });
-
-  it.each([NONCE - 1, NONCE + 1])(
-    'refuses preview when latest nonce %s differs before any code lookup',
-    async (latest) => {
-      provider.send.mockResolvedValue(`0x${latest.toString(16)}`);
-      await expect(run(true)).rejects.toThrow(
-        'Unable to verify a ready cancellation nonce'
-      );
-      expect(provider.send.mock.calls).toEqual([
-        ['eth_getTransactionCount', [PAYER.toLowerCase(), 'latest']],
-      ]);
-      expect(provider.getTransaction).not.toHaveBeenCalled();
-      expect(syntheticCredential).not.toHaveBeenCalled();
-    }
-  );
-
   it.each([
-    ['hash', { hash: `0x${'88'.repeat(32)}` }],
-    ['sender', { from: SMART }],
-    ['chain', { chainId: CHAIN + 1 }],
-    ['nonce', { nonce: NONCE + 1 }],
-  ])(
-    'rejects the SDK lookup with altered %s before fees or credentials',
-    async (_label, fields) => {
-      provider.getTransaction.mockResolvedValue(original(fields));
-      await expect(run()).rejects.toThrow();
+    [KeyringAccountType.HDAccount, 0],
+    [KeyringAccountType.SmartAccount, 1],
+  ] as const)(
+    'blocks legacy replacements for a matching %s history entry before SDK access',
+    async (type, id) => {
+      const selection = { type, id };
+      mockState.vault.activeAccount = selection;
+      const originalState = JSON.stringify(mockState);
+      const expected = {
+        transactionNotBroadcast: true,
+        message: expect.stringContaining('post-quantum Frame account'),
+      };
+      for (const preview of [true, false]) {
+        await expect(run(preview)).rejects.toMatchObject(expected);
+        await expect(
+          wallet.speedUpEvmTransaction(HASH, true, CHAIN, PAYER, {
+            walletScope: getWalletNavigationScope(),
+            ...(preview
+              ? { previewOnly: true }
+              : { approvedMaximumFee: '999999999999999999999999' }),
+          })
+        ).rejects.toMatchObject(expected);
+      }
+      expect(JSON.stringify(mockState)).toBe(originalState);
+      expect(wallet.getActiveKeyring).not.toHaveBeenCalled();
+      expect(provider.getTransaction).not.toHaveBeenCalled();
+      expect(provider.send).not.toHaveBeenCalled();
       expect(provider.getGasPrice).not.toHaveBeenCalled();
       expect(syntheticCredential).not.toHaveBeenCalled();
       expect(sendLocalEvmTransaction).not.toHaveBeenCalled();
     }
   );
-
-  it('rejects a null lookup when local history contains only an unsigned explorer nonce', async () => {
-    rows()[0] = {
-      hash: HASH,
-      from: PAYER,
-      nonce: NONCE,
-      chainId: CHAIN,
-      type: 0,
-      historySource: 'explorer-pendingtxlist',
-    };
-    provider.getTransaction.mockResolvedValue(null);
-    await expect(run()).rejects.toThrow('PALI_TRANSACTION_CONTEXT_CHANGED');
-    expect(provider.getGasPrice).not.toHaveBeenCalled();
-    expect(syntheticCredential).not.toHaveBeenCalled();
-    expect(sendLocalEvmTransaction).not.toHaveBeenCalled();
-  });
-
-  it.each(['raw', 'signed fields'])(
-    'admits a null lookup only with matching cached %s',
-    async (kind) => {
-      rows()[0] = kind === 'raw' ? original({ raw: RAW }) : original();
-      provider.getTransaction.mockResolvedValue(null);
-      await expect(run()).resolves.toEqual({
-        isCanceled: false,
-        error: true,
-        transactionNotBroadcast: true,
-      });
-      expect(unsignedRequest()).toMatchObject({
-        nonce: NONCE,
-        from: PAYER,
-        to: PAYER,
-      });
-      expect(sendLocalEvmTransaction).toHaveBeenCalledTimes(1);
-    }
-  );
-
-  it.each(['confirmed', 'replaced', 'missing', 'nonce', 'sender', 'chain'])(
-    'rejects history becoming %s during the actual SDK fee await',
-    async (change) => {
-      const started = deferred<void>();
-      const fee = deferred<BigNumber>();
-      provider.getGasPrice.mockImplementation(() => {
-        started.resolve();
-        return fee.promise;
-      });
-      const pending = run();
-      const rejected = expect(pending).rejects.toThrow(
-        'PALI_TRANSACTION_CONTEXT_CHANGED'
-      );
-      await started.promise;
-      if (change === 'confirmed') rows()[0].blockNumber = 42;
-      if (change === 'replaced') rows()[0].isReplaced = true;
-      if (change === 'missing') rows().splice(0);
-      if (change === 'nonce') rows()[0].nonce += 1;
-      if (change === 'sender') rows()[0].from = SMART;
-      if (change === 'chain') rows()[0].chainId += 1;
-      fee.resolve(BigNumber.from(1));
-      await rejected;
-      expect(syntheticCredential).not.toHaveBeenCalled();
-      expect(sendLocalEvmTransaction).not.toHaveBeenCalled();
-    }
-  );
-
-  it('retains the authenticated nonce if the original RPC object changes during fees', async () => {
-    const rpc = original();
-    provider.getTransaction.mockResolvedValue(rpc);
-    provider.getGasPrice.mockImplementation(async () => {
-      rpc.nonce += 19;
-      return BigNumber.from(1);
-    });
-    await expect(run()).resolves.toEqual({
-      isCanceled: false,
-      error: true,
-      transactionNotBroadcast: true,
-    });
-    expect(unsignedRequest().nonce).toBe(NONCE);
-  });
-
-  it('selects and restores the real outer payer for a smart-account row', async () => {
-    mockState.vault.activeAccount = {
-      type: KeyringAccountType.SmartAccount,
-      id: 1,
-    };
-    syntheticCredential.mockImplementation((target) => {
-      expect(target).toEqual({ type: KeyringAccountType.HDAccount, id: 0 });
-      expect(readVault().activeAccount).toEqual({
-        type: KeyringAccountType.SmartAccount,
-        id: 1,
-      });
-      return { address: PAYER, decryptedPrivateKey: 'not-a-private-key' };
-    });
-    await expect(run()).resolves.toEqual({
-      isCanceled: false,
-      error: true,
-      transactionNotBroadcast: true,
-    });
-    expect(unsignedRequest().from).toBe(PAYER);
-    expect(keyring.setVaultStateGetter).not.toHaveBeenCalled();
-    expect(readVault()).toBe(mockState.vault);
-    expect(mockState.vault.activeAccount).toEqual({
-      type: KeyringAccountType.SmartAccount,
-      id: 1,
-    });
-  });
 
   it.each(['resolve', 'reject'])(
     'the installed SDK declines an async validator before its delayed %s',

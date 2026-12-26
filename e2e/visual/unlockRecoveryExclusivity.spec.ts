@@ -105,7 +105,7 @@ test('pending Unlock excludes recovery until the genuine failure is delivered', 
       'unlock-recovery: prepare one ordinary locked wallet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
         observations.original = await publicState(page);

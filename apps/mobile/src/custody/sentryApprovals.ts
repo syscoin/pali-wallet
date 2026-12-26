@@ -1,3 +1,5 @@
+import { publicCollateral } from '../../../../source/wallet/sentryCollateral.ts';
+import { nativeSentryOwnerSlots } from './nativeSentryOwnerSlots.ts';
 import { assertSynchronousEvmFeeGuard } from '../../../../source/shared/evmFeeGuard.ts';
 import {
   abortable,
@@ -197,7 +199,7 @@ export function createNativeSentryApprovals(ports: Ports) {
         ...service,
         keys,
         network: ports.network,
-        collateral: [...(nodes?.collateral ?? [])],
+        collateral: (nodes?.collateral ?? []).map(publicCollateral),
         linkedNodes: [...(nodes?.linkedNodes ?? [])],
       };
     },
@@ -268,10 +270,25 @@ export function createNativeSentryApprovals(ports: Ports) {
     throw new Error('CANCELLED');
   const votes = new SharedSentryVoteApprovals(host);
   const operations = new SharedSentryOperationApprovals({
+    sentryOwnerSlots: nativeSentryOwnerSlots(),
     ...host,
     network: (captured) => {
       assertScope(captured);
       return ports.network;
+    },
+    async ownerDisclosure(captured, key, claim, commit, guard) {
+      assertScope(captured);
+      return vault.ownerDisclosure(
+        ports.vaultId,
+        ports.network,
+        key,
+        claim,
+        commit,
+        () => {
+          guard();
+          assertScope(captured);
+        }
+      );
     },
     async captureCollateralAdmission(captured) {
       assertScope(captured);
@@ -368,6 +385,10 @@ export function createNativeSentryApprovals(ports: Ports) {
       prepareFeePsbt: (transactionHex: string, origin: string) => {
         check();
         return operations.prepareFeePsbt(transactionHex, origin);
+      },
+      getFeeParents: (id: string, transactionHex: string) => {
+        check();
+        return operations.getFeeParents(id, transactionHex);
       },
       beginFeeSigning: (id: string, transactionHex: string) => {
         check();

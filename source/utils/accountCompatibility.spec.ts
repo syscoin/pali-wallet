@@ -1,3 +1,7 @@
+import { bech32m } from 'bech32';
+
+import { usesP2MRPaymentSigner } from '../shared/p2mrPaymentAddress';
+import { p2mrAddressChain } from '../shared/p2mrPublication';
 import { INetwork, INetworkType, KeyringAccountType } from 'types/network';
 
 import {
@@ -50,6 +54,32 @@ describe('isAccountCompatibleWithNetwork', () => {
         evmNetwork
       )
     ).toBe(false);
+  });
+
+  it('keeps witness-v2 accounts on their committed network when SLIP-44 is shared', () => {
+    const regtest = { ...utxoNetwork, chainId: 31337 };
+    const check = (address: string, network: INetwork) =>
+      isAccountCompatibleWithNetwork(
+        { address, slip44: 1 },
+        KeyringAccountType.Imported,
+        network
+      );
+    expect(check('bcrt1zexample', regtest)).toBe(true);
+    expect(check('bcrt1zexample', { ...utxoNetwork, chainId: 10000 })).toBe(
+      true
+    );
+    expect(
+      isAccountCompatibleWithNetwork(
+        {
+          address: 'bcrt1zexample',
+          slip44: 1,
+          paymentSuite: 'regtest-shrincs',
+        },
+        KeyringAccountType.Imported,
+        { ...utxoNetwork, chainId: 10000 }
+      )
+    ).toBe(false);
+    expect(check('tsys1zexample', regtest)).toBe(false);
   });
 
   it('keeps EVM accounts out of UTXO account selection', () => {
@@ -181,4 +211,69 @@ describe('getFirstCompatibleAccountForNetwork', () => {
       getFirstCompatibleAccountForNetwork(accounts, utxoNetwork)
     ).toBeNull();
   });
+});
+
+describe('shared Bitcoin and Syscoin regtest witness program', () => {
+  it('requires both the isolated registration and authenticated custody marker', () => {
+    const address = bech32m.encode('bcrt', [
+      2,
+      ...bech32m.toWords(Buffer.alloc(32, 7)),
+    ]);
+    const sys = { chainId: 31337, slip44: 1, kind: 'syscoin' };
+    const bitcoin = { ...sys, chainId: 10000 };
+    const watch = { address, xpub: address };
+    const owned = { ...watch, paymentSuite: 'regtest-shrincs' };
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      EXPO_PUBLIC_PALI_SHRINCS_REGTEST: '1',
+    });
+    try {
+      expect(p2mrAddressChain(address, bitcoin.chainId)).toBeUndefined();
+      expect(p2mrAddressChain(address, sys.chainId)).toBe(31337);
+      expect(usesP2MRPaymentSigner('Imported', watch, sys)).toBe(false);
+      expect(usesP2MRPaymentSigner('Imported', owned, bitcoin)).toBe(false);
+      expect(usesP2MRPaymentSigner('Imported', owned, sys)).toBe(true);
+      process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '0';
+      expect(usesP2MRPaymentSigner('Imported', owned, sys)).toBe(false);
+    } finally {
+      env.restore();
+    }
+  });
+});
+
+it('isolates test coin HD accounts by chain when their mnemonic identities match', () => {
+  const previous = process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+  process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = '1';
+  try {
+    const common = {
+      address: '',
+      slip44: 1,
+      paymentIdentity: 'ab'.repeat(32),
+      paymentProfile: 'shrincs-pending' as const,
+    };
+    const regtest = { ...utxoNetwork, chainId: 31337 };
+    const privateAccount = {
+      ...common,
+      paymentSuite: 'regtest-shrincs' as const,
+    };
+    expect(
+      isAccountCompatibleWithNetwork(privateAccount, 'HDAccount', utxoNetwork)
+    ).toBe(false);
+    expect(
+      isAccountCompatibleWithNetwork(privateAccount, 'HDAccount', regtest)
+    ).toBe(true);
+    expect(
+      isAccountCompatibleWithNetwork(common, 'HDAccount', utxoNetwork)
+    ).toBe(true);
+    expect(isAccountCompatibleWithNetwork(common, 'HDAccount', regtest)).toBe(
+      false
+    );
+    expect(
+      isAccountCompatibleWithNetwork(common, 'HDAccount', syscoinMainnet)
+    ).toBe(false);
+  } finally {
+    if (previous === undefined)
+      delete process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST;
+    else process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST = previous;
+  }
 });

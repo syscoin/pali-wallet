@@ -4,12 +4,231 @@ import {
   mnemonicToSeedSync,
   validateMnemonic,
 } from 'bip39';
+import { spawnSync } from 'child_process';
+import { webcrypto } from 'crypto';
 import { Interface, JsonFragment, ParamType } from 'ethers/abi';
 import { LangEn } from 'ethers/wordlists';
 import fs from 'fs';
+import { tmpdir } from 'os';
+import { resolve } from 'path';
+import { runInNewContext } from 'vm';
 
 import compactAbiJson from '../../source/config/loaders/compactAbiJson';
 import compactEnglishWordlist from '../../source/config/loaders/compactEnglishWordlist';
+import compactGuardian from '../../source/config/loaders/compactGuardian';
+import packageShrincs from '../../source/config/loaders/packageShrincs';
+import { SHRINCS_PAYMENT_BASE64 } from '../../source/wallet/regtestShrincsPaymentBytes';
+
+it('preserves every byte of the packaged Guardian deployment', () => {
+  const file = 'source/wallet/guardianDeployment.mjs';
+  const original = fs.readFileSync(resolve(file), 'utf8');
+  const packed = compactGuardian(original);
+  expect(packed.length).toBeLessThan(original.length);
+  const run = spawnSync(process.execPath, ['--input-type=module'], {
+    encoding: 'utf8',
+    input: `import {deepStrictEqual} from 'node:assert/strict';
+      import {guardianDeployment as original} from './${file}';
+      ${packed}
+      deepStrictEqual(guardianDeployment, original);`,
+  });
+  expect([run.status, run.stderr]).toEqual([0, '']);
+  expect(() => compactGuardian("recoveryInitCode: '0xabc'")).toThrow(/hex/);
+});
+
+it('counts both SHRINCS loaders and rejects missing or mismatched programs', () => {
+  const dir = fs.mkdtempSync(resolve(tmpdir(), 'pali-guardian-budget-'));
+  const guard = resolve(dir, 'js/guardian-hd.bundle.js');
+  const program = resolve(dir, 'assets/shrincs.wasm');
+  const sentry = resolve(dir, 'assets/sentry-shrincs.wasm');
+  const sdk = resolve(require.resolve('@sidhujag/sysweb3-sentry'), '..');
+  const resourcePath = resolve(sdk, 'shrincs-verifier.js');
+  const check = () =>
+    spawnSync(
+      process.execPath,
+      [resolve(__dirname, '../../scripts/check-bundle-size.js'), dir],
+      { encoding: 'utf8' }
+    );
+  try {
+    fs.mkdirSync(resolve(dir, 'js'));
+    fs.mkdirSync(resolve(dir, 'assets'));
+    fs.writeFileSync(resolve(dir, 'js/contentScript.bundle.js'), '');
+    const base = '<script src="js/wallet-base.bundle.js"></script>';
+    const state = '<script src="js/wallet-state.bundle.js"></script>';
+    fs.writeFileSync(resolve(dir, 'js/wallet-base.bundle.js'), 'base');
+    fs.writeFileSync(resolve(dir, 'js/wallet-state.bundle.js'), 'state');
+    for (const name of ['app', 'external']) {
+      fs.writeFileSync(resolve(dir, 'js/' + name + '.bundle.js'), name);
+      fs.writeFileSync(
+        resolve(dir, name + '.html'),
+        base + state + '<script src="js/' + name + '.bundle.js"></script>'
+      );
+    }
+    const ledger = resolve(dir, 'ledger.html');
+    const preload = base + '<script src="js/wallet-core.bundle.js"></script>';
+    const host = '<script src="js/ledgerHost.bundle.js"></script>';
+    fs.writeFileSync(ledger, preload + host);
+    fs.writeFileSync(resolve(dir, 'js/ledgerHost.bundle.js'), 'host');
+    const files = {
+      addDependency: jest.fn(),
+      emitFile: (name: string, data: Buffer) =>
+        fs.writeFileSync(resolve(dir, name), data),
+    };
+    const chunk = packageShrincs.call({
+      ...files,
+      context: resolve(__dirname, '../../source/wallet'),
+    });
+    const background = packageShrincs.call(
+      { ...files, context: sdk, resourcePath },
+      fs.readFileSync(resourcePath, 'utf8')
+    );
+    fs.writeFileSync(resolve(dir, 'js/background.bundle.js'), background);
+    fs.writeFileSync(resolve(dir, 'js/wallet-core.bundle.js'), 'core');
+    expect(check().status).toBe(1);
+    fs.writeFileSync(guard, chunk);
+    const result = check();
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).background.bytes).toBe(
+      Buffer.byteLength(chunk) + Buffer.byteLength(background) + 13
+    );
+    expect(JSON.parse(result.stdout).ledgerHost.bytes).toBe(12);
+    expect(JSON.parse(result.stdout).app.bytes).toBe(12);
+    for (const scripts of [
+      host,
+      host + preload,
+      preload + preload + host,
+      preload + state + host,
+    ]) {
+      fs.writeFileSync(ledger, scripts);
+      expect(check().status).toBe(1);
+    }
+    fs.writeFileSync(ledger, preload + host);
+    const app = resolve(dir, 'app.html');
+    const original = fs.readFileSync(app, 'utf8');
+    for (const html of [
+      original.replace(state, ''),
+      original.replace(base, ''),
+      state + original,
+      preload + original,
+    ]) {
+      fs.writeFileSync(app, html);
+      expect(check().status).toBe(1);
+    }
+    fs.writeFileSync(app, original);
+    fs.unlinkSync(resolve(dir, 'js/wallet-core.bundle.js'));
+    expect(check().status).toBe(1);
+    fs.writeFileSync(resolve(dir, 'js/wallet-core.bundle.js'), 'core');
+    const lazy = resolve(dir, 'js/1.bundle.js');
+    fs.writeFileSync(lazy, background.replace(/'[0-9a-f]{64}'/, "'invalid'"));
+    expect(check().status).toBe(1);
+    fs.writeFileSync(lazy, background);
+    fs.writeFileSync(resolve(dir, 'js/background.bundle.js'), '');
+    expect(check().status).toBe(0);
+    for (const path of [program, sentry]) {
+      const bytes = fs.readFileSync(path);
+      fs.writeFileSync(path, Buffer.from('0061736d01000000', 'hex'));
+      expect(check().status).toBe(1);
+      fs.unlinkSync(path);
+      expect(check().status).toBe(1);
+      fs.writeFileSync(path, bytes);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('loads the packaged SHRINCS program once and isolates each instance', async () => {
+  const emitFile = jest.fn();
+  const source = packageShrincs.call({
+    context: resolve(__dirname, '../../source/wallet'),
+    addDependency: jest.fn(),
+    emitFile,
+  });
+  const bytes = Uint8Array.from(Buffer.from(SHRINCS_PAYMENT_BASE64, 'base64'));
+  expect(emitFile).toHaveBeenCalledWith(
+    'assets/shrincs.wasm',
+    Buffer.from(bytes)
+  );
+  expect(source).not.toContain(SHRINCS_PAYMENT_BASE64);
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce({ ok: true, arrayBuffer: () => new ArrayBuffer(1) })
+    .mockResolvedValue({ ok: true, arrayBuffer: () => bytes.buffer });
+  const load = runInNewContext(
+    source.replace('export ', '') + '\ninstantiateShrincs',
+    {
+      URL,
+      WebAssembly,
+      crypto: webcrypto,
+      fetch,
+      location: { href: 'chrome-extension://test/js/background.bundle.js' },
+    }
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(load()).rejects.toThrow('Invalid SHRINCS worker');
+  const [a, b] = await Promise.all([load(), load()]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0].href).toBe(
+    'chrome-extension://test/assets/shrincs.wasm'
+  );
+  expect(a.exports.memory.buffer).not.toBe(b.exports.memory.buffer);
+});
+
+it('loads the exact Sentry program lazily and isolates concurrent SDK calls', async () => {
+  const context = resolve(require.resolve('@sidhujag/sysweb3-sentry'), '..');
+  const resourcePath = resolve(context, 'shrincs-verifier.js');
+  const verifier = fs.readFileSync(resourcePath, 'utf8');
+  const emitFile = jest.fn();
+  const loader = { context, resourcePath, addDependency: jest.fn(), emitFile };
+  const source = packageShrincs.call(loader, verifier);
+  const [asset, bytes] = emitFile.mock.calls[0];
+  expect(asset).toBe('assets/sentry-shrincs.wasm');
+  expect(
+    fs.readFileSync(resolve(context, 'shrincs-worker-bytes.js'), 'utf8')
+  ).toContain(bytes.toString('base64'));
+  expect(source).not.toContain('SHRINCS_WORKER_BASE64');
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce({ ok: true, arrayBuffer: () => new ArrayBuffer(1) })
+    .mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Uint8Array.from(bytes).buffer,
+    });
+  const instantiate = jest.fn((module: WebAssembly.Module) =>
+    WebAssembly.instantiate(module)
+  );
+  const verifyOwner = runInNewContext(
+    source
+      .slice(source.indexOf('async function compileShrincs'))
+      .replace(/^export /gm, '') + '\nverifyShrincsOwner',
+    {
+      URL,
+      WebAssembly: { compile: WebAssembly.compile, instantiate },
+      crypto: webcrypto,
+      fetch,
+      nonzero: (data: Uint8Array) => data.some(Boolean),
+      location: { href: 'moz-extension://test/js/background.bundle.js' },
+    }
+  );
+  const verify = () =>
+    verifyOwner(
+      new Uint8Array(48).fill(1),
+      new Uint8Array(32),
+      new Uint8Array(548)
+    );
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(verify()).rejects.toThrow('Invalid SHRINCS worker');
+  await expect(Promise.all([verify(), verify()])).resolves.toEqual([
+    false,
+    false,
+  ]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1][0].href).toBe('moz-extension://test/' + asset);
+  const [first, second] = await Promise.all(
+    instantiate.mock.results.map((r) => r.value)
+  );
+  expect(first.exports.memory.buffer).not.toBe(second.exports.memory.buffer);
+  expect(() => packageShrincs.call(loader, '')).toThrow('Unexpected Sentry');
+});
 
 type JsonValue =
   | null

@@ -1,6 +1,7 @@
 package org.syscoin.pali.sentry
 
 import android.annotation.SuppressLint
+import android.database.sqlite.SQLiteDatabase
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -172,7 +173,7 @@ class PaliSentryHost internal constructor(private val context: ReactContext) : S
     main.post {
       if (!allowed || revoked.get() || context.lifecycleState != LifecycleState.RESUMED ||
           !job.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")) ||
-          json.toByteArray().size > 4194304 || !validSentryInput(json)) {
+          json.toByteArray().size > (4194304 + 2000000) || !validSentryInput(json)) {
         promise.reject(SentryException()); close(); return@post
       }
       id = job; origin = "https://$id.pali-sentry-crypto.invalid"; input = json; pending = promise
@@ -374,9 +375,87 @@ class PaliSentryHost internal constructor(private val context: ReactContext) : S
   override fun sharedObjectDidRelease() { close() }
 }
 
+// SQLite acknowledges the durable CAS; no wallet backup contains this database.
+private object CompactSlots {
+  private fun <T> database(context: Context, key: String, action: (SQLiteDatabase) -> T): T {
+    require(key.matches(Regex("((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|sys-payment-watch-v1[.][0-9a-f]{64})")))
+    val file = java.io.File(context.noBackupFilesDir, "pali-sentry-owner-slots-v1.db")
+    return SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+      db.execSQL("PRAGMA synchronous=FULL")
+      db.execSQL("CREATE TABLE IF NOT EXISTS slots(id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+      action(db)
+    }
+  }
+  private fun current(db: SQLiteDatabase, key: String): String? =
+    db.rawQuery("SELECT state FROM slots WHERE id=?", arrayOf(key)).use {
+      if (it.moveToFirst()) it.getString(0) else null
+    }
+  fun read(context: Context, key: String) = database(context, key) { db -> current(db, key) }
+  fun compare(context: Context, key: String, previous: String?, next: String) = database(context, key) { db ->
+    val value = if (key.startsWith("sys-payment-v1.")) {
+      "sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}"
+    } else if (key.startsWith("sys-payment-watch-v1.")) "unowned|[0-9a-f]{96}:5220[0-9a-f]{64}"
+    else "initial|active|retired|used|[0-9a-f]{96}"
+    require(next.matches(Regex(value)))
+    db.beginTransaction()
+    try {
+      val matched = current(db, key) == previous
+      if (matched) db.execSQL("INSERT OR REPLACE INTO slots(id,state) VALUES(?,?)", arrayOf(key, next))
+      db.setTransactionSuccessful()
+      matched
+    } finally {
+      db.endTransaction()
+    }
+  }
+}
+
 class PaliSentryCryptoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("readCompactSlot") { key: String ->
+      CompactSlots.read(requireNotNull(appContext.reactContext), key)
+    }
+    AsyncFunction("compareCompactSlot") { key: String, previous: String?, next: String ->
+      CompactSlots.compare(requireNotNull(appContext.reactContext), key, previous, next)
+    }
+    AsyncFunction("privateLoopbackPost") { port: Int, nonce: String, auth: String, body: String ->
+      check(appContext.reactContext?.packageName == "com.paliwallet.mobile.regtest")
+      require(port in 1..65535 && body.toByteArray().size <= 65536)
+      require((nonce.isEmpty() && auth.isEmpty()) || listOf(nonce, auth).all { it.matches(Regex("[0-9a-f]{64}")) })
+      val conn = java.net.URL("http://127.0.0.1:$port/").openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
+      val expiresAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+      val deadline = java.util.Timer(true)
+      deadline.schedule(object:java.util.TimerTask(){override fun run(){conn.disconnect()}},30000L)
+      try {
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 30000
+        conn.readTimeout = 30000
+        conn.useCaches = false
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        if (nonce.isNotEmpty()) {
+          conn.setRequestProperty("X-Zks-Nonce", nonce)
+          conn.setRequestProperty("X-Zks-Auth", auth)
+        }
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        check(conn.responseCode == 200 && conn.contentLengthLong <= 65536)
+        val bytes = java.io.ByteArrayOutputStream()
+        conn.inputStream.use { input ->
+          val chunk = ByteArray(4096)
+          while (true) {
+            check(System.nanoTime() - expiresAt < 0)
+            val count = input.read(chunk)
+            if (count < 0) break
+            check(count <= 65536 - bytes.size())
+            bytes.write(chunk, 0, count)
+          }
+        }
+        check(System.nanoTime() - expiresAt < 0)
+        mapOf("raw" to bytes.toString("UTF-8"), "auth" to (conn.getHeaderField("X-Zks-Auth") ?: ""))
+      } finally { deadline.cancel(); conn.disconnect() }
+    }
     Function("createHost") {
       try {
         check(Build.VERSION.SDK_INT >= 26)

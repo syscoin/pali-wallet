@@ -243,3 +243,119 @@ export function createBlockbookAccountHistory(
 
   return { getHistoryRequestOptions, fetchAccountHistory };
 }
+
+/** Each disjoint watch window reports ownership from its own perspective. */
+export async function readPaymentWindowHistory(
+  descriptors: readonly string[],
+  page: number,
+  pageSize: number,
+  read: (descriptor: string, cursor: number) => Promise<any>,
+  check: () => void
+) {
+  if (
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1
+  )
+    throw new Error('Invalid HD history page');
+  const limit = page * pageSize;
+  const rows = new Map<string, any>();
+  const complete: ((selected: any[]) => Promise<void>)[] = [];
+  const block = (row: any) =>
+    row.confirmations ? Number(row.blockHeight ?? 0) : null;
+  let hasLater = false;
+  for (const descriptor of new Set(descriptors)) {
+    const seen = new Set<string>();
+    let cursor = 0;
+    let more = true;
+    let last: any;
+    const next = async () => {
+      check();
+      cursor++;
+      const response = validateAccountHistory(
+        await read(descriptor, cursor),
+        cursor > 1
+      );
+      check();
+      if (
+        response.address !== descriptor ||
+        response.transactions.length > pageSize ||
+        (response.page !== undefined && Number(response.page) !== cursor)
+      )
+        throw new Error('Invalid HD history window');
+      for (const row of response.transactions) {
+        if (!/^[0-9a-f]{64}$/.test(row.txid) || seen.has(row.txid))
+          throw new Error('HD history changed during pagination');
+        seen.add(row.txid);
+        const previous = rows.get(row.txid);
+        if (!previous) {
+          if (cursor <= page) rows.set(row.txid, { ...row });
+          else hasLater = true;
+          continue;
+        }
+        for (const field of ['addressValueIn', 'addressValueOut']) {
+          previous[field] =
+            /^\d{1,78}$/.test(previous[field]) && /^\d{1,78}$/.test(row[field])
+              ? (BigInt(previous[field]) + BigInt(row[field])).toString()
+              : undefined;
+        }
+        for (const field of ['vin', 'vout']) {
+          if (!Array.isArray(previous[field]) || !Array.isArray(row[field]))
+            continue;
+          if (previous[field].length !== row[field].length)
+            throw new Error('Inconsistent HD transaction');
+          previous[field] = previous[field].map((entry: any, i: number) => ({
+            ...entry,
+            isOwn: entry.isOwn === true || row[field][i].isOwn === true,
+          }));
+        }
+      }
+      last = response.transactions[response.transactions.length - 1];
+      const count = readHistoryCount(response.totalPages);
+      if (!last && count !== null && cursor < count)
+        throw new Error('Incomplete HD history block');
+      more =
+        !!last &&
+        (count === null
+          ? response.transactions.length === pageSize
+          : cursor < count);
+    };
+    while (more && cursor < page) await next();
+    if (more)
+      complete.push(async (selected) => {
+        // A later page of the same block may still own part of a displayed transfer.
+        while (
+          more &&
+          selected.some(
+            (row) => !seen.has(row.txid) && block(row) === block(last)
+          )
+        ) {
+          // Unknown page counts cannot justify an unlimited scan or a partial amount.
+          if (cursor - page >= 32)
+            throw new Error('Incomplete HD history block');
+          await next();
+        }
+        if (more) hasLater = true;
+      });
+  }
+  // Stable ties keep each window's backend order as later pages extend the same block.
+  const ordered = [...rows.values()].sort(
+    (a, b) =>
+      Number(!b.confirmations) - Number(!a.confirmations) ||
+      Number(b.blockHeight ?? 0) - Number(a.blockHeight ?? 0) ||
+      Number(b.blockTime ?? 0) - Number(a.blockTime ?? 0)
+  );
+  const transactions = ordered.slice(limit - pageSize, limit);
+  for (const finish of complete) await finish(transactions);
+  check();
+  return {
+    address: descriptors[0],
+    page,
+    itemsOnPage: pageSize,
+    totalPages: page + Number(hasLater || rows.size > limit),
+    txs: ordered.filter((row) => !!row.confirmations).length,
+    unconfirmedTxs: ordered.filter((row) => !row.confirmations).length,
+    transactions,
+  };
+}

@@ -11,7 +11,7 @@ import {
 import { LoadingSvg } from 'components/Icon/Icon';
 
 type PqSigningOverlayProps = {
-  expectedSeconds: number;
+  expectedSeconds?: number;
   show: boolean;
   subtitle: string;
   title: string;
@@ -59,7 +59,7 @@ export const PqSigningOverlay = ({
   }, [show]);
 
   const progressPercent = useMemo(() => {
-    if (!show || !startedAt) return 0;
+    if (!show || !startedAt || !expectedSeconds) return 0;
     return Math.min(98, Math.floor((elapsedSeconds / expectedSeconds) * 100));
   }, [elapsedSeconds, expectedSeconds, show, startedAt]);
 
@@ -67,7 +67,8 @@ export const PqSigningOverlay = ({
     return null;
   }
 
-  const isPastExpected = elapsedSeconds >= warningSeconds;
+  const isPastExpected =
+    warningSeconds !== undefined && elapsedSeconds >= warningSeconds;
 
   return (
     <DialogPrimitive initialFocus={panelRef} onClose={() => undefined}>
@@ -89,18 +90,22 @@ export const PqSigningOverlay = ({
             {subtitle}
           </Dialog.Description>
 
-          <div className="mb-3 h-2 overflow-hidden rounded-full bg-alpha-whiteAlpha200">
-            <div
-              className="h-full rounded-full bg-brand-royalblue transition-all duration-500"
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
+          {expectedSeconds !== undefined && (
+            <div className="mb-3 h-2 overflow-hidden rounded-full bg-alpha-whiteAlpha200">
+              <div
+                className="h-full rounded-full bg-brand-royalblue transition-all duration-500"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          )}
 
           <p className="text-xs text-content-muted">
             {t('send.pqSigningElapsed', {
               duration: formatDuration(elapsedSeconds),
             })}{' '}
-            {isPastExpected
+            {expectedSeconds === undefined
+              ? null
+              : isPastExpected
               ? t('send.pqSigningWorking')
               : t('send.pqSigningExpected', {
                   duration: formatDuration(expectedSeconds),

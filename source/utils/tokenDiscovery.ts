@@ -229,6 +229,14 @@ const requestRows = async (
         }
         if (kind === 'erc20' && !includeNfts && owned?.stopTokenPages?.(rows))
           return rows;
+        // ERC-721 collections are appended after all ERC-1155 items. A full
+        // mobile preview with a verified extra item already fixes that ordering.
+        if (
+          kind === 'erc1155' &&
+          owned?.collectiblesOnly &&
+          owned.stopTokenPages?.(rows)
+        )
+          break;
         if (page === MAX_PAGES - 1)
           throw new TokenDiscoveryError(
             'Token discovery pagination limit reached'

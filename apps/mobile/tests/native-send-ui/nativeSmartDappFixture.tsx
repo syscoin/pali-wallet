@@ -166,7 +166,7 @@ export function NativeSmartDappFixture() {
       network: null,
       proposals: [],
       sessions: [],
-      preparationReview: null, controlReview: null, sentryReview: null, psbtReview: null, signingReview: latest.current,
+      controlReview: null, sentryReview: null, psbtReview: null, signingReview: latest.current,
       callsStatus: null,
       error: null,
     }),

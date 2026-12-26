@@ -9,6 +9,7 @@ import { useLocation } from 'react-router-dom';
 
 //todo: update with the new function
 
+import { usesP2MRPaymentSigner } from '../../shared/p2mrPaymentAddress';
 import { UTXO_PREVIOUS_SUBMISSION_UNCONFIRMED } from '../../shared/utxoSendErrors';
 import { TransactionType } from '../../types/transactions';
 import { PaliWhiteSmallIconSvg, ArrowDownSvg } from 'components/Icon/Icon';
@@ -20,7 +21,7 @@ import { useController } from 'hooks/useController';
 import { useRequestScope } from 'hooks/useRequestScope';
 import { RootState } from 'state/store';
 import { selectActiveAccountWithAssets } from 'state/vault/selectors';
-import { INetworkType } from 'types/network';
+import { INetworkType, KeyringAccountType } from 'types/network';
 import { ITokenSysProps } from 'types/tokens';
 import { SYSCOIN_PSBT_VERIFICATION_TIMEOUT_MS } from 'utils/constants';
 import { handleTransactionError } from 'utils/errorHandling';
@@ -107,6 +108,15 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
   );
   const activeNetwork = useSelector(
     (state: RootState) => state.vault.activeNetwork
+  );
+
+  const accountType = useSelector(
+    (state: RootState) => state.vault.activeAccount.type
+  );
+  const isPaymentSigner = usesP2MRPaymentSigner(
+    accountType,
+    activeAccount,
+    activeNetwork
   );
 
   // Hydrate only the matching account/network draft, once for this mounted form.
@@ -664,6 +674,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
         // For validation, we need to estimate the total fee to ensure sufficient funds
         let estimatedTotalFee = 0.001; // Conservative default
         let psbt = null;
+        let mayUseCompactSignature = false;
         let utxoFeeReview: UtxoWalletFeeReview | undefined;
         try {
           const quote = (await controllerEmitter(
@@ -685,6 +696,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
           ).finally(waitForResumeCheck)) as {
             fee: number;
             grossAmount?: string;
+            mayUseCompactSignature?: boolean;
             psbt: any;
             recipientAmount?: string;
             utxoFeeReview: UtxoWalletFeeReview;
@@ -721,6 +733,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
           estimatedTotalFee = estimatedFee;
           psbt = estimatedPsbt;
           utxoFeeReview = quote.utxoFeeReview;
+          mayUseCompactSignature = quote.mayUseCompactSignature === true;
 
           // Critical validation: If PSBT creation failed, we cannot proceed
           if (!psbt || !estimatedPsbt) {
@@ -814,6 +827,7 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
           amount: quotedGrossAmount,
           fee: estimatedTotalFee,
           utxoFeeReview,
+          ...(mayUseCompactSignature && { mayUseCompactSignature }),
           feeRate: feeRate, // Add fee rate for transaction details display
           rbf: RBF, // RBF state for transaction details display
           token: null,
@@ -1331,6 +1345,14 @@ const SendSysForm = ({ scopeKey }: { scopeKey: string }) => {
           form={form}
           onFeeChange={handleFeeChange}
           onRawFeeChange={handleRawFeeChange}
+          hideFiatEstimate={isPaymentSigner}
+          showRequestedRate={
+            isPaymentSigner &&
+            !selectedAsset &&
+            accountType === KeyringAccountType.HDAccount &&
+            activeAccount?.xpub?.startsWith('p2mrw1:') &&
+            (activeNetwork.chainId === 57 || activeNetwork.chainId === 5700)
+          }
         />
 
         <div className="flex justify-between w-full">

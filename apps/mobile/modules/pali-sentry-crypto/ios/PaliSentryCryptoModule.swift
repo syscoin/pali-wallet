@@ -1,3 +1,4 @@
+import Security
 import CryptoKit
 import ExpoModulesCore
 import Foundation
@@ -304,7 +305,7 @@ final class PaliSentryHost: SharedObject {
       guard allowed, !self.isRevoked, UIApplication.shared.applicationState == .active,
             UUID(uuidString: id)?.uuidString.lowercased() == id,
             id.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression) != nil,
-            input.utf8.count <= 4194304 else { promise.reject(SentryException()); self.close(); return }
+            input.utf8.count <= (4194304 + 2000000) else { promise.reject(SentryException()); self.close(); return }
       guard let data = input.data(using: .utf8),
               let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(envelope.keys) == ["version", "kind", "job"], envelope["kind"] as? String == "sentry",
@@ -320,7 +321,7 @@ final class PaliSentryHost: SharedObject {
           self.fail(self.submitted ? (self.sdkStarted ? .sdkJobTimeout : .jobTimeout) : .readinessTimeout)
         }
         self.deadline = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(120), execute: timeout)
       } catch { self.fail() }
     }
   }
@@ -395,7 +396,14 @@ final class PaliSentryHost: SharedObject {
         self.finish(clean: false)
       }
       deadline = timeout
-      DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+      #if targetEnvironment(simulator)
+      // Simulator WebKit can stall on blank-page navigation after the worker has stopped.
+      // Never extend active cancellation or renew this deadline on later callbacks.
+      let disposalSeconds = workerRetired ? 15 : 3
+      #else
+      let disposalSeconds = 3
+      #endif
+      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(disposalSeconds), execute: timeout)
     }
     if contentProcessTerminated { document?.retire(contentProcessTerminated: true) }
     else if !submitted || workerRetired { document?.retire() }
@@ -415,9 +423,136 @@ final class PaliSentryHost: SharedObject {
   override func sharedObjectDidRelease() { close() }
 }
 
+private final class PrivateLoopbackPost: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  let promise: Promise
+  var bytes = Data()
+  var auth = ""
+  var rejected = false
+  init(_ promise: Promise) { self.promise = promise }
+  func start(_ port: Int, _ nonce: String, _ proof: String, _ body: String) {
+    guard Bundle.main.bundleIdentifier == "com.paliwallet.mobile.regtest", (1...65535).contains(port),
+          body.utf8.count <= 65536, ((nonce.isEmpty && proof.isEmpty) || [nonce, proof].allSatisfy({ $0.utf8.count == 64 && $0.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil })),
+          let url = URL(string: "http://127.0.0.1:\(port)/") else {
+      promise.reject("ERR_PRIVATE_RPC", "Invalid private request."); return
+    }
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"; request.httpBody = Data(body.utf8)
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    if !nonce.isEmpty {
+      request.setValue(nonce, forHTTPHeaderField: "X-Zks-Nonce")
+      request.setValue(proof, forHTTPHeaderField: "X-Zks-Auth")
+    }
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.urlCache = nil
+    config.connectionProxyDictionary = [:]; config.timeoutIntervalForResource = 30
+    let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    session.dataTask(with: request).resume()
+  }
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200, response.expectedContentLength <= 65536
+    else { rejected = true; completionHandler(.cancel); return }
+    auth = http.value(forHTTPHeaderField: "X-Zks-Auth") ?? ""
+    completionHandler(.allow)
+  }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard data.count <= 65536 - bytes.count else { rejected = true; dataTask.cancel(); return }
+    bytes.append(data)
+  }
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    defer { session.invalidateAndCancel() }
+    guard !rejected, error == nil, let raw = String(data: bytes, encoding: .utf8) else {
+      promise.reject("ERR_PRIVATE_RPC", "Private response failed or exceeded its limit."); return
+    }
+    promise.resolve(["raw": raw, "auth": auth])
+  }
+}
+
+private enum CompactSlots {
+  static let lock = NSLock()
+
+  // ThisDeviceOnly keychain data can restore on the same phone. Library/Caches
+  // is excluded from device backups, so a restore or purge abandons that namespace.
+  static func installation() throws -> String {
+    let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                              appropriateFor: nil, create: true)
+    let path = caches.appendingPathComponent("org.pali.sentry-owner-slots.v1")
+    if !FileManager.default.fileExists(atPath: path.path) {
+      let fresh = UUID().uuidString
+      do { try Data(fresh.utf8).write(to: path, options: .withoutOverwriting) }
+      catch let error as CocoaError where error.code == .fileWriteFileExists { }
+    }
+    guard let value = String(data: try Data(contentsOf: path), encoding: .utf8),
+          let uuid = UUID(uuidString: value) else { throw SentryException() }
+    return uuid.uuidString
+  }
+
+  static func query(_ key: String) throws -> [String: Any] {
+    guard key.range(of: "^((sentry-owner-v1[.](master|leaf)|sys-payment-v1)[.][0-9a-f]{96}|(sys-payment-watch-v1|pali-frame-v1)[.][0-9a-f]{64})$", options: .regularExpression) != nil
+      else { throw SentryException() }
+    return [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "org.pali.sentry-owner-slots.v1." + (try installation()),
+            kSecAttrAccount as String: key, kSecAttrSynchronizable as String: false]
+  }
+  static func read(_ key: String) throws -> String? {
+    return try read(query(key))
+  }
+  private static func read(_ match: [String: Any]) throws -> String? {
+    var request = match
+    request[kSecReturnData as String] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(request as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data,
+          let value = String(data: data, encoding: .utf8) else { throw SentryException() }
+    return value
+  }
+  static func compare(_ key: String, _ previous: String?, _ next: String) throws -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    let watch = key.hasPrefix("sys-payment-watch-v1.")
+    let format = key.hasPrefix("sys-payment-v1.")
+      ? "^sys-compact-utxo-v1:(pending|reserved|retired):[0-9a-f]{64}/[0-9a-f]{64}:[0-9a-f]{64}:[0-9]{1,10}:5220[0-9a-f]{64}$"
+      : key.hasPrefix("pali-frame-v1.") ? "^(g1[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*|g2[0-9a-f]{64}([0-7][0-9a-f]{7}[01][0-9a-f]{32})*:([0-9a-f]{144}[01])+)$"
+      : watch ? "^(unowned|[0-9a-f]{96}:5220[0-9a-f]{64})$"
+      : "^(initial|active|retired|used|[0-9a-f]{96})$"
+    guard next.range(of: format, options: .regularExpression) != nil
+      else { throw SentryException() }
+    let match = try query(key)
+    guard try read(match) == previous else { return false }
+    let data = [kSecValueData as String: Data(next.utf8)]
+    let status: OSStatus
+    if previous != nil {
+      status = SecItemUpdate(match as CFDictionary, data as CFDictionary)
+    } else {
+      var row = match.merging(data) { _, rhs in rhs }
+      // Only public change records are needed by locked-device notifications.
+      row[kSecAttrAccessible as String] = watch
+        ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      status = SecItemAdd(row as CFDictionary, nil)
+      if status == errSecDuplicateItem { return false }
+    }
+    guard status == errSecSuccess else { throw SentryException() }
+    return true
+  }
+}
+
 public final class PaliSentryCryptoModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PaliSentryCrypto")
+    AsyncFunction("readCompactSlot") { (key: String) throws -> String? in try CompactSlots.read(key) }
+    AsyncFunction("compareCompactSlot") { (key: String, previous: String?, next: String) throws -> Bool in
+      try CompactSlots.compare(key, previous, next)
+    }
+    #if targetEnvironment(simulator)
+    Constant("isIosSimulator") { true }
+    #endif
+    AsyncFunction("privateLoopbackPost") { (port: Int, nonce: String, auth: String, body: String, promise: Promise) in
+      PrivateLoopbackPost(promise).start(port, nonce, auth, body)
+    }
     Function("createHost") { try SentryAdmission.acquire() }
     OnAppEntersBackground { SentryAdmission.background() }
     OnAppEntersForeground { SentryAdmission.resume() }

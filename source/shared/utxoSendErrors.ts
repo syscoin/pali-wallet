@@ -28,6 +28,24 @@ export function classifyUtxoQuoteFundingError(
   }
 ) {
   if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    error.code === 'TRANSACTION_CREATION_FAILED' &&
+    'details' in error &&
+    error.details &&
+    typeof error.details === 'object' &&
+    'code' in error.details &&
+    error.details.code === 'PAYMENT_HISTORY_PENDING'
+  )
+    return Object.assign(
+      new Error('Checking SYS change history. Refresh to continue.'),
+      {
+        code: 'PAYMENT_HISTORY_PENDING',
+        transactionNotBroadcast: true,
+      }
+    );
+  if (
     !error ||
     typeof error !== 'object' ||
     !('error' in error) ||

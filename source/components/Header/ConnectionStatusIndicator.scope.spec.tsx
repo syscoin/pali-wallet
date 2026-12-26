@@ -8,6 +8,7 @@ import React, { useLayoutEffect } from 'react';
 import { Provider, useSelector } from 'react-redux';
 import * as ts from 'typescript';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { ConnectionStatusIndicator } from 'components/Header/ConnectionStatusIndicator';
 import MainController from 'scripts/Background/controllers/MainController';
 import { CancellablePromises } from 'scripts/Background/controllers/promises/cancellablesPromises';
@@ -59,10 +60,7 @@ jest.mock('@sidhujag/sysweb3-network', () => ({
 }));
 const type = KeyringAccountType.HDAccount;
 const network = {
-  chainId: 5700,
-  kind: 'ethereum',
-  url: 'https://synthetic.invalid',
-  slip44: 60,
+  ...createExtensionEvmNetworks()[5700],
   currency: 'SYS',
   label: 'Synthetic EVM',
 };
@@ -247,9 +245,7 @@ afterEach(() => {
 });
 
 const target = {
-  ...network,
-  chainId: 5701,
-  url: 'https://new-target.synthetic.invalid',
+  ...createExtensionEvmNetworks()[57],
   label: 'New target',
 };
 const switchTarget = () => {
@@ -288,7 +284,9 @@ it.each([4800, 8800])(
         expect.any(Function)
       );
       expect(mockStore.getState().vaultGlobal.networkStatus).toBe('switching');
-      expect(mockStore.getState().vaultGlobal.networkTarget.chainId).toBe(5701);
+      expect(mockStore.getState().vaultGlobal.networkTarget.chainId).toBe(
+        target.chainId
+      );
       expect(mockStore.getState().vaultGlobal.networkQuality).toBeUndefined();
       expect(
         mockStore.getState().vaultGlobal.loadingStates.isLoadingBalances
@@ -340,7 +338,9 @@ it.each(['success', 'error'])(
       else old.reject(new Error('Old network unavailable'));
       for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
     });
-    expect(mockStore.getState().vault.activeNetwork.chainId).toBe(5701);
+    expect(mockStore.getState().vault.activeNetwork.chainId).toBe(
+      target.chainId
+    );
     expect(mockStore.getState().vaultGlobal.networkStatus).toBe('idle');
     expect(mockStore.getState().vault.accounts[type][0].balances.ethereum).toBe(
       '2'
@@ -426,7 +426,9 @@ it('keeps the same target deadline when configuration progresses into its balanc
       await switched;
       for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
     });
-    expect(mockStore.getState().vault.activeNetwork.chainId).toBe(5701);
+    expect(mockStore.getState().vault.activeNetwork.chainId).toBe(
+      target.chainId
+    );
     expect(mockStore.getState().vaultGlobal.networkTarget).toBeUndefined();
     expect(
       mockStore.getState().vaultGlobal.loadingStates.isLoadingBalances

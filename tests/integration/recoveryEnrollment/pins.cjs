@@ -1,6 +1,6 @@
 module.exports = {
   anvilVersion: '1.7.1',
-  backendRevision: '47aab836f81e74a2ddb019b523b026da2882c07c',
+  backendRevision: '793b0441872f6bc4f5b86679d69ca57df042516a',
   deploymentSourceSha256:
     'a856fc1730556f8349e5d9e63b4a979e8baf9e03642d7d7672f2069bed2e940e',
   // SHA-256 of each reviewed decoded CREATE2 payload (salt plus init code).

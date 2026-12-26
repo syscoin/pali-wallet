@@ -1,14 +1,14 @@
 import { networkSelectionReceiptFixture } from '../networkSelectionReceiptFixture';
 import { NATIVE_NETWORKS, getNativeSendContext } from '../../src/custody/networkContext';
-import { createNativeChainCatalogue } from '../../src/custody/networkCatalogue';
-import { EVM_CHAIN_CATALOGUE_URL } from '../../../../source/shared/chainCatalogueData';
 // Public deterministic UI fixture. No storage, RPC or signing authority is loaded.
 import React, { useLayoutEffect, useState } from 'react';
 import type { NativeNetworkSnapshot, NativeNetworkView } from '../../src/custody/networkView';
 import { NativeNetworks } from '../../src/screens/NativeNetworks';
 import { Text } from '../../src/ui';
 
-const networks: NativeNetworkSnapshot['networks'][number][] = NATIVE_NETWORKS.map((registration) => ({ id: registration.id, name: getNativeSendContext(registration).name,
+const networks: NativeNetworkSnapshot['networks'][number][] = NATIVE_NETWORKS
+  .filter(({ chainId }) => chainId !== new URLSearchParams(window.location.search).get('omitChain'))
+  .map((registration) => ({ id: registration.id, name: getNativeSendContext(registration).name,
   symbol: registration.symbol, testnet: registration.testnet, canSign: true, registration }));
 const customUtxo = { id: 'utxo:custom:11111111111111111111111111111111', name: 'Custom Litecoin', symbol: 'LTC', testnet: false,
   canSign: true, utxoEndpoint: 'https://litecoin.example/blockbook' };
@@ -21,7 +21,6 @@ let contextRevision = 19;
 let cancelled = 0;
 let release: (() => void) | undefined;
 let releaseReplacement: (() => void) | undefined;
-let releaseCatalogue: (() => void) | undefined;
 let releaseSave: (() => void) | undefined;
 let catalogueRequests = 0;
 let saveRequests = 0;
@@ -29,29 +28,12 @@ let swapController: ((restore?: boolean) => void) | undefined;
 const listeners = new Set<() => void>();
 const requests: { id: string; contextRevision: number; catalogueRevision: number }[] = [];
 const notify = () => { for (const listener of listeners) listener(); };
-const loadCatalogue = createNativeChainCatalogue(async (url) => {
-  if (url !== EVM_CHAIN_CATALOGUE_URL) throw new Error('Unexpected catalogue URL');
-  catalogueRequests++;
-  const mode = new URLSearchParams(window.location.search).get('catalogue');
-  if (mode === 'held') await new Promise<void>((resolve) => { releaseCatalogue = resolve; });
-  if (mode === 'offline' || (mode === 'retry' && catalogueRequests === 1))
-    return new Response('Forbidden', { status: 403 });
-  return Response.json([
-    { chainId: 31337, name: 'Example test network with an intentionally long label', isTestnet: true,
-      nativeCurrency: { symbol: 'EX', decimals: 18 }, rpc: [
-        { url: 'https://other.example/rpc' },
-        { url: 'https://preferred.example/rpc', tracking: 'none', isOpenSource: true },
-      ] },
-    { chainId: 31338, name: 'Example incompatible network',
-      nativeCurrency: { symbol: 'NOT18', decimals: 6 }, rpc: [{ url: 'https://other.example/rpc' }] },
-  ]);
-});
 const controller: NativeNetworkView = {
   getSnapshot: () => snapshot,
   getContextRevision: () => contextRevision,
   subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   cancel() { cancelled++; contextRevision++; },
-  loadCatalogue,
+  async loadCatalogue() { catalogueRequests++; return []; },
   async editUtxo(id, { endpoint, name }, expectedContextRevision, expectedCatalogueRevision) {
     if (id !== customUtxo.id || !snapshot || contextRevision !== expectedContextRevision ||
         snapshot.revision !== expectedCatalogueRevision) throw Error('CANCELLED');
@@ -133,7 +115,6 @@ declare global {
       replaceController(): void;
       restoreController(): void;
       releaseReplacement(): void;
-      releaseCatalogue(): void;
       releaseSave(): void;
       catalogueRequests(): number;
       saveRequests(): number;
@@ -151,7 +132,6 @@ window.__nativeNetworksFixture = {
   replaceController: () => swapController?.(),
   restoreController: () => swapController?.(true),
   releaseReplacement: () => releaseReplacement?.(),
-  releaseCatalogue: () => releaseCatalogue?.(),
   releaseSave: () => releaseSave?.(),
   catalogueRequests: () => catalogueRequests,
   saveRequests: () => saveRequests,

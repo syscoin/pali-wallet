@@ -94,7 +94,7 @@ test('offline wallet lifecycle: lock, backup reauthentication and seed recovery'
       'import the public synthetic seed and verify its UTXO address',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await sameAccount();
       }
     );

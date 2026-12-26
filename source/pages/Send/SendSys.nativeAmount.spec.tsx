@@ -227,6 +227,23 @@ it.each([
   expect(mockAlert.error).not.toHaveBeenCalled();
 });
 
+it('passes compact input eligibility to review separately from the exact fee approval', async () => {
+  render(<SendSys />);
+  await fillAmount('0.0003');
+  const utxoFeeReview = { feeSatoshis: '1500', unsignedHash: 'a'.repeat(64) };
+  mockEmitter.mockResolvedValueOnce({
+    fee: 0.000015,
+    psbt: 'unsigned-psbt',
+    utxoFeeReview,
+    mayUseCompactSignature: true,
+  });
+  await submit();
+  const { tx } = confirmations()[0][1].state;
+  expect(tx.mayUseCompactSignature).toBe(true);
+  expect(tx.utxoFeeReview).toEqual(utxoFeeReview);
+  expect(tx.feeRate).toBe(0.00000001);
+});
+
 it('preserves the typed exponent draft when returning and normalizes the next quote again', async () => {
   const view = render(<SendSys />);
   await fillAmount('1e-4');

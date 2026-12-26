@@ -58,7 +58,7 @@ test('offline UTXO: normal sign, cancel, and mixed-owner sponsor boundary', asyn
       'import disposable synthetic seed and select UTXO testnet',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
       }
     );

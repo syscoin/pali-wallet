@@ -26,13 +26,11 @@ import {
   SoftwareKeyring,
   submitSignedEvmTransaction,
 } from '@sidhujag/sysweb3-keyring/cjs/software.js';
-import { submitSignedHardwareEvmTransaction } from '@sidhujag/sysweb3-keyring/cjs/transactions/evm-submission.js';
 import { webcrypto } from 'crypto';
 import { Interface } from 'ethers/abi';
 import { Transaction } from 'ethers/transaction';
 import { Wallet } from 'ethers/wallet';
 
-import { getController } from '..';
 import { encodeErc20Transfer } from '../../../shared/erc20';
 import { EvmAutoNonceAcceptance } from '../../../shared/evmAutoNonce';
 import {
@@ -45,11 +43,6 @@ import store from 'state/store';
 import { KeyringAccountType } from 'types/network';
 import { getWalletNavigationScope } from 'utils/navigationState';
 import { blacklistService } from 'utils/security/blacklistService';
-import { buildSmartAccountUserOperation } from 'utils/smartAccount/account';
-import {
-  getPaliEntryPointAddress,
-  paliEntryPointInterface,
-} from 'utils/smartAccount/contracts';
 import { chromeStorage } from 'utils/storageAPI';
 
 import MainController from './MainController';
@@ -64,9 +57,9 @@ const context = {
   },
   network: {
     kind: 'ethereum',
-    chainId: 123,
+    chainId: 57,
     slip44: 60,
-    url: 'https://a.invalid',
+    url: 'https://rpc.syscoin.org',
   },
   operation: 'send' as const,
 };
@@ -90,27 +83,10 @@ let provider: {
 let raw: string;
 let entry: any;
 const observed = () => ({ entry, revision: 1 });
-const runReplayPreflight = async (
-  preflight: Parameters<EvmSignedRecords['withReplayAdmission']>[4]
-) => {
-  if (!preflight) return;
-  preflight.assertCurrent();
-  const owner = '0x' + '55'.repeat(32);
-  await preflight.run(owner, () => ({
-    owner,
-    minimumNonce: 0,
-    retained: [],
-    readMaximumCost: async () => {
-      throw Error('Unexpected predecessor read in replacement fixture');
-    },
-    readAssetDebit: async () => BigInt(0),
-  }));
-};
-
 beforeAll(async () => {
   raw = await signer.signTransaction({
     type: 2,
-    chainId: 123,
+    chainId: 57,
     nonce: 0,
     to: receiver,
     value: 1,
@@ -149,7 +125,7 @@ beforeEach(() => {
         HDAccount: {
           0: {
             ethereum: {
-              123: [
+              57: [
                 {
                   hash: Transaction.from(raw).hash,
                   from: signer.address,
@@ -165,7 +141,7 @@ beforeEach(() => {
   };
   entry = {
     hash: Transaction.from(raw).hash,
-    chainId: '123',
+    chainId: '57',
     from: signer.address,
     nonce: 0,
     phase: 'signed',
@@ -179,12 +155,6 @@ beforeEach(() => {
     readExact: jest.fn(async () => entry),
     readForObservation: jest.fn(async () => observed()),
     readPage: jest.fn(async () => ({ entries: [entry], nextCursor: null })),
-    withReplayAdmission: jest.fn(
-      async (_session, _target, admit, _predecessorNonce, preflight) => {
-        await runReplayPreflight(preflight);
-        return await admit([]);
-      }
-    ),
     append: jest.fn(async () => undefined),
     captureVerifiedReplacement: jest.fn(async () => undefined),
     updatePhase: jest.fn(async () => undefined),
@@ -192,7 +162,7 @@ beforeEach(() => {
     reconcileMinedCancellation: jest.fn(async () => undefined),
   };
   provider = {
-    liveChainRead: jest.fn(async () => '0x7b'),
+    liveChainRead: jest.fn(async () => '0x39'),
     readMany: jest.fn(async (requests) =>
       Promise.allSettled(
         requests.map(({ method, params }) =>
@@ -203,7 +173,7 @@ beforeEach(() => {
       )
     ),
     send: jest.fn(async (method: string, params: unknown[]) => {
-      if (method === 'eth_chainId') return '0x7b';
+      if (method === 'eth_chainId') return '0x39';
       if (method === 'eth_getTransactionReceipt') return null;
       if (method === 'eth_getTransactionCount') return '0x0';
       if (method === 'eth_sendRawTransaction') {
@@ -258,7 +228,7 @@ it.each([
     expect(saved.rawTransaction).toBeUndefined();
     expect(records.readExact).toHaveBeenCalledWith(
       expect.objectContaining({ keyring }),
-      '123',
+      '57',
       signer.address,
       entry.hash
     );
@@ -266,451 +236,87 @@ it.each([
   }
 );
 it.each([
-  ['wallet software', KeyringAccountType.HDAccount],
+  ['unreviewed software', KeyringAccountType.HDAccount],
   ['wallet Ledger', KeyringAccountType.Ledger],
   ['wallet Trezor', KeyringAccountType.Trezor],
   ['approved dapp', KeyringAccountType.HDAccount],
-])(
-  'the %s lifecycle preserves an unused explicit nonce and refuses a retained one',
-  async (lane, type) => {
-    mockState.vault.activeAccount.type = type;
-    mockState.vault.accounts[type][0] = { id: 0, address: signer.address };
-    const sdkKeyring = Object.assign(
-      Object.create(SoftwareKeyring.prototype),
-      keyring,
-      {
-        sessionPassword: { isCleared: () => false },
-        sessionMnemonic: { isCleared: () => false },
-        privateRecordSessionRevision: 0,
-        getDecryptedMnemonic: () => 'Public journal nonce test fixture',
-      }
-    );
-    wallet.getActiveKeyring.mockReturnValue(sdkKeyring);
-    let saved: string | undefined;
-    const journal = new EvmSignedRecords({
-      async read() {
-        return saved;
-      },
-      async compareAndSet(_id, expected, next, assertCurrent) {
-        assertCurrent();
-        if (saved !== expected) return false;
-        saved = next;
-        return true;
-      },
-    });
-    wallet.getRetainedEvmRecords.mockReturnValue(journal);
-    const owner = { ...context, account: { ...context.account, type } };
-    const send = jest.fn(async (bytes: string) => Transaction.from(bytes).hash);
-    const authorize = jest.fn();
-    const sign = (nonce: number, value: number) =>
-      signer.signTransaction({
-        chainId: 123,
-        nonce,
-        type: 2,
-        to: receiver,
-        value,
-        gasLimit: 21000,
-        maxFeePerGas: 3,
-        maxPriorityFeePerGas: 1,
-      });
-    const submit = async (bytes: string) => {
-      const boundary = captureEvmSubmission(
-        owner,
-        () => {
-          if (lane === 'approved dapp') authorize();
-        },
-        () => wallet.captureEvmSignedSubmission(sdkKeyring, owner)
-      );
-      const broadcast: Parameters<
-        typeof submitSignedEvmTransaction<string | null>
-      >[1] = ({ rawTransaction, admit }) => admit(() => send(rawTransaction));
-      const unsigned = Transaction.from(bytes).unsignedSerialized;
-      return type === KeyringAccountType.Ledger ||
-        type === KeyringAccountType.Trezor
-        ? submitSignedHardwareEvmTransaction(
-            bytes,
-            broadcast,
-            boundary,
-            undefined,
-            unsigned,
-            async () => undefined
-          )
-        : submitSignedEvmTransaction(
-            bytes,
-            broadcast,
-            boundary,
-            undefined,
-            unsigned
-          );
-    };
-    const first = await sign(0, 1);
-    const next = await sign(4, 2);
-    const firstHash = Transaction.from(first).hash!;
-    await expect(submit(first)).resolves.toBe(firstHash);
-    await expect(submit(next)).resolves.toBe(Transaction.from(next).hash);
-    const conflict = {
-      code: 'EVM_SIGNED_RECORD_NONCE_CONFLICT',
-      transactionNotBroadcast: true,
-      recoveryHash: firstHash,
-    };
-    await expect(submit(await sign(0, 3))).rejects.toMatchObject(conflict);
-    await expect(submit(first)).rejects.toMatchObject(conflict);
-    expect(
-      send.mock.calls.map(([bytes]) => Transaction.from(bytes).nonce)
-    ).toEqual([0, 4]);
-    if (lane === 'approved dapp') expect(authorize).toHaveBeenCalled();
-  }
-);
-
-it('normal shared SDK submission rejects a network request epoch change after persistence', async () => {
-  const lifecycle = wallet.captureEvmSignedSubmission(keyring, context);
-  const boundary = captureEvmSubmission(
-    context,
-    () => undefined,
-    () => lifecycle
-  );
-  const entered = deferred(),
-    released = deferred();
-  records.append.mockImplementationOnce(async () => {
-    entered.resolve();
-    await released.promise;
-  });
-  const dispatch = jest.fn(async (bytes: string) => {
-    expect(bytes).toBe(raw);
-    return entry.hash;
-  });
-  const pending = submitSignedEvmTransaction(
-    raw,
-    ({ rawTransaction, admit }) => admit(() => dispatch(rawTransaction)),
-    boundary,
-    () => undefined,
-    Transaction.from(raw).unsignedSerialized
-  );
-  const rejected = expect(pending).rejects.toThrow();
-  await entered.promise;
-  wallet.networkRequestGeneration += 2;
-  released.resolve();
-  await rejected;
-  expect(records.append).toHaveBeenCalledTimes(1);
-  expect(dispatch).not.toHaveBeenCalled();
+  ['speed-up', KeyringAccountType.HDAccount],
+  ['cancel', KeyringAccountType.HDAccount],
+] as const)('declines %s outside a reviewed wallet send', (lane, type) => {
+  mockState.vault.activeAccount.type = type;
+  expect(() =>
+    wallet.captureEvmSignedSubmission(keyring, {
+      ...context,
+      account: { ...context.account, type },
+      walletNonce: { nonce: 0, source: 'automatic' },
+      ...(lane === 'approved dapp' && { origin: 'https://example.org' }),
+      ...((lane === 'speed-up' || lane === 'cancel') && {
+        operation: lane,
+        originalHash: entry.hash,
+      }),
+    })
+  ).toThrow('post-quantum Frame account');
+  expect(records.captureSession).not.toHaveBeenCalled();
+  expect(records.append).not.toHaveBeenCalled();
+  expect(provider.send).not.toHaveBeenCalled();
 });
 
-it.each([false, true])(
-  'uses the final funds phase or empty-self code check when self=%s',
-  async (self) => {
-    const replacement = self
-      ? await signer.signTransaction({
-          type: 2,
-          chainId: 123,
-          nonce: 0,
-          to: signer.address,
-          value: 0,
-          gasLimit: 42000,
-          maxFeePerGas: 4,
-          maxPriorityFeePerGas: 2,
-        })
-      : raw;
-    const speedUp = {
-      ...context,
-      operation: 'speed-up' as const,
-      originalHash: entry.hash,
-    };
-    const lifecycle = wallet.captureEvmSignedSubmission(keyring, speedUp);
-    const boundary = captureEvmSubmission(
-      speedUp,
-      () => undefined,
-      () => lifecycle
-    );
-    const phaseChecks = jest.fn(async () => {
-      expect(await provider.liveChainRead()).toBe('0x7b');
-    });
-    Object.assign(provider, { verifyConfiguredChainId: phaseChecks });
-    provider.send.mockImplementation(async (method) => {
-      if (method === 'eth_getTransactionCount') return '0x0';
-      if (method === 'eth_getCode') return '0xef0100' + '33'.repeat(20);
-      if (method === 'eth_getBalance') return '0x100000';
-      if (method === 'eth_getBlockByNumber')
-        return {
-          number: '0x1',
-          hash: '0x' + '55'.repeat(32),
-          baseFeePerGas: '0x1',
-          gasLimit: '0x100000',
-        };
-      throw Error('Unexpected RPC');
-    });
-    const dispatch = jest.fn(async (bytes: string) => {
-      expect(bytes).toBe(replacement);
-      return entry.hash;
-    });
-    const submit = submitSignedEvmTransaction(
-      replacement,
-      ({ rawTransaction, admit }) => admit(() => dispatch(rawTransaction)),
-      boundary,
-      undefined,
-      Transaction.from(replacement).unsignedSerialized
-    );
-    if (self) {
-      await expect(submit).rejects.toThrow(
-        'Unable to verify a code-free cancellation payer'
-      );
-      expect(provider.liveChainRead).toHaveBeenCalledTimes(1);
-      expect(dispatch).not.toHaveBeenCalled();
-    } else {
-      await expect(submit).resolves.toBe(entry.hash);
-      expect(phaseChecks).toHaveBeenCalledTimes(2);
-      expect(provider.liveChainRead).toHaveBeenCalledTimes(2);
-      expect(provider.send.mock.calls.map(([method]) => method)).toEqual([
-        'eth_getBlockByNumber',
-        'eth_getTransactionCount',
-        'eth_getTransactionCount',
-        'eth_getBalance',
-        'eth_getBalance',
-        'eth_getBlockByNumber',
-      ]);
-      expect(dispatch).toHaveBeenCalledTimes(1);
-    }
-  }
-);
-
-it.each([1, 2])(
-  'preserves a valid access list on a ready type %s self fee replacement',
-  async (type) => {
-    const replacement = await signer.signTransaction({
-      type,
-      chainId: 123,
-      nonce: 0,
-      to: signer.address,
-      value: 0,
-      gasLimit: 42000,
-      ...(type === 1
-        ? { gasPrice: 4 }
-        : { maxFeePerGas: 4, maxPriorityFeePerGas: 2 }),
-      accessList: [
-        { address: signer.address, storageKeys: ['0x' + '01'.repeat(32)] },
-      ],
-    });
-    const speedUp = {
-      ...context,
-      operation: 'speed-up' as const,
-      originalHash: entry.hash,
-    };
-    const lifecycle = wallet.captureEvmSignedSubmission(keyring, speedUp);
-    const boundary = captureEvmSubmission(
-      speedUp,
-      () => undefined,
-      () => lifecycle
-    );
-    provider.verifyConfiguredChainId = jest.fn(async () => {
-      expect(await provider.liveChainRead()).toBe('0x7b');
-    });
-    provider.send.mockImplementation(async (method) => {
-      if (method === 'eth_getTransactionCount') return '0x0';
-      if (method === 'eth_getCode') return '0x';
-      throw Error('Unexpected RPC');
-    });
-    const hash = Transaction.from(replacement).hash;
-    const dispatch = jest.fn(async (bytes: string) => {
-      expect(bytes).toBe(replacement);
-      return hash;
-    });
-    await expect(
-      submitSignedEvmTransaction(
-        replacement,
-        ({ rawTransaction, admit }) => admit(() => dispatch(rawTransaction)),
-        boundary,
-        undefined,
-        Transaction.from(replacement).unsignedSerialized
-      )
-    ).resolves.toBe(hash);
-    expect(dispatch).toHaveBeenCalledWith(replacement);
-    expect(provider.liveChainRead).toHaveBeenCalledTimes(2);
-  }
-);
-
-it('rejects a Smart speed-up with failed frozen execution before broadcast', async () => {
-  const operation = buildSmartAccountUserOperation({
-    sender: receiver,
-    nonce: '0',
-    callData: '0x',
-  });
-  const replacement = await signer.signTransaction({
-    type: 2,
-    chainId: 123,
-    nonce: 0,
-    to: getPaliEntryPointAddress(123),
-    value: 0,
-    data: paliEntryPointInterface.encodeFunctionData('handleOps', [
-      [operation],
-      signer.address,
-    ]),
-    gasLimit: 200000,
-    maxFeePerGas: 4,
-    maxPriorityFeePerGas: 2,
-  });
-  const speedUp = {
+// Exercise the wallet's one-shot grant at the synchronous SDK boundary.
+// The test then drives persistence and dispatch with real signed bytes.
+async function tokenLifecycle(
+  sdkKeyring = keyring,
+  operation = 'erc20',
+  nonce = 0
+) {
+  jest
+    .spyOn(blacklistService, 'checkAddress')
+    .mockResolvedValue({ isBlacklisted: false } as any);
+  jest.spyOn(chromeStorage, 'getItem').mockResolvedValue(null);
+  wallet.sendAndSaveTransaction = jest.fn();
+  wallet.getWalletSetupStatus = jest.fn(() => null);
+  const approved = {
     ...context,
-    operation: 'speed-up' as const,
-    originalHash: entry.hash,
+    operation,
+    walletNonce: { nonce, source: 'automatic' as const },
   };
-  const lifecycle = wallet.captureEvmSignedSubmission(keyring, speedUp);
-  const boundary = captureEvmSubmission(
-    speedUp,
-    () => undefined,
-    () => lifecycle
-  );
-  provider.verifyConfiguredChainId = jest.fn(async () => undefined);
-  provider.send.mockImplementation(async (method, params) => {
-    if (method === 'eth_getTransactionCount') return '0x0';
-    if (method === 'eth_getBalance') return '0x10000000';
-    if (method === 'eth_getBlockByNumber')
-      return {
-        number: '0x1',
-        hash: '0x' + '55'.repeat(32),
-        baseFeePerGas: '0x1',
-        gasLimit: '0x100000',
-      };
-    if (method === 'eth_simulateV1') {
-      const transactions = (params[0] as any).blockStateCalls[0].calls;
-      return [
-        {
-          number: '0x2',
-          parentHash: '0x' + '55'.repeat(32),
-          transactions: transactions.map((tx: any) => ({
-            ...tx,
-            input: tx.data,
-          })),
-          calls: [{ status: '0x0', gasUsed: '0x100', logs: [] }],
-        },
-      ];
-    }
-    throw Error('Unexpected RPC');
+  let lifecycle: any;
+  const send = jest.fn(() => {
+    lifecycle = wallet.captureEvmSignedSubmission(sdkKeyring, approved);
+    expect(() =>
+      wallet.captureEvmSignedSubmission(sdkKeyring, approved)
+    ).toThrow('post-quantum Frame account');
+    return { hash: entry.hash, nonce };
   });
-  const dispatch = jest.fn(
-    async (bytes: string) => Transaction.from(bytes).hash!
+  sdkKeyring.ethereumTransaction[
+    `sendSignedErc${operation.slice(3)}Transaction`
+  ] = send;
+  await wallet.sendAndSaveTokenTransaction(
+    {
+      type: operation.toUpperCase(),
+      transaction: { receiver, tokenAddress: receiver, tokenAmountUnits: '1' },
+    },
+    { assertCurrent: () => undefined, nonce }
   );
-  await expect(
-    submitSignedEvmTransaction(
-      replacement,
-      ({ rawTransaction, admit }) => admit(() => dispatch(rawTransaction)),
-      boundary,
-      undefined,
-      Transaction.from(replacement).unsignedSerialized
-    )
-  ).rejects.toThrow('Unable to verify smart account execution');
-  expect(
-    provider.send.mock.calls.filter(([method]) => method === 'eth_simulateV1')
-  ).toHaveLength(1);
-  expect(dispatch).not.toHaveBeenCalled();
-});
+  expect(send).toHaveBeenCalledTimes(1);
+  return lifecycle;
+}
 
-it.each(['latest', 'pending', 'consumed', 'queued', 'ready'])(
-  'handles %s after durable cancellation persistence through the installed SDK',
-  async (blocked) => {
-    const cancelContext = {
-      ...context,
-      operation: 'cancel' as const,
-      originalHash: entry.hash,
-    };
-    const cancellation = await signer.signTransaction({
-      type: 2,
-      chainId: 123,
-      nonce: 0,
-      to: signer.address,
-      value: 0,
-      gasLimit: 42000,
-      maxFeePerGas: 4,
-      maxPriorityFeePerGas: 2,
-    });
-    const lifecycle = wallet.captureEvmSignedSubmission(keyring, cancelContext);
-    const boundary = captureEvmSubmission(
-      cancelContext,
-      () => undefined,
-      () => lifecycle
-    );
-    provider.verifyConfiguredChainId = jest.fn(async () => {
-      expect(await provider.liveChainRead()).toBe('0x7b');
-    });
-    const entered = deferred(),
-      released = deferred();
-    records.append.mockImplementationOnce(async () => {
-      entered.resolve();
-      await released.promise;
-    });
-    const waitingInQueue = deferred(),
-      admitWrite = deferred();
-    let delegated = false;
-    if (blocked === 'queued') {
-      records.withReplayAdmission.mockImplementationOnce(
-        async (_session, _target, admit, _predecessor, preflight) => {
-          waitingInQueue.resolve();
-          await admitWrite.promise;
-          await runReplayPreflight(preflight);
-          return await admit([]);
-        }
-      );
-    }
-    provider.send.mockImplementation(async (method, [, tag]) => {
-      if (method === 'eth_getTransactionCount')
-        return blocked === 'consumed' ? '0x1' : '0x0';
-      if (method === 'eth_getBalance') return '0xffffff';
-      expect(method).toBe('eth_getCode');
-      return tag === blocked || (delegated && tag === 'latest')
-        ? `0xef0100${'33'.repeat(20)}`
-        : '0x';
-    });
-    const dispatch = jest.fn(async (bytes: string) => {
-      expect(bytes).toBe(cancellation);
-      return entry.hash;
-    });
-    const result = submitSignedEvmTransaction(
-      cancellation,
-      ({ rawTransaction, admit }) => admit(() => dispatch(rawTransaction)),
-      boundary,
-      undefined,
-      Transaction.from(cancellation).unsignedSerialized
-    ).catch((error) => error);
-    await entered.promise;
-    expect(provider.send).not.toHaveBeenCalled();
-    released.resolve();
-    if (blocked === 'queued') {
-      await waitingInQueue.promise;
-      expect(provider.send).not.toHaveBeenCalled();
-      delegated = true;
-      admitWrite.resolve();
-    }
-    const outcome = await result;
-    if (blocked === 'ready') {
-      expect(outcome).toBe(entry.hash);
-      expect(dispatch).toHaveBeenCalledTimes(1);
-      expect(dispatch).toHaveBeenCalledWith(cancellation);
-    } else {
-      expect(outcome).toBeInstanceOf(Error);
-      expect(evmSubmissionFailure(outcome)).toEqual({
-        transactionNotBroadcast: true,
-        signedTransactionHash: Transaction.from(cancellation).hash,
-      });
-      expect(dispatch).not.toHaveBeenCalled();
-    }
-    expect(provider.send.mock.calls).toEqual([
-      ['eth_getTransactionCount', [signer.address, 'latest']],
-      ['eth_getBalance', [signer.address, 'latest']],
-      ...(blocked === 'consumed'
-        ? []
-        : [
-            ['eth_getCode', [signer.address, 'latest']],
-            ['eth_getCode', [signer.address, 'pending']],
-          ]),
-    ]);
-  }
-);
 it('existing setActiveNetwork request epochs revoke a captured lifecycle even before a network value changes', async () => {
-  const lifecycle = wallet.captureEvmSignedSubmission(keyring, context),
+  wallet.captureFreshEvmRead = jest.fn(() => ({
+    keyring,
+    network: context.network,
+  }));
+  const lifecycle = await tokenLifecycle(),
     navigation = getWalletNavigationScope();
   wallet.stopAllRapidPolling = jest.fn(() => {
     throw Error('Stop after request admission');
   });
   await expect(
-    wallet.setActiveNetwork({ ...context.network, chainId: 124 })
+    wallet.setActiveNetwork({
+      ...context.network,
+      chainId: 5700,
+      url: 'https://rpc.tanenbaum.io',
+    })
   ).rejects.toThrow('Stop after request admission');
   await expect(wallet.setActiveNetwork({ ...context.network })).rejects.toThrow(
     'Stop after request admission'
@@ -728,7 +334,7 @@ describe('dapp automatic nonce recommendation', () => {
     observed: pendingObserved = false,
   } = {}) {
     mockState.vault.accountTransactions = {
-      HDAccount: { 0: { ethereum: { 123: [] } } },
+      HDAccount: { 0: { ethereum: { 57: [] } } },
     };
     const assertCurrent = jest.fn(() => undefined);
     wallet.assertWalletReadyForSigning = jest.fn();
@@ -741,7 +347,7 @@ describe('dapp automatic nonce recommendation', () => {
       return tag === 'latest' ? 0 : pending;
     });
     rpc.send = jest.fn(async (method: string, params: unknown[]) => {
-      if (method === 'eth_chainId') return '0x7b';
+      if (method === 'eth_chainId') return '0x39';
       if (method === 'eth_getBlockByNumber')
         return { number: '0x10', hash: '0x' + 'a'.repeat(64) };
       if (method === 'eth_getTransactionCount')
@@ -800,7 +406,7 @@ describe('dapp automatic nonce recommendation', () => {
 
   it('does not recommend a nonce beyond an unseen dropped signed predecessor', async () => {
     const predecessor = {
-      chainId: '123',
+      chainId: '57',
       from: signer.address,
       hash: entry.hash,
       nonce: 0,
@@ -822,7 +428,7 @@ describe('dapp automatic nonce recommendation', () => {
 
   it('can advance over a same-endpoint observed pending predecessor despite lagging counts', async () => {
     const predecessor = {
-      chainId: '123',
+      chainId: '57',
       from: signer.address,
       hash: entry.hash,
       nonce: 0,
@@ -845,7 +451,7 @@ it.each(['erc20', 'erc721', 'erc1155'] as const)(
         () =>
           wallet.captureEvmSignedSubmission(keyring, { ...context, operation })
       )
-    ).toThrow('PALI_TRANSACTION_CONTEXT_CHANGED');
+    ).toThrow('post-quantum Frame account');
     expect(records.append).not.toHaveBeenCalled();
     expect(provider.send).not.toHaveBeenCalledWith(
       'eth_sendRawTransaction',
@@ -854,7 +460,7 @@ it.each(['erc20', 'erc721', 'erc1155'] as const)(
   }
 );
 
-it.each(['send', 'erc20', 'erc721', 'erc1155'] as const)(
+it.each(['erc20', 'erc721', 'erc1155'] as const)(
   'uses the authenticated %s operation for held asset verification',
   async (operation) => {
     const sdkKeyring = Object.assign(
@@ -898,18 +504,16 @@ it.each(['send', 'erc20', 'erc721', 'erc1155'] as const)(
         ? encodeErc20Transfer(receiver, '1')
         : operation === 'erc721'
         ? abi.encodeFunctionData('transferFrom', [signer.address, receiver, 1])
-        : operation === 'erc1155'
-        ? abi.encodeFunctionData('safeTransferFrom', [
+        : abi.encodeFunctionData('safeTransferFrom', [
             signer.address,
             receiver,
             1,
             1,
             '0x',
-          ])
-        : '0x1234';
+          ]);
     const signed = await signer.signTransaction({
       type: 2,
-      chainId: 123,
+      chainId: 57,
       nonce: 0,
       to: receiver,
       value: 0,
@@ -923,10 +527,15 @@ it.each(['send', 'erc20', 'erc721', 'erc1155'] as const)(
       operation,
       walletNonce: { nonce: 0, source: 'automatic' as const },
     };
+    const lifecycle = await tokenLifecycle(
+      sdkKeyring,
+      approved.operation,
+      approved.walletNonce.nonce
+    );
     const boundary = captureEvmSubmission(
       approved,
       () => undefined,
-      () => wallet.captureEvmSignedSubmission(sdkKeyring, approved)
+      () => lifecycle
     );
     const broadcast = jest.fn(
       async (bytes: string) => Transaction.from(bytes).hash
@@ -947,149 +556,11 @@ it.each(['send', 'erc20', 'erc721', 'erc1155'] as const)(
       expect.objectContaining({ reviewed: { nonce: 0, source: 'automatic' } })
     );
     const options = inspect.mock.calls[0][2];
-    if (operation === 'send') expect(options).not.toHaveProperty('asset');
-    else
-      expect(options).toMatchObject({
-        asset: { type: operation.toUpperCase() },
-      });
+    expect(options).toMatchObject({
+      asset: { type: operation.toUpperCase() },
+    });
     expect(options).not.toHaveProperty('protectedAssetContract');
     expect(options).not.toHaveProperty('protectedAssetPolicy');
-  }
-);
-
-it.each([
-  'unchanged',
-  'pending count',
-  'legacy pending',
-  'lock',
-  'account',
-  'network',
-])(
-  'checks automatic dapp submission with %s before dispatch',
-  async (change) => {
-    const sdkKeyring = Object.assign(
-      Object.create(SoftwareKeyring.prototype),
-      keyring,
-      {
-        sessionPassword: { isCleared: () => false },
-        sessionMnemonic: { isCleared: () => false },
-        privateRecordSessionRevision: 0,
-        getDecryptedMnemonic: () => 'Public journal nonce test fixture',
-      }
-    );
-    wallet.getActiveKeyring.mockReturnValue(sdkKeyring);
-    let saved: string | undefined;
-    const journal = new EvmSignedRecords({
-      async read() {
-        return saved;
-      },
-      async compareAndSet(_id, expected, next, assertCurrent) {
-        assertCurrent();
-        if (saved !== expected) return false;
-        saved = next;
-        return true;
-      },
-    });
-    wallet.getRetainedEvmRecords.mockReturnValue(journal);
-    const admission = jest.spyOn(journal, 'withReplayAdmission');
-    const legacyHash = `0x${'ab'.repeat(32)}`;
-    if (change === 'legacy pending')
-      mockState.vault.accountTransactions.HDAccount[0].ethereum[123][0].hash =
-        legacyHash;
-    const rpc = {
-      signal: new AbortController().signal,
-      verifyConfiguredChainId: jest.fn(async () => undefined),
-      send: jest.fn(async (method: string, params: unknown[]) => {
-        if (method === 'eth_getBlockByNumber')
-          return {
-            number: '0x10',
-            hash: '0x' + 'a'.repeat(64),
-            gasLimit: '0x1c9c380',
-            baseFeePerGas: '0x1',
-          };
-        if (method === 'eth_estimateGas') return '0x5208';
-        if (method === 'eth_getTransactionCount')
-          return params[1] === 'pending' && change === 'pending count'
-            ? '0x1'
-            : '0x0';
-        if (method === 'eth_getBalance') return '0xde0b6b3a7640000';
-        if (
-          method === 'eth_getTransactionByHash' &&
-          change === 'legacy pending'
-        )
-          return {
-            hash: legacyHash,
-            from: signer.address,
-            nonce: '0x0',
-            chainId: '0x7b',
-            blockHash: null,
-            blockNumber: null,
-            transactionIndex: null,
-          };
-        throw Error('Unexpected fixture RPC');
-      }),
-    };
-    wallet.captureFreshEvmRead = jest.fn(() => ({
-      keyring: sdkKeyring,
-      network: context.network,
-      overrides: {},
-      assertCurrent: () => undefined,
-      run: (work: (freshProvider: typeof rpc) => unknown) => work(rpc),
-    }));
-    const approved = {
-      ...context,
-      walletNonce: { nonce: 0, source: 'automatic' as const },
-    };
-    const boundary = captureEvmSubmission(
-      approved,
-      () => undefined,
-      () => wallet.captureEvmSignedSubmission(sdkKeyring, approved)
-    );
-    const broadcast = jest.fn(
-      async (bytes: string) => Transaction.from(bytes).hash
-    );
-    if (change === 'lock') keyring.isUnlocked.mockReturnValue(false);
-    if (change === 'account') mockState.vault.activeAccount.id = 1;
-    if (change === 'network')
-      mockState.vault.activeNetwork.url = 'https://changed.invalid';
-    const submit = submitSignedEvmTransaction(
-      raw,
-      ({ rawTransaction, admit }) => admit(() => broadcast(rawTransaction)),
-      boundary,
-      undefined,
-      Transaction.from(raw).unsignedSerialized
-    );
-    if (change === 'unchanged') {
-      await expect(submit).resolves.toBe(Transaction.from(raw).hash);
-      expect(broadcast).toHaveBeenCalledTimes(1);
-      expect(admission).toHaveBeenCalledTimes(1);
-      expect(saved).toBeDefined();
-    } else {
-      const message =
-        change === 'pending count'
-          ? 'The account nonce changed. Review this transfer again.'
-          : change === 'legacy pending'
-          ? 'A previous transaction is still pending. Check Activity before trying again.'
-          : change === 'lock'
-          ? 'Wallet session changed. Unlock the wallet and try again.'
-          : 'PALI_TRANSACTION_CONTEXT_CHANGED';
-      await expect(submit).rejects.toThrow(message);
-      expect(broadcast).not.toHaveBeenCalled();
-      if (change === 'pending count' || change === 'legacy pending') {
-        expect(saved).toBeDefined();
-        expect(admission).toHaveBeenCalledTimes(1);
-        expect(rpc.send).toHaveBeenCalledWith('eth_getTransactionCount', [
-          signer.address,
-          'pending',
-        ]);
-        if (change === 'legacy pending')
-          expect(rpc.send).toHaveBeenCalledWith('eth_getTransactionByHash', [
-            legacyHash,
-          ]);
-      } else {
-        expect(admission).not.toHaveBeenCalled();
-      }
-    }
   }
 );
 
@@ -1131,7 +602,7 @@ describe('legacy pending guard in the shared nonce inspector', () => {
       hash: entry.hash,
       from: signer.address,
       nonce: '0x0',
-      chainId: '0x7b',
+      chainId: '0x39',
       blockHash: null,
       blockNumber: null,
       transactionIndex: null,
@@ -1152,7 +623,7 @@ describe('legacy pending guard in the shared nonce inspector', () => {
       hash: entry.hash,
       from: signer.address,
       nonce: '0x0',
-      chainId: '0x7b',
+      chainId: '0x39',
       blockHash: null,
       blockNumber: null,
       transactionIndex: null,
@@ -1246,7 +717,7 @@ describe('worker-owned token state at review and initial held POST', () => {
     };
   }
   it('validates the captured exact token request and rejects stale holdings before review', async () => {
-    mockState.vault.accountTransactions.HDAccount[0].ethereum[123] = [];
+    mockState.vault.accountTransactions.HDAccount[0].ethereum[57] = [];
     const good = rpcFixture();
     records.captureAutoNonceSnapshot = jest.fn(async () => ({
       owner: 'unit',
@@ -1397,7 +868,7 @@ describe('worker-owned token state at review and initial held POST', () => {
       };
       const signed = await signer.signTransaction({
         type: 2,
-        chainId: 123,
+        chainId: 57,
         nonce: candidateNonce,
         to: token,
         value: 0,
@@ -1409,7 +880,7 @@ describe('worker-owned token state at review and initial held POST', () => {
       if (pendingPredecessor) {
         const predecessorRaw = await signer.signTransaction({
           type: 2,
-          chainId: 123,
+          chainId: 57,
           nonce: 0,
           to: token,
           value: 0,
@@ -1431,22 +902,27 @@ describe('worker-owned token state at review and initial held POST', () => {
           rawTransaction: predecessorRaw,
           hash: predecessor.hash!,
           from: signer.address,
-          chainId: '123',
+          chainId: '57',
           nonce: 0,
           type: predecessor.type,
         });
         await journal.updatePhase(
           session,
-          '123',
+          '57',
           signer.address,
           predecessor.hash!,
           'submitted'
         );
       }
+      const lifecycle = await tokenLifecycle(
+        sdkKeyring,
+        tokenContext.operation,
+        tokenContext.walletNonce.nonce
+      );
       const boundary = captureEvmSubmission(
         tokenContext,
         () => undefined,
-        () => wallet.captureEvmSignedSubmission(sdkKeyring, tokenContext)
+        () => lifecycle
       );
       const broadcast = jest.fn(
         async (bytes: string) => Transaction.from(bytes).hash
@@ -1478,7 +954,7 @@ describe('worker-owned token state at review and initial held POST', () => {
         expect(broadcast).not.toHaveBeenCalled();
         const retained = await journal.readExact(
           { keyring: sdkKeyring, assertCurrent: () => undefined },
-          '123',
+          '57',
           signer.address,
           Transaction.from(signed).hash!
         );
@@ -1489,7 +965,7 @@ describe('worker-owned token state at review and initial held POST', () => {
           await expect(
             journal.assertSpendingNonce(
               { keyring: sdkKeyring, assertCurrent: () => undefined },
-              '123',
+              '57',
               signer.address,
               candidateNonce
             )
@@ -1565,7 +1041,7 @@ describe('worker-owned token state at review and initial held POST', () => {
       };
       const signed = await signer.signTransaction({
         type: 2,
-        chainId: 123,
+        chainId: 57,
         nonce: 0,
         to: token,
         value: 0,
@@ -1574,10 +1050,15 @@ describe('worker-owned token state at review and initial held POST', () => {
         maxFeePerGas: 3,
         maxPriorityFeePerGas: 1,
       });
+      const lifecycle = await tokenLifecycle(
+        sdkKeyring,
+        tokenContext.operation,
+        tokenContext.walletNonce.nonce
+      );
       const boundary = captureEvmSubmission(
         tokenContext,
         () => undefined,
-        () => wallet.captureEvmSignedSubmission(sdkKeyring, tokenContext)
+        () => lifecycle
       );
       const entered = deferred();
       const held = deferred();
@@ -1617,7 +1098,12 @@ describe('worker-owned token state at review and initial held POST', () => {
           (error) => error
         );
         if (scenario === 'timeout') {
-          await entered.promise;
+          await Promise.race([
+            entered.promise,
+            failurePromise.then((error) => {
+              throw error;
+            }),
+          ]);
           await jest.advanceTimersByTimeAsync(12001);
         }
         const failure = await failurePromise;
@@ -1661,11 +1147,7 @@ describe('worker-owned token state at review and initial held POST', () => {
               abort.abort();
               throw failure;
             });
-            (getController as jest.Mock).mockReturnValue({
-              wallet: {
-                ethereumTransaction: { sendSignedErc20Transaction: send },
-              },
-            });
+            sdkKeyring.ethereumTransaction.sendSignedErc20Transaction = send;
             await expect(
               wallet.sendAndSaveTokenTransaction(tokenPayload(), authority)
             ).rejects.toThrow('synthetic approval expired');
@@ -1700,7 +1182,7 @@ describe('worker-owned token state at review and initial held POST', () => {
         }
         const retained = await journal.readExact(
           { keyring: sdkKeyring, assertCurrent: () => undefined },
-          '123',
+          '57',
           signer.address,
           Transaction.from(signed).hash!
         );
@@ -1723,11 +1205,20 @@ describe('worker-owned token state at review and initial held POST', () => {
   });
 });
 
-it('captures the retained session before returning the signing lifecycle without reading other networks', () => {
-  wallet.captureFreshEvmRead = jest.fn();
-  const lifecycle = wallet.captureEvmSignedSubmission(keyring, context);
-  expect(records.captureSession).toHaveBeenCalledTimes(2);
-  expect(wallet.captureFreshEvmRead).not.toHaveBeenCalled();
+it('captures the retained session before returning the signing lifecycle without reading other networks', async () => {
+  wallet.captureFreshEvmRead = jest.fn(() => ({
+    keyring,
+    network: context.network,
+  }));
+  const lifecycle = await tokenLifecycle();
+  expect(records.captureSession).toHaveBeenCalledTimes(3);
+  expect(records.captureSession).toHaveBeenCalledWith(
+    expect.objectContaining({ keyring })
+  );
+  expect(wallet.captureFreshEvmRead).toHaveBeenCalledTimes(1);
+  expect(wallet.captureFreshEvmRead).toHaveBeenCalledWith(
+    getWalletNavigationScope()
+  );
   expect(provider.send).not.toHaveBeenCalled();
   wallet.advanceWalletSession();
   expect(() => lifecycle.assertCurrent()).toThrow();
@@ -1744,31 +1235,34 @@ it('resolves saved-chain retirement from configured routes while preserving the 
     });
   const configured = {
     ...context.network,
-    chainId: 456,
-    url: 'https://configured-other.invalid',
+    chainId: 5700,
+    url: 'https://rpc.tanenbaum.io',
   };
   mockState.vaultGlobal.networks = {
-    ethereum: { 123: { ...context.network }, 456: configured },
+    ethereum: { 57: { ...context.network }, 5700: configured },
   };
-  const run = jest.fn(async (work) => work({ send: async () => '0x1c8' }));
-  wallet.captureFreshEvmRead = jest.fn((_scope, network) => ({
+  const run = jest.fn(async (work) => work({ send: async () => '0x1644' }));
+  wallet.captureFreshEvmRead = jest.fn((_scope, network = context.network) => ({
     keyring,
     network,
     run,
   }));
-  wallet.captureEvmSignedSubmission(keyring, context);
-  expect(wallet.captureFreshEvmRead).not.toHaveBeenCalled();
+  await tokenLifecycle();
+  expect(wallet.captureFreshEvmRead).toHaveBeenCalledWith(
+    getWalletNavigationScope()
+  );
+  wallet.captureFreshEvmRead.mockClear();
   const aggregate = new AbortController();
   const guard = jest.fn();
   const resolve = options!.retirementReadForChain!;
   expect(resolve('999999', aggregate.signal, guard)).toBeNull();
   expect(wallet.captureFreshEvmRead).not.toHaveBeenCalled();
-  const read = resolve('456', aggregate.signal, guard)!;
+  const read = resolve('5700', aggregate.signal, guard)!;
   expect(wallet.captureFreshEvmRead).toHaveBeenCalledWith(
     getWalletNavigationScope(),
     configured
   );
-  await expect(read('eth_chainId', [])).resolves.toBe('0x1c8');
+  await expect(read('eth_chainId', [])).resolves.toBe('0x1644');
   expect(run).toHaveBeenCalledWith(expect.any(Function), aggregate.signal);
   expect(mockState.vault.activeNetwork).toEqual(context.network);
   expect(keyring.ethereumTransaction.web3Provider).toBe(provider);
@@ -1783,11 +1277,11 @@ it.each(['configured route', 'active context', 'aggregate signal'])(
   async (change) => {
     const configured = {
       ...context.network,
-      chainId: 456,
-      url: 'https://configured-other.invalid',
+      chainId: 5700,
+      url: 'https://rpc.tanenbaum.io',
     };
     mockState.vaultGlobal.networks = {
-      ethereum: { 123: { ...context.network }, 456: configured },
+      ethereum: { 57: { ...context.network }, 5700: configured },
     };
     const providerLifetime = new AbortController();
     Object.assign(provider, { signal: providerLifetime.signal });
@@ -1825,7 +1319,7 @@ it.each(['configured route', 'active context', 'aggregate signal'])(
     );
     expect(heldSignal?.aborted).toBe(false);
     if (change === 'configured route')
-      mockState.vaultGlobal.networks.ethereum[456] = {
+      mockState.vaultGlobal.networks.ethereum[5700] = {
         ...configured,
         url: 'https://changed.invalid',
       };

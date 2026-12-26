@@ -37,6 +37,7 @@ for (const width of [400, 320])
         server.url
       );
       await wallet.importSeedAndCreatePassword();
+      await wallet.switchNetwork('Syscoin NEVM Testnet', 'EVM');
       await wallet.ensureOnHome();
       const page = wallet.page;
       await page.locator('#general-settings-button').click();

@@ -16,6 +16,7 @@ jest.mock('utils/sentry/workerClient', () => ({
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryGovernanceVoteRequest: (value: any) => {
       if (value.version !== 1) throw new Error('Invalid request');
       return structuredClone(value);

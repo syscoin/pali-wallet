@@ -242,7 +242,10 @@ it.each([false, true])(
     );
     installImage(true);
     const view = display();
-    const image = await screen.findByAltText('SYN');
+    const image = await screen.findByAltText('SYN', {}, { timeout: 5000 });
+    expect(
+      jest.mocked(global.fetch).mock.calls.some(([url]) => url === LOGO)
+    ).toBe(true);
     await waitFor(() =>
       expect(image).toHaveAttribute(
         'src',

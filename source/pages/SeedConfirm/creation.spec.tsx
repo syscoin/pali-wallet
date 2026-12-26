@@ -75,7 +75,7 @@ describe('creation acknowledgement recovery', () => {
     expect(mockEmitter).toHaveBeenCalledTimes(1);
     expect(mockEmitter).toHaveBeenCalledWith(
       ['wallet', 'createWallet'],
-      ['synthetic-password', 'synthetic-seed'],
+      ['synthetic-password', 'synthetic-seed', true],
       10000,
       false
     );
@@ -111,7 +111,7 @@ describe('creation acknowledgement recovery', () => {
     expect(mockEmitter).toHaveBeenCalledTimes(1);
     expect(mockEmitter).toHaveBeenCalledWith(
       ['wallet', 'createWallet'],
-      ['synthetic-password', 'synthetic-seed'],
+      ['synthetic-password', 'synthetic-seed', true],
       10000,
       false
     );

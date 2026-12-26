@@ -44,9 +44,10 @@ test('currency quotes keep their denomination and custom RPC drafts survive head
       offlineHttpProxy: server.url,
       viewport: { width: 400, height: 620 },
     });
+    const fixture = createUtxoFixture('1000000000');
     const routes = await installUtxoFixtureRoutes(
       wallet.context,
-      createUtxoFixture('1000000000'),
+      fixture,
       server.url
     );
     await wallet.context.route('**/api/v2/tickers/currency', async (route) => {
@@ -67,7 +68,7 @@ test('currency quotes keep their denomination and custom RPC drafts survive head
       });
     });
     await wallet.importSeedAndCreatePassword();
-    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.restoreLegacyTestnet(fixture.userAddress);
     const page = wallet.page;
     await wallet.step(
       'compare saved currency and unsaved preview',

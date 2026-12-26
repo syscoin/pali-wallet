@@ -129,7 +129,7 @@ const saves = () =>
 const prepareForm = async (locale: Locale, chainId: string) => {
   const i18n = createInstance();
   await i18n.use(initReactI18next).init({
-    initImmediate: false,
+    initAsync: false,
     lng: locale,
     fallbackLng: 'en',
     resources: Object.fromEntries(

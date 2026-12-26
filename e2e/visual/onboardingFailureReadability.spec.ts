@@ -402,7 +402,7 @@ for (const state of ['generation', 'recovery'] as const) {
             state === 'generation' ? 'createNewSeed' : 'recoverWalletFromSeed'
           );
           if (state === 'generation')
-            await page.getByRole('combobox').selectOption('24');
+            await page.getByRole('combobox').selectOption('12');
           else await page.locator('#create-password-action').click();
           await expect
             .poll(() => runtimeReplySnapshot(page))

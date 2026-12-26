@@ -449,6 +449,24 @@ describe('EthProvider public RPC admission and errors', () => {
     }
   );
 
+  it.each([5757, 57057])(
+    'rejects relay on %s even if the network changed before dispatch',
+    async (chainId) => {
+      const provider = EthProvider(HOST, readContext());
+      vault.activeNetwork.chainId = chainId;
+      await expect(
+        provider.restrictedRPCMethods('eth_sendRawTransaction', ['0xab'])
+      ).rejects.toMatchObject({ code: 4200 });
+      await expect(
+        provider.send(['eth_sendRawTransaction', '0xab'])
+      ).rejects.toMatchObject({ code: 4200 });
+      await expect(
+        provider.sendTransaction({ ...transaction, data: '0x' })
+      ).rejects.toMatchObject({ code: 4200 });
+      expectNoRpcOrPopup();
+    }
+  );
+
   it.each([
     new Error('Network unavailable'),
     {
@@ -968,6 +986,27 @@ describe('EthProvider transaction admission', () => {
   });
 });
 
+// The session must change while the first RPC is actually in flight.
+function heldBalanceReads() {
+  type Reply = PromiseSettledResult<unknown>[];
+  const replies: Array<(value: Reply) => void> = [];
+  const arrivals: Array<() => void> = [];
+  const started = () => new Promise<void>((resolve) => arrivals.push(resolve));
+  return {
+    first: started(),
+    second: started(),
+    hold: () =>
+      new Promise<Reply>((resolve) => {
+        replies.push(resolve);
+        arrivals.shift()?.();
+      }),
+    release: () =>
+      replies.forEach((resolve) =>
+        resolve([{ status: 'fulfilled', value: '0x1' }])
+      ),
+  };
+}
+
 it.each([
   'origin',
   'account',
@@ -981,15 +1020,13 @@ it.each([
   'missing-document',
 ])('keeps held identical public reads isolated across %s', async (change) => {
   (getUnrestrictedMethods as jest.Mock).mockReturnValue(['eth_getBalance']);
-  const releases: Array<(value: PromiseSettledResult<unknown>[]) => void> = [];
+  const reads = heldBalanceReads();
   const readMany = jest.fn((requests: readonly { method: string }[]) =>
     requests.every((request) => request.method === 'eth_chainId')
       ? Promise.resolve(
           requests.map(() => ({ status: 'fulfilled' as const, value: '0x1' }))
         )
-      : new Promise<PromiseSettledResult<unknown>[]>((resolve) =>
-          releases.push(resolve)
-        )
+      : reads.hold()
   );
   wallet.ethereumTransaction.web3Provider = { send: jest.fn(), readMany };
   const firstContext = readContext();
@@ -1005,7 +1042,7 @@ it.each([
     [FROM, 'latest']
   );
   const firstResult = first.catch((error) => error);
-  await new Promise((resolve) => setTimeout(resolve, 8));
+  await reads.first;
   const secondContext = readContext();
   secondContext.originalRequest.sender = {
     ...firstContext.originalRequest.sender,
@@ -1031,15 +1068,13 @@ it.each([
     change === 'origin' ? 'https://other.invalid' : HOST,
     secondContext
   ).unrestrictedRPCMethods('eth_getBalance', [FROM, 'latest']);
-  await new Promise((resolve) => setTimeout(resolve, 8));
+  await reads.second;
   expect(
     readMany.mock.calls.filter(
       ([requests]) => requests[0]?.method !== 'eth_chainId'
     )
   ).toHaveLength(2);
-  releases.forEach((resolve) =>
-    resolve([{ status: 'fulfilled', value: '0x1' }])
-  );
+  reads.release();
   await expect(second).resolves.toBe('0x1');
   const result = await firstResult;
   if (
@@ -1053,7 +1088,7 @@ it.each([
 
 it('retires an old document subscriber while a new document completes independently', async () => {
   (getUnrestrictedMethods as jest.Mock).mockReturnValue(['eth_getBalance']);
-  const replies: Array<(value: PromiseSettledResult<unknown>[]) => void> = [];
+  const reads = heldBalanceReads();
   const readMany = jest.fn(
     (
       _requests: readonly { method: string }[],
@@ -1063,11 +1098,9 @@ it('retires an old document subscriber while a new document completes independen
         return Promise.resolve(
           _requests.map(() => ({ status: 'fulfilled' as const, value: '0x1' }))
         );
-      return new Promise<PromiseSettledResult<unknown>[]>((resolve) => {
-        expect(_requests).toHaveLength(1);
-        expect(_options.signal.aborted).toBe(false);
-        replies.push(resolve);
-      });
+      expect(_requests).toHaveLength(1);
+      expect(_options.signal.aborted).toBe(false);
+      return reads.hold();
     }
   );
   wallet.ethereumTransaction.web3Provider = { send: jest.fn(), readMany };
@@ -1082,7 +1115,7 @@ it('retires an old document subscriber while a new document completes independen
     [FROM, 'latest']
   );
   const rejected = expect(first).rejects.toMatchObject({ code: 4001 });
-  await new Promise((resolve) => setTimeout(resolve, 8));
+  await reads.first;
   requestLifetime.abort();
   await rejected;
   expect(
@@ -1101,10 +1134,8 @@ it('retires an old document subscriber while a new document completes independen
     'eth_getBalance',
     [FROM, 'latest']
   );
-  await new Promise((resolve) => setTimeout(resolve, 8));
-  replies.forEach((resolve) =>
-    resolve([{ status: 'fulfilled', value: '0x1' }])
-  );
+  await reads.second;
+  reads.release();
   await expect(next).resolves.toBe('0x1');
   expect(
     readMany.mock.calls.filter(

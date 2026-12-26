@@ -1,7 +1,11 @@
 import { webcrypto } from 'crypto';
 
+import { p2mrPaymentParameters } from '../shared/p2mrPaymentAddress';
+
 import { stageAccountRecovery } from './accountRecovery';
 import { importAccountWithRecovery } from './importedAccountRecovery';
+import { bindRegtestShrincsPublicKey } from './p2mrPaymentSigner';
+import { executeSentryCryptoJob } from './sentryCryptoExecution';
 
 jest.unmock('syscoinjs-lib');
 jest.mock('@sidhujag/sysweb3-keyring', () =>
@@ -59,13 +63,17 @@ function store(initial?: Map<string, unknown>) {
   };
 }
 
-async function fixture(kind: 'ethereum' | 'syscoin' = 'ethereum') {
+async function fixture(
+  kind: 'ethereum' | 'syscoin' = 'ethereum',
+  syscoinTestnet = false
+) {
   const storage = store();
   const network = {
     kind,
-    slip44: kind === 'ethereum' ? 60 : 0,
-    chainId: kind === 'ethereum' ? 1 : 0,
-    currency: kind === 'ethereum' ? 'ETH' : 'Bitcoin',
+    slip44: kind === 'ethereum' ? 60 : syscoinTestnet ? 1 : 0,
+    chainId: kind === 'ethereum' ? 1 : syscoinTestnet ? 5700 : 0,
+    currency: kind === 'ethereum' ? 'ETH' : syscoinTestnet ? 'tsys' : 'Bitcoin',
+    ...(syscoinTestnet && { utxoBackendChain: 'test' }),
     label: 'Offline fixture',
     url: 'https://offline.invalid',
   };
@@ -83,6 +91,9 @@ async function fixture(kind: 'ethereum' | 'syscoin' = 'ethereum') {
   };
   const keyring = new sdk.SoftwareKeyring(sdk.createKeyringHost(storage.port), {
     captureEvmSubmission: null,
+    deriveRegtestShrincsPaymentPublicKey: bindRegtestShrincsPublicKey(
+      executeSentryCryptoJob
+    ),
   });
   keyring.setVaultStateGetter(() => group);
   await keyring.initializeSession(phrase, oldPassword);
@@ -483,6 +494,50 @@ it('preserves sparse imported IDs while the scratch SDK importer allocates its o
     } finally {
       await restored.destroy();
     }
+  } finally {
+    await f.keyring.destroy();
+  }
+});
+
+it('restores a canonical Tanenbaum payment backup and its account identity offline', async () => {
+  const f = await fixture('syscoin', true);
+  const { p2mrPaymentBackupFromSeed } = jest.requireActual(
+    '@sidhujag/sysweb3-sentry/p2mr'
+  );
+  const { backup: secret } = await p2mrPaymentBackupFromSeed(
+    new Uint8Array(32).fill(7),
+    p2mrPaymentParameters('testnet').genesisHash
+  );
+  try {
+    const imported = await importAccountWithRecovery(
+      f.keyring,
+      { secret, network: { kind: 'syscoin', slip44: 1 } },
+      check
+    );
+    f.group.accounts.Imported[0] = imported.account;
+    const result = await stageAccountRecovery(
+      { groups: [f.group], imported: [imported.recovery], phrase, password },
+      {
+        assertCurrent: check,
+        loadSdk: async () => sdk,
+        deriveRegtestShrincsPaymentPublicKey: bindRegtestShrincsPublicKey(
+          executeSentryCryptoJob
+        ),
+      }
+    );
+    expect(result.groups[0].accounts.Imported[0]).toMatchObject({
+      address: imported.account.address,
+      paymentCommitment: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    const restored = await openRecovered(result);
+    try {
+      expect(
+        await restored.getPrivateKeyByAccountId(0, 'Imported', password)
+      ).toBe(secret);
+    } finally {
+      await restored.destroy();
+    }
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     await f.keyring.destroy();
   }

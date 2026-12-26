@@ -7,7 +7,7 @@ PaliはEVMネットワーク切り替え、EVMチェーン追加、UTXOチェー
 ## EVMチェーンを追加する
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_addEthereumChain',
   params: [
     {
@@ -24,7 +24,7 @@ await window.ethereum.request({
 ## EVMチェーンを切り替える
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'wallet_switchEthereumChain',
   params: [{ chainId: '0x39' }],
 });
@@ -33,7 +33,7 @@ await window.ethereum.request({
 ## UTXOファミリーとEVMファミリーを切り替える
 
 ```js
-await window.ethereum.request({
+await paliEvm.request({
   method: 'eth_changeUTXOEVM',
   params: [{ chainId: 57 }],
 });

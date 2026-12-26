@@ -13,13 +13,13 @@ const mockEmitter = jest.fn();
 const mockDispatch = jest.fn();
 let mockState: any;
 const network: INetwork = {
-  chainId: 1337,
+  chainId: 57,
   kind: INetworkType.Ethereum,
-  url: 'https://rpc.example',
+  url: 'https://rpc.syscoin.org',
   apiUrl: 'https://old-explorer.example/api',
   explorer: 'https://old-explorer.example',
   label: 'Work network',
-  currency: 'eth',
+  currency: 'sys',
   slip44: 60,
 };
 
@@ -177,15 +177,27 @@ it('does not reactivate for registry bookkeeping or transient provider observati
 });
 
 it('still switches through the controller when the saved RPC URL changed', async () => {
-  const updated = { ...network, url: 'https://new-rpc.example' };
+  mockState.vault.activeNetwork.url = 'https://old-rpc.example';
+  const updated = { ...network };
   saveEditedNetwork(updated);
   await chooseSavedNetwork(updated);
   expectActivation(updated);
 });
 
 it.each([
-  { ...network, chainId: 1338, label: 'Another EVM chain' },
-  { ...network, kind: INetworkType.Syscoin, label: 'UTXO chain', slip44: 57 },
+  {
+    ...network,
+    chainId: 5700,
+    url: 'https://rpc.tanenbaum.io',
+    label: 'Another EVM chain',
+  },
+  {
+    ...network,
+    kind: INetworkType.Syscoin,
+    label: 'UTXO chain',
+    utxoBackendChain: 'main',
+    slip44: 57,
+  },
 ])(
   'activates another kind/chain using the complete selected network: $label',
   async (updated) => {
@@ -194,6 +206,27 @@ it.each([
     expectActivation(updated);
   }
 );
+
+it('omits unsupported registrations before disambiguating labels', async () => {
+  const { ethereum } = mockState.vaultGlobal.networks;
+  ethereum[570] = {
+    ...network,
+    chainId: 570,
+    label: 'Rollux',
+    url: 'https://rpc.rollux.com',
+  };
+  ethereum[5700] = { ...network, chainId: 5700, url: 'https://other.example' };
+  const user = userEvent.setup();
+  render(<NetworkMenu />);
+  await user.click(screen.getByRole('button', { name: /^Work network/ }));
+  await user.click(screen.getByRole('menuitem', { name: 'EVM networks' }));
+  const group = within(screen.getByRole('group', { name: 'EVM networks' }));
+  expect(group.queryByRole('menuitem', { name: 'Rollux' })).toBeNull();
+  expect(group.getAllByRole('menuitem')).toEqual([
+    group.getByRole('menuitem', { name: network.label }),
+  ]);
+  expect(mockEmitter).not.toHaveBeenCalled();
+});
 
 it('uses the latest live configuration when Redux replaces the active network', async () => {
   const updated = { ...network, apiUrl: 'https://new-explorer.example/api' };

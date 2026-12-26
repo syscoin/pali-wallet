@@ -88,10 +88,10 @@ async function reachable(locator: Locator) {
   expect(box!.width).toBeGreaterThanOrEqual(40);
   expect(
     await locator.evaluate((element) => {
-      const box = element.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
       const hit = document.elementFromPoint(
-        box.x + box.width / 2,
-        box.y + box.height / 2
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2
       );
       return !!hit && element.contains(hit);
     })
@@ -370,23 +370,23 @@ test('locked wallet can explicitly erase and create a different wallet without i
               exact: true,
             })
             .click();
-          await expect(page.locator('div.select-none > p')).toHaveCount(12);
+          await expect(page.locator('div.select-none > p')).toHaveCount(24);
           const count = await page.evaluate(() => {
             const words = Array.from(
               document.querySelectorAll('div.select-none > p')
             ).map((node) => node.textContent?.trim() || '');
             if (
-              words.length !== 12 ||
+              words.length !== 24 ||
               words.some((word) => !/^[a-z]+$/.test(word))
             )
               throw new Error('Fresh phrase was not ready');
             (window as any).__privateResetWords = words;
             return words.length;
           });
-          expect(count).toBe(12);
+          expect(count).toBe(24);
           await page.getByRole('checkbox').check();
           await page.locator('#unlock-btn').click();
-          await expect(page.locator('button.min-w-xs')).toHaveCount(12);
+          await expect(page.locator('button.min-w-xs')).toHaveCount(24);
           // Only public pointer coordinates cross the page boundary; no mnemonic
           // word, selector containing a word, or secret is emitted to artifacts.
           for (let index = 0; index < count; index++) {

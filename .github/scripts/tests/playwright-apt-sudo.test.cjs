@@ -113,6 +113,18 @@ test('only the root-owned timer receives fixed apt commands and positional depen
     call.args[7],
     /\/usr\/bin\/apt-get .*install -y --no-install-recommends "\$@"/
   );
+  assert.match(
+    call.args[7],
+    /sources=\/etc\/apt\/sources\.list\.d\/ubuntu\.sources/
+  );
+  assert.equal(
+    (
+      call.args[7].match(
+        /Dir::Etc::sourcelist="\$sources" -o Dir::Etc::sourceparts=-/g
+      ) || []
+    ).length,
+    2
+  );
   assert(!dependencies.some((name) => call.args[7].includes(name)));
   assert.equal(
     (call.args[7].match(/Acquire::http::Timeout=20/g) || []).length,

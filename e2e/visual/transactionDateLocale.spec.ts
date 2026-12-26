@@ -679,7 +679,14 @@ for (const target of [
                 family,
                 text
               );
+              if (family === 'UTXO' && language === 'en')
+                await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
               await wallet!.ensureOnHome();
+              expect((await publicContext()).account.address).toBe(
+                family === 'UTXO'
+                  ? fixture.utxo.userAddress
+                  : fixture.evmAddresses[0]
+              );
               await page.locator('#assets-btn').click();
               await inspectHomeTabs(
                 page,

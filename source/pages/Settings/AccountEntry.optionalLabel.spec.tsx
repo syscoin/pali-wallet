@@ -8,7 +8,7 @@ import ImportAccount from './ImportAccount';
 
 const mockEmitter = jest.fn();
 const mockNavigate = jest.fn();
-let mockSmartOnly = false;
+let mockBitcoin = false;
 const PUBLIC_ADDRESS = '0x0000000000000000000000000000000000000042';
 
 jest.mock('react-i18next', () => ({
@@ -20,12 +20,12 @@ jest.mock('react-redux', () => ({
       vault: {
         accounts: { HDAccount: { 0: { id: 0, address: PUBLIC_ADDRESS } } },
         activeAccount: { id: 0, type: 'HDAccount' },
-        isBitcoinBased: false,
-        activeNetwork: {
-          kind: 'ethereum',
-          chainId: 1,
-          url: 'https://fixture.invalid',
-        },
+        isBitcoinBased: mockBitcoin,
+        activeNetwork: mockBitcoin
+          ? { kind: 'syscoin', chainId: 0, slip44: 0, utxoBackendChain: 'main' }
+          : jest
+              .requireActual('../../shared/evmNetworks')
+              .createExtensionEvmNetworks()[1],
       },
     }),
 }));
@@ -33,7 +33,7 @@ jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useLocation: () => ({
     pathname: '/settings/account/new',
-    state: { smartAccountOnly: mockSmartOnly },
+    state: {},
   }),
 }));
 jest.mock('hooks/index', () => ({
@@ -98,7 +98,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  mockSmartOnly = false;
+  mockBitcoin = false;
   // The real AntD form and Pali submit button run. Only terminal dispatch and
   // identifier validation are synthetic; no keys, account creation or storage.
   mockEmitter.mockImplementation(async (methods: string[], args: unknown[]) =>
@@ -108,7 +108,7 @@ beforeEach(() => {
   );
 });
 
-describe.each(['ordinary', 'smart', 'private import', 'watch import'])(
+describe.each(['ordinary', 'legacy EVM', 'private import', 'watch import'])(
   '%s optional account label',
   (mode) => {
     it.each([
@@ -120,7 +120,8 @@ describe.each(['ordinary', 'smart', 'private import', 'watch import'])(
       'handles %s without changing meaningful spelling',
       async (_name, value, expected) => {
         const importing = mode.endsWith('import');
-        mockSmartOnly = mode === 'smart';
+        mockBitcoin = mode === 'ordinary';
+        const legacy = mode === 'legacy EVM';
         render(importing ? <ImportAccount /> : <CreateAccount />);
         const label = screen.getByRole('textbox', {
           name: 'settings.label (settings.optional)',
@@ -150,26 +151,27 @@ describe.each(['ordinary', 'smart', 'private import', 'watch import'])(
         }
 
         const submit = screen.getByRole('button', {
-          name: importing
-            ? 'buttons.import'
-            : mockSmartOnly
-            ? 'settings.createSmartAccount'
-            : 'buttons.create',
+          name: importing ? 'buttons.import' : 'buttons.create',
         });
+        if (legacy) {
+          expect(submit).toBeDisabled();
+          fireEvent.click(
+            screen.getByRole('radio', { name: 'settings.legacyEvmAccount' })
+          );
+        }
         await waitFor(() => expect(submit).toBeEnabled());
         fireEvent.click(submit);
         const method = importing
           ? mode === 'watch import'
             ? 'importWatchOnlyFromController'
             : 'importAccountFromPrivateKey'
-          : mockSmartOnly
-          ? 'createSmartAccount'
+          : legacy
+          ? 'createLegacyEvmAccount'
           : 'createAccount';
         await waitFor(() =>
           expect(mockEmitter).toHaveBeenCalledWith(
             ['wallet', method],
-            expect.any(Array),
-            ...(mockSmartOnly ? [300000] : [])
+            expect.any(Array)
           )
         );
         const calls = mockEmitter.mock.calls.filter(
@@ -177,8 +179,7 @@ describe.each(['ordinary', 'smart', 'private import', 'watch import'])(
         );
         expect(calls).toHaveLength(1);
         const args = calls[0][1];
-        if (mockSmartOnly) expect(args).toEqual([{ label: expected }]);
-        else if (importing)
+        if (importing)
           expect(args).toEqual([
             mode === 'watch import'
               ? PUBLIC_ADDRESS

@@ -42,11 +42,7 @@ jest.mock('components/index', () => ({
       {children}
     </div>
   ),
-  Button: ({ children, loading, ...props }: any) => (
-    <button {...props} aria-busy={loading}>
-      {children}
-    </button>
-  ),
+  Button: jest.requireActual('components/Button').Button,
 }));
 
 const chain = { genesisHash: '11'.repeat(32), era: 'legacy-v3' };
@@ -103,6 +99,12 @@ it('shows the exact funding decision and keeps advanced fields available', async
   fireEvent.click(screen.getByText('Review nodes and vote details'));
   expect(screen.getByText(request.proposalHash)).toBeInTheDocument();
   expect(screen.getByText('My voting key')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass(
+    'bg-button-secondary'
+  );
+  expect(screen.getByRole('button', { name: 'Sign votes' })).toHaveClass(
+    'bg-button-primary'
+  );
   expect(screen.getByRole('button', { name: 'Sign votes' })).toBeDisabled();
 });
 

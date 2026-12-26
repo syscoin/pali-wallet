@@ -14,7 +14,7 @@ import {
 } from '../harness/isolatedVaultFixture';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
 import { SPT_GUID, SPT_SYMBOL, sptFixtureRead } from '../harness/sptFixture';
-import { startRequest } from '../harness/testDappConformance';
+import { rpcObservation, startRequest } from '../harness/testDappConformance';
 import {
   launchUpgradeBrowser,
   type UpgradeBrowser,
@@ -452,7 +452,7 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
   const switchNetwork = async (
     label: string,
     group: string,
-    expectedFallbackChainId?: number
+    omittedLabel?: string
   ) => {
     await home();
     const button = page
@@ -479,15 +479,10 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
     });
     const choice = currentChoice.or(legacyChoice);
     await expect(choice).toHaveCount(1);
-    if (expectedFallbackChainId !== undefined) {
-      // Reproduce the settled custom-network icon that adds numeric SVG text
-      // to the raw row text, without making it part of the accessible name.
-      await expect(currentChoice).toHaveCount(1);
-      await expect(legacyChoice).toHaveCount(0);
-      await expect(currentChoice.locator('svg text')).toHaveText(
-        String(expectedFallbackChainId)
+    if (omittedLabel)
+      await expect(page.getByText(omittedLabel, { exact: true })).toHaveCount(
+        0
       );
-    }
     await choice.click();
     await expect(button).toContainText(label, { timeout: 60000 });
     await home();
@@ -1102,8 +1097,34 @@ test('published legacy wallet upgrades in-place without reimporting its vault', 
     await step(
       'reconfirmed-origin-permission-survives-upgraded-cold-restart',
       async () => {
-        await switchNetwork('Legacy upgrade network', 'EVM', 65001);
+        // Keep the imported network record without granting it launch support.
+        const retained = await capture('current-unsupported-network-denied');
+        expect(retained.chainId).toBe(5700);
+        expect(retained.selected.address).toBe(fixture.utxo.userAddress);
+        expect(retained.customNetwork).toEqual(
+          snapshots.find((item) => item.phase === 'legacy-custom-network')
+            .customNetwork
+        );
+        await switchNetwork(
+          'Syscoin NEVM Testnet',
+          'EVM',
+          'Legacy upgrade network'
+        );
         const dapp = await openDapp();
+        const requestId = await startRequest(
+          dapp,
+          'wallet_switchEthereumChain',
+          [{ chainId: '0x' + retained.customNetwork.chainId.toString(16) }]
+        );
+        await expect
+          .poll(() => rpcObservation(dapp, requestId))
+          .toMatchObject({
+            settled: true,
+            error: {
+              code: -32603,
+              message: 'This network is unavailable for wallet activity.',
+            },
+          });
         await readDappIdentity(dapp);
         expect(
           context!

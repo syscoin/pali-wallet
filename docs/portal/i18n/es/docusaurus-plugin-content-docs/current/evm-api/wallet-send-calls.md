@@ -1,56 +1,20 @@
 ---
-title: wallet_sendCalls
+title: EIP-5792
 ---
 
-Pali admite `wallet_sendCalls` de estilo EIP-5792 para solicitudes de lotes EVM. Una cuenta inteligente Pali compatible puede autorizar varias llamadas como una ejecución.
-
-## Comprobar capacidades
+Para un lote con ID conocido, consulta `wallet_getCallsStatus` o abre `wallet_showCallsStatus`. La billetera indica que no admite nuevos lotes ni ejecución atómica.
 
 ```js
-const capabilities = await window.ethereum.request({
-  method: 'wallet_getCapabilities',
-  params: [account],
-});
+const [account] = await window.ethereum.request({ method: 'eth_accounts' });
+if (account) {
+  const capabilities = await window.ethereum.request({
+    method: 'wallet_getCapabilities',
+    params: [account],
+  });
+  console.log(capabilities);
+}
 ```
 
-Pali informa de compatibilidad atómica para cuentas inteligentes Pali compatibles y de falta de ejecución atómica para EOA normales.
+Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
 
-## Enviar un lote
-
-```js
-const result = await window.ethereum.request({
-  method: 'wallet_sendCalls',
-  params: [
-    {
-      version: '2.0.0',
-      from: smartAccount,
-      chainId: '0x39',
-      atomicRequired: true,
-      calls: [
-        {
-          to: tokenAddress,
-          value: '0x0',
-          data: approveCalldata,
-        },
-        {
-          to: spenderAddress,
-          value: '0x0',
-          data: transferFromCalldata,
-        },
-      ],
-    },
-  ],
-});
-```
-
-## Comportamiento de cuentas inteligentes
-
-El usuario aprueba o rechaza el lote solicitado completo; no puede deseleccionar llamadas individuales. Para cuentas inteligentes Pali, Pali prepara el lote completo como una ejecución, solicita la autorización del validador activo, comprueba los destinos contra la lista de bloqueo y envía una transacción.
-
-## Comportamiento EOA
-
-Para cuentas EVM normales, Pali presenta el lote completo para aprobarlo o rechazarlo y envía sus llamadas secuencialmente. Esto no es ejecución atómica en cadena. Si la dapp requiere atomicidad, usa una cuenta inteligente Pali compatible o un contrato diseñado para lotes atómicos.
-
-## Métodos de estado
-
-`wallet_getCallsStatus` y `wallet_showCallsStatus` están implementados según EIP-5792. `wallet_getCallsStatus` devuelve el objeto de estado estándar (`100` pendiente, `200` confirmado, `500` revertido, `600` parcialmente revertido) con receipts on-chain; `wallet_showCallsStatus` abre un popup de Pali de solo lectura con la misma información. Los `id` proporcionados por la dapp en `wallet_sendCalls` se respetan y se devuelven. Los ids de bundle desconocidos fallan con el error `5730`; los ids duplicados de la dapp, con `5720`.
+[Frames y avisos de guardianes](../users/frames-and-guardians.md)

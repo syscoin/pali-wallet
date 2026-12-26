@@ -8,6 +8,8 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { frameSiteNetwork } from '../../shared/frameSite';
+import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { LazyAccountBalance } from 'components/AccountBalance';
 import { AccountIdenticon } from 'components/AccountIdenticon';
 import { LoadingSvg } from 'components/Icon/Icon';
@@ -18,6 +20,7 @@ import { getAccountReviewTokens, TokenIconStack } from 'components/TokenIcon';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
 import { useIncrementalList } from 'hooks/useIncrementalList';
+import { useP2MRAccountListPublication } from 'hooks/useP2MRPublication';
 import { resolveDappAccount } from 'state/dapp/accountScope';
 import { RootState } from 'state/store';
 import { selectAccountAssets } from 'state/vault/selectors';
@@ -227,6 +230,11 @@ export const ChangeAccount = () => {
     activeNetwork.url,
     activeNetwork.slip44,
   ]);
+  const publication = useP2MRAccountListPublication(
+    accounts,
+    activeNetwork.chainId,
+    scope
+  );
   const submissionState = useRef<{
     phase: 'ready' | 'submitting' | 'completed';
     scope: string;
@@ -421,6 +429,11 @@ export const ChangeAccount = () => {
               : t('connections.selectAccountToConnect')}
           </p>
 
+          {accountType === 'HDAccount' && frameSiteNetwork(activeNetwork) && (
+            <p className="text-xs text-brand-graylight mt-2">
+              {t('connections.reviewFrameAddress')}
+            </p>
+          )}
           {showTrezorUtxoDisclaimer && (
             <div className="mt-3 p-3 bg-red-900/20 border border-red-500 rounded-lg">
               <p className="text-red-400 text-xs">
@@ -525,12 +538,17 @@ export const ChangeAccount = () => {
                                   </p>
                                   <div className="flex items-center gap-1 min-w-0">
                                     <Tooltip
-                                      content={acc.address}
+                                      content={
+                                        publication.canShow(acc.address)
+                                          ? acc.address
+                                          : ''
+                                      }
                                       placement="top"
                                       childrenClassName="min-w-0"
                                     >
                                       <p className="text-xs text-brand-graylight truncate">
-                                        {acc.address
+                                        {acc.address &&
+                                        publication.canShow(acc.address)
                                           ? ellipsis(acc.address, 8, 4)
                                           : t('connections.noAddress')}
                                       </p>
@@ -545,6 +563,14 @@ export const ChangeAccount = () => {
                                         )}
                                         onClick={async () => {
                                           try {
+                                            if (
+                                              !publication.canShow(
+                                                acc.address
+                                              ) ||
+                                              (p2mrAddressChain(acc.address) &&
+                                                !(await publication.check()))
+                                            )
+                                              return;
                                             await copy(acc.address);
                                             alert.info(t('home.addressCopied'));
                                           } catch {

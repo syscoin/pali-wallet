@@ -16,6 +16,6 @@ Wenn Sie von einer älteren Pali-Version migrieren, ist der sicherste Weg, Ihre 
 8. Legen Sie ein neues Wallet-Passwort fest.
 9. Verifizieren Sie Ihre erwarteten Accounts und Netzwerke.
 
-## Smart Accounts
+Sichere importierte Schlüssel separat. Die Wiederherstellungsphrase stellt die daraus abgeleiteten Konten wieder her.
 
-Wenn lokale Kontodaten fehlen, öffnen Sie die Smart-Account-Wiederherstellung in den Einstellungen. Für weitere Freigaben benötigen Sie den aktiven Signierschlüssel oder einen eingerichteten Wiederherstellungsweg über die Guardians.
+[Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

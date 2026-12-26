@@ -14,7 +14,6 @@ const mockForm = {
   setFieldsValue: jest.fn((values: Record<string, string>) =>
     Object.assign(mockFields, values)
   ),
-  validateFields: jest.fn(),
 };
 jest.mock('antd', () => {
   const Form: any = ({ onFinish, children, autoComplete }: any) => {
@@ -53,7 +52,6 @@ jest.mock('components/index', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockFields = { password: '', repassword: '' };
-  mockForm.validateFields.mockResolvedValue({});
   jest
     .mocked(generateMemorablePassword)
     .mockReturnValue(
@@ -102,9 +100,6 @@ it('admits only one submission until the pending operation settles', async () =>
 
 it('keeps a suggested password in the form and clears confirmation so it must be entered again', async () => {
   mockFields = { password: 'old-fixture', repassword: 'old-fixture' };
-  mockForm.validateFields.mockRejectedValue({
-    errorFields: [{ name: ['repassword'], errors: ['confirmation required'] }],
-  });
   const onSubmit = jest.fn();
   render(<PasswordForm onSubmit={onSubmit} />);
 
@@ -119,7 +114,6 @@ it('keeps a suggested password in the form and clears confirmation so it must be
     repassword: '',
   });
   expect(mockFields.repassword).toBe('');
-  expect(mockForm.validateFields).toHaveBeenCalledTimes(1);
   expect(
     screen.getByRole('button', { name: 'ready' }).hasAttribute('disabled')
   ).toBe(true);

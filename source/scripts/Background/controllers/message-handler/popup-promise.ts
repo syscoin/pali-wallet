@@ -19,7 +19,10 @@ import { getController } from 'scripts/Background';
 import { KeyringAccountType } from 'types/network';
 import {
   APPROVAL_CLIENT_READY,
+  APPROVAL_EVENT,
+  FIREFOX_EVENT_PAGE,
   APPROVAL_REGISTER,
+  EVM_APPROVAL_DECLINED,
   UTXO_APPROVAL_FAILED,
 } from 'utils/approvalClient';
 import cleanErrorStack from 'utils/cleanErrorStack';
@@ -62,6 +65,17 @@ const isApprovalClientLive = (
   route: MethodRoute
 ) =>
   probeDocumentLiveness(async () => {
+    if (FIREFOX_EVENT_PAGE) {
+      const contexts = await chrome.runtime.getContexts({
+        documentIds: [clientId],
+      });
+      return contexts.some((context) => {
+        if (context.documentId !== clientId || context.frameId !== 0)
+          return false;
+        const url = readApprovalUrl(context.documentUrl || '', approvalId);
+        return Boolean(url && isApprovalRoute(url, route));
+      });
+    }
     const { clients } = self as unknown as {
       clients: { get: (id: string) => Promise<{ url: string } | undefined> };
     };
@@ -69,6 +83,16 @@ const isApprovalClientLive = (
     const url = client && readApprovalUrl(client.url, approvalId);
     return Boolean(url && isApprovalRoute(url, route));
   });
+
+const approvalReply = (event: any) => {
+  if (FIREFOX_EVENT_PAGE) return event.reply;
+  const port = event.ports?.[0];
+  if (!port) return undefined;
+  return (data: unknown) => {
+    port.postMessage(data);
+    port.close();
+  };
+};
 
 const handleResponseEvent = async (
   event: ICustomEvent,
@@ -118,6 +142,9 @@ const handleResponseEvent = async (
 interface IPopupRequest {
   data?: object;
   eventName: string;
+  frame?: ReturnType<
+    typeof import('../../handlers/nevmFrameApproval').captureFrameApproval
+  >;
   host: string;
   route: MethodRoute;
   sender?: chrome.runtime.MessageSender;
@@ -163,7 +190,7 @@ export const popupPromise = async (request: IPopupRequest) => {
 };
 
 const openApprovalPopup = async (
-  { data, eventName, host, route, signal, sender }: IPopupRequest,
+  { data, eventName, host, route, signal, sender, frame }: IPopupRequest,
   messageSignApproval?: ReturnType<typeof captureDappAccountApproval>,
   encryptionSdk?: DappEncryptionSdk
 ) => {
@@ -225,15 +252,11 @@ const openApprovalPopup = async (
     'submitSmartAccountExecution',
   ];
   const smartMethods: readonly DappSmartAccountMethod[] | undefined =
-    route === MethodRoute.SmartAccount
-      ? ['registerSmartAccountOnChain', ...executionMethods]
-      : route === MethodRoute.SendEthTx ||
-        route === MethodRoute.SendCalls ||
-        route === MethodRoute.SmartAccountModules
+    route === MethodRoute.SendEthTx || route === MethodRoute.SendCalls
       ? executionMethods
       : undefined;
   const tracksTransactionDocument = Boolean(
-    evmContext || utxoReview || smartMethods
+    evmContext || utxoReview || smartMethods || frame
   );
 
   const wallet = getController().wallet;
@@ -250,6 +273,7 @@ const openApprovalPopup = async (
   let approvalClientId: string | null = null;
   let approvalDocumentId: string | null = null;
   let approvalTabId: number | undefined;
+  let frameDocument: TransactionApprovalDocument | undefined;
   let submissionStarted = false;
   let stopWatchingSubmission: (() => void) | undefined;
   let unbindApprovalDocument: (() => void) | undefined;
@@ -288,6 +312,30 @@ const openApprovalPopup = async (
     registrationSender: chrome.runtime.MessageSender,
     reply: (response: any) => void
   ) => {
+    if (FIREFOX_EVENT_PAGE && message?.type === APPROVAL_EVENT) {
+      // An event page has no ServiceWorker Client. Firefox attests the same
+      // popup document on registration, ready and each response.
+      const url = readApprovalUrl(registrationSender.url || '', approvalId);
+      if (
+        !approvalDocumentId ||
+        !url ||
+        !isApprovalRoute(url, route) ||
+        registrationSender.id !== chrome.runtime.id ||
+        registrationSender.frameId !== 0 ||
+        registrationSender.documentId !== approvalDocumentId ||
+        approvalTabId === undefined ||
+        registrationSender.tab?.id !== approvalTabId ||
+        registrationSender.tab.windowId !== popup?.id
+      )
+        return false;
+      messageHandler({
+        data: message,
+        source: { id: approvalDocumentId, url: url.href },
+        reply,
+      });
+      // Ready is synchronous. Decline and Frame reviews wait for a reply.
+      return message.waitForReply === true;
+    }
     if (
       message?.type !== APPROVAL_REGISTER ||
       message.approvalId !== approvalId
@@ -314,7 +362,7 @@ const openApprovalPopup = async (
     if (event.data?.eventName === APPROVAL_CLIENT_READY) {
       const source = event.source;
       const url = readApprovalUrl(source?.url, approvalId);
-      const port = event.ports?.[0];
+      const respond = approvalReply(event);
       if (
         !challenge ||
         event.data?.challenge !== challenge ||
@@ -322,7 +370,7 @@ const openApprovalPopup = async (
         url?.pathname !== '/external.html' ||
         typeof source?.id !== 'string' ||
         !source.id ||
-        !port
+        !respond
       )
         return;
       const available =
@@ -417,9 +465,8 @@ const openApprovalPopup = async (
         if (
           (route === MethodRoute.SendEthTx ||
             route === MethodRoute.SendCalls ||
-            route === MethodRoute.SmartAccount ||
-            route === MethodRoute.SmartAccountModules ||
             route === MethodRoute.SignTx ||
+            frame ||
             utxoReview) &&
           approvalDocumentId &&
           !stopWatchingSubmission
@@ -447,45 +494,46 @@ const openApprovalPopup = async (
                 throw transactionApprovalExpired();
             },
           };
-          stopWatchingSubmission = watchApprovalSubmission(
-            approvalDocumentId,
-            (possible) => {
-              submissionStarted = possible;
-            },
-            evmContext
-              ? {
-                  ...document,
-                  context: evmContext,
-                  batch: evmBatch,
-                  ...(route === MethodRoute.SendEthTx
-                    ? {
-                        originalNonce: (data as { tx?: { nonce?: unknown } }).tx
-                          ?.nonce,
-                      }
-                    : {}),
-                }
-              : undefined,
-            utxoReview ? { ...document, ...utxoReview } : undefined,
-            smartMethods
-              ? {
-                  ...document,
-                  methods: smartMethods,
-                  ...(evmContext?.account?.type ===
-                  KeyringAccountType.SmartAccount
-                    ? { allowInlinePayerBudget: true }
-                    : {}),
-                }
-              : undefined
-          );
+          if (frame) frameDocument = document;
+          else
+            stopWatchingSubmission = watchApprovalSubmission(
+              approvalDocumentId,
+              (possible) => {
+                submissionStarted = possible;
+              },
+              evmContext
+                ? {
+                    ...document,
+                    context: evmContext,
+                    batch: evmBatch,
+                    ...(route === MethodRoute.SendEthTx
+                      ? {
+                          originalNonce: (data as { tx?: { nonce?: unknown } })
+                            .tx?.nonce,
+                        }
+                      : {}),
+                  }
+                : undefined,
+              utxoReview ? { ...document, ...utxoReview } : undefined,
+              smartMethods
+                ? {
+                    ...document,
+                    methods: smartMethods,
+                    ...(evmContext?.account?.type ===
+                    KeyringAccountType.SmartAccount
+                      ? { allowInlinePayerBudget: true }
+                      : {}),
+                  }
+                : undefined
+            );
         }
         onClientBound?.();
       }
-      port.postMessage({
+      respond({
         eventName: APPROVAL_CLIENT_READY,
         approvalId,
         status: available ? 'ready' : 'unavailable',
       });
-      port.close();
       return;
     }
     responseHandler?.(event);
@@ -493,7 +541,7 @@ const openApprovalPopup = async (
 
   // The initial document may execute before windows.create invokes its
   // callback. Register first, then verify its browser-supplied popup identity.
-  self.addEventListener('message', messageHandler);
+  if (!FIREFOX_EVENT_PAGE) self.addEventListener('message', messageHandler);
   chrome.runtime.onMessage.addListener(registrationHandler);
 
   try {
@@ -602,6 +650,52 @@ const openApprovalPopup = async (
         processingResponse
       )
         return;
+      // Only the bound popup can unlock and confirm. Neither a popup result
+      // nor page-supplied fields can substitute a hash for the worker's send.
+      if (route === MethodRoute.NevmFrame) {
+        const source = swEvent.source;
+        const url = readApprovalUrl(source?.url, approvalId);
+        const respond = approvalReply(swEvent);
+        if (
+          !frame ||
+          !frameDocument ||
+          !approvalClientId ||
+          !respond ||
+          source?.id !== approvalClientId ||
+          !url ||
+          !isApprovalRoute(url, route) ||
+          swEvent.data?.eventName !== eventName + '.' + host ||
+          swEvent.data?.approvalId !== approvalId
+        )
+          return;
+        void frame
+          .command(swEvent.data.command, frameDocument, () => {
+            submissionStarted = true;
+          })
+          .then((result) => {
+            if (resolved) return;
+            if ('view' in result) respond({ view: result.view });
+            else {
+              settle(result.value);
+              respond({ approved: true });
+            }
+          })
+          .catch(() => {
+            if (resolved) return;
+            settle(
+              undefined,
+              submissionStarted
+                ? cancellationError()
+                : cleanErrorStack(
+                    ethErrors.rpc.internal(
+                      'Frame review failed. Reopen the request.'
+                    )
+                  )
+            );
+            respond({ failed: true, uncertain: submissionStarted });
+          });
+        return;
+      }
       handleResponseEvent(
         swEvent,
         eventName,
@@ -615,6 +709,19 @@ const openApprovalPopup = async (
             message?: unknown;
             type?: unknown;
           } | null;
+          if (
+            route === MethodRoute.SendEthTx &&
+            failure?.type === EVM_APPROVAL_DECLINED
+          ) {
+            settle(
+              undefined,
+              submissionStarted
+                ? cancellationError()
+                : cleanErrorStack(ethErrors.provider.userRejectedRequest())
+            );
+            approvalReply(swEvent)?.(EVM_APPROVAL_DECLINED);
+            return;
+          }
           if (
             (route === MethodRoute.SignTx || route === MethodRoute.SignPsbt) &&
             failure?.type === UTXO_APPROVAL_FAILED

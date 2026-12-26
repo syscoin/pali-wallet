@@ -146,7 +146,7 @@ export function NativeEoaBatchFixture() {
       network: null,
       proposals: [],
       sessions: [],
-      preparationReview: null, controlReview: null, sentryReview: null, psbtReview: null, signingReview: review,
+      controlReview: null, sentryReview: null, psbtReview: null, signingReview: review,
       callsStatus: null,
       error: null,
     }),

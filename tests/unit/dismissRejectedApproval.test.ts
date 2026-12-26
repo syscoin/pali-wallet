@@ -21,6 +21,21 @@ describe.each(['locator.click', 'keyboard.press'])(
       expect(options.settle).toHaveBeenCalledTimes(1);
     });
 
+    it('waits for the original popup when rejection arrives just before close', async () => {
+      const options = setup();
+      options.isClosed.mockReturnValue(false);
+      options.settle.mockImplementationOnce(async () => {
+        setTimeout(() => options.isClosed.mockReturnValue(true), 5);
+        return { error: { code: 4001 } };
+      });
+      await expect(dismissRejectedApproval(options)).resolves.toEqual({
+        error: { code: 4001 },
+      });
+      expect(options.isClosed()).toBe(true);
+      expect(options.click).toHaveBeenCalledTimes(1);
+      expect(options.settle).toHaveBeenCalledTimes(1);
+    });
+
     it('accepts the acknowledged self-close race only with a numeric rejection and no result', async () => {
       const options = setup();
       options.click.mockRejectedValue(closedTarget);

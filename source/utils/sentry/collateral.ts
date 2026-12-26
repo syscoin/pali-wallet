@@ -21,6 +21,9 @@ const readSentryCollateral = async (key: string) =>
 // Preserve the released extension namespace and array representation.
 export const {
   captureSentryCollateralAdmission,
+  readColdWithdrawal,
+  finishColdWithdrawal,
+  submitColdWithdrawal,
   withSentryCollateralBroadcast,
   withSentryCollateralSignatureRelease,
   getSentryCollateralReservations,

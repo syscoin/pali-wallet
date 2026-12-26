@@ -163,10 +163,10 @@ test('owned SPT pagination reveals every asset locally and imports the last one 
       'prepare a fenced wallet with seventy-five owned SPTs',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         expect(await savedTokenProjection(page)).toEqual({
-          account: { id: 0, type: 'HDAccount' },
+          account: { id: 0, type: 'Imported' },
           chainId: 5700,
           live: null,
           saved: null,
@@ -268,7 +268,7 @@ test('owned SPT pagination reveals every asset locally and imports the last one 
         await expect
           .poll(() => savedTokenProjection(page))
           .toEqual({
-            account: { id: 0, type: 'HDAccount' },
+            account: { id: 0, type: 'Imported' },
             chainId: 5700,
             live: {
               assetGuid: LAST_GUID,

@@ -5,24 +5,20 @@ slug: /
 
 Pali est un portefeuille sous forme d'extension de navigateur pour les personnes et les applications qui ont besoin d'un accès blockchain à la fois basé sur des comptes et basé sur UTXO depuis une même couche de sécurité.
 
-Pour les dapps EVM, Pali expose un provider `window.ethereum` compatible avec MetaMask, avec des requêtes EIP-1193, la découverte EIP-6963, les permissions de compte, le changement de chaîne, les signatures, les transactions et les appels groupés. Pour les applications Syscoin UTXO et de style Bitcoin, Pali expose `window.pali` avec des méthodes de compte, xpub, adresse de rendu de monnaie, signature PSBT, transaction et actifs.
-
-Les dapps peuvent demander la création d’un compte intelligent avec `wallet_prepareSmartAccount`.
-
-Ce qui rend Pali différente, c'est la combinaison : une seule extension pour les flux EVM et Syscoin UTXO, des lectures rapides avec fallbacks Multicall3 et RPC groupé, des comptes classiques et des comptes intelligents modulaires, des standards compatibles MetaMask pour les dapps, et un modèle de sécurité en auto-garde où les signatures, la récupération et la politique du compte sont appliquées par les approbations de l'utilisateur et des modules on-chain plutôt que par un serveur Pali. Consultez [Qu'est-ce que Pali ?](./start-here/what-is-pali.md) pour une vue d'ensemble.
+Connectez un site, changez de réseau et consultez vos soldes ou reçus avec `window.ethereum`.
 
 ## Choisissez votre parcours
 
 - **Utilisateurs** : commencez par [Bien démarrer](./users/getting-started.md).
 - **Développeurs EVM** : commencez par [Découverte du provider](./developers/provider-discovery.md) et [Vue d'ensemble de l'API EVM](./evm-api/overview.md).
 - **Développeurs UTXO et Syscoin** : commencez par [Vue d'ensemble de l'API UTXO et Syscoin](./utxo-syscoin-api/overview.md).
-- [Comptes intelligents](./passkeys-institutions/overview.md)
+- [Frames et alertes des gardiens](./users/frames-and-guardians.md)
 
 ## Surfaces de provider
 
 | Provider | Famille de chaîne | Usage principal |
 | --- | --- | --- |
-| `window.ethereum` | EVM | Intégrations de dapps compatibles MetaMask, signatures, transactions, permissions et lots EIP-5792. |
+| `window.ethereum` | EVM | Accès aux comptes, autorisations et choix du réseau |
 | `window.pali` | UTXO / Syscoin | Comptes Syscoin UTXO, signature PSBT, flux xpub/adresse de rendu de monnaie et assistants d'actifs. |
 
 ## Modèle de sécurité important

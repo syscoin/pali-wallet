@@ -186,31 +186,6 @@ it('preserves the exact account label mutation and returns to Accounts after a c
   );
 });
 
-it.each(['success', 'error'])(
-  'does not leave account policy or show obsolete feedback when an earlier Save settles with %s',
-  async (outcome) => {
-    const response = deferred();
-    mockEmitter.mockReturnValueOnce(response.promise);
-    render(<Tree />);
-    await save();
-    fireEvent.click(
-      screen.getByRole('button', { name: /settings.smartAccountAccountPolicy/ })
-    );
-    expect(
-      screen.getByRole('heading', { name: 'Account policy' })
-    ).toBeVisible();
-    await act(async () => {
-      if (outcome === 'success') response.resolve();
-      else response.reject(new Error('Earlier edit failed'));
-    });
-    expect(
-      screen.getByRole('heading', { name: 'Account policy' })
-    ).toBeVisible();
-    expect(mockAlert.success).not.toHaveBeenCalled();
-    expect(mockAlert.error).not.toHaveBeenCalled();
-  }
-);
-
 it('keeps a failed current label draft editable and allows a successful retry', async () => {
   mockEmitter.mockRejectedValueOnce(new Error('Label save unavailable'));
   render(<Tree />);

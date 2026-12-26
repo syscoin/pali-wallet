@@ -1,4 +1,7 @@
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
+
 import { assertJsonTextBudget } from '../shared/jsonTextBudget.ts';
+import { REGTEST_SHRINCS_GENESIS } from '../shared/p2mrPaymentAddress.ts';
 import { hasBip84UtxoPrivateKeyPrefix } from '../shared/utxoPrivateKey.ts';
 
 import { isPublicExtendedKey } from './extendedPublicKey.ts';
@@ -61,16 +64,37 @@ function check(guard: () => void): void {
 /** The extended key is stable when a UTXO account advances its receive address. */
 export function assertImportedRecoveryAccount(
   entry: ImportedRecoveryEntry,
-  current: ImportedRecoveryIdentity
+  current: ImportedRecoveryIdentity,
+  paymentWatchPages: readonly string[] = []
 ): void {
   const saved = snapshotImportedRecoveryEntry(entry).identity;
   const expected = snapshotImportedRecoveryIdentity(current);
+  const root =
+    expected.kind === 'syscoin' &&
+    expected.slip44 === 1 &&
+    expected.xpub.startsWith('p2mrw1:')
+      ? parsePaymentWindow(expected.xpub, REGTEST_SHRINCS_GENESIS, 'bcrt')
+          .receive[0]
+      : undefined;
+  const migrated =
+    !!root && root.address === saved.xpub && saved.address === saved.xpub;
+  const ownedPaymentAddress =
+    !!root &&
+    (migrated || saved.xpub === expected.xpub) &&
+    [expected.xpub, ...paymentWatchPages].some((descriptor) =>
+      parsePaymentWindow(
+        descriptor,
+        REGTEST_SHRINCS_GENESIS,
+        'bcrt'
+      ).receive.some((child) => child.address === expected.address)
+    );
   if (
     saved.kind !== expected.kind ||
     saved.slip44 !== expected.slip44 ||
     saved.id !== expected.id ||
-    saved.xpub !== expected.xpub ||
+    (saved.xpub !== expected.xpub && !migrated) ||
     (saved.address !== expected.address &&
+      !ownedPaymentAddress &&
       !(saved.kind === 'syscoin' && isPublicExtendedKey(saved.xpub)))
   )
     invalid();

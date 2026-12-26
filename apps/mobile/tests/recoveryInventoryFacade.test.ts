@@ -16,6 +16,9 @@ import ts from 'typescript';
 import { createTrezorSessions } from '../src/hardware/trezorSessions.ts';
 import { createSecurityTestFixture } from './idleComponentFixture.ts';
 import { isCustomUtxoNetworkId } from '../src/core/utxoNetworks.ts';
+import { createOwnedUtxoBlockbookRead } from '../../../source/wallet/utxoBlockbookReads.ts';
+import { bindRegtestShrincsPublicKey } from '../../../source/wallet/p2mrPaymentSigner.ts';
+import { p2mrPaymentNetwork } from '../../../source/utils/syscoinPsbtReview.ts';
 import { exactUtxoResponseFetch } from '../src/core/utxoReadSession.ts';
 import { CustodyOperationError, NativeCustodyAuthority } from '../src/custody/authority.ts';
 import { readRecoveryInventory } from '../src/custody/recoveryInventory.ts';
@@ -91,7 +94,7 @@ async function fixture(existing = true) {
     '../notifications/choices': { nativeNotificationChoices: unexpectedFeature },
     '../portfolio/scopedPortfolioAssets.ts': { createScopedPortfolioAssetReader: unexpectedFeature },
     '../../../../source/shared/evmFeeGuard': { assertSynchronousEvmFeeGuard },
-    'react-native': { AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
+    'react-native': { Platform: { OS: 'ios' }, AppState: { currentState: 'active' }, Linking: { openURL: unexpectedFeature } },
     '../crypto/sentryCrypto.native': {
       createNativeSentryCryptoExecutor: (...options: unknown[]) => {
         assert.equal(options.length, 0, 'production chooses its fixed isolated host');
@@ -148,6 +151,8 @@ async function fixture(existing = true) {
     '../custody/keyringRuntime.ts': {
       createKeyringRuntimeFactory: (options: KeyringRuntimeDependencies): CustodyRuntimeFactory => ({
         async open() {
+          assert.equal(typeof options.guardianSlotStore?.update, 'function');
+          assert.notEqual(options.guardianSlotStore, options.compactPaymentStore);
           await options.ensureCryptoReady();
           assert.equal(await options.openStorage(), storage);
           return runtime;
@@ -175,6 +180,9 @@ async function fixture(existing = true) {
     },
     '../core/utxoBalanceReader.ts': { createUtxoBalanceReader: () => assert.fail('inventory must not read UTXO balances') },
     '../core/utxoNetworks.ts': { isCustomUtxoNetworkId },
+    '../../../../source/wallet/utxoBlockbookReads.ts': { createOwnedUtxoBlockbookRead },
+    '../../../../source/wallet/p2mrPaymentSigner.ts': { bindRegtestShrincsPublicKey },
+    '../../../../source/utils/syscoinPsbtReview.ts': { p2mrPaymentNetwork },
     '../core/utxoReadSession.ts': { exactUtxoResponseFetch },
     '../platformRpc.ts': { createBalanceReader: () => ({}) },
     './http': { walletFetch() { assert.fail('inventory must not fetch'); } },

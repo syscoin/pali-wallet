@@ -42,9 +42,10 @@ for (const asset of ['native', 'spt'] as const) {
         offlineHttpProxy: server.url,
         viewport: { width: 400, height: 620 },
       });
+      const fixture = createSptFixture();
       const routes = await installSptFixtureRoutes(
         wallet.context,
-        createSptFixture(),
+        fixture,
         server.url
       );
       deniedWrites = routes.deniedWrites;
@@ -53,7 +54,7 @@ for (const asset of ['native', 'spt'] as const) {
         `${asset} open the ordinary Send form and select its asset`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#assets-btn').click();
           await page

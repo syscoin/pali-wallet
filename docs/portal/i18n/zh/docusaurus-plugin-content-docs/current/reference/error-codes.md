@@ -42,7 +42,6 @@ Pali 使用 JSON-RPC、EIP-1193、EIP-1474 和钱包特定错误。dapp 应始�
 | `4101` | 方法仅适用于不同的链家族，例如仅 EVM 或仅 UTXO。 |
 | `4874` | 方法不支持硬件钱包。 |
 | `5710` | 钱包中未为该 bundle 所在链配置 RPC（`wallet_getCallsStatus` / `wallet_showCallsStatus`）。 |
-| `5720` | `wallet_sendCalls` 中 dapp 提供的 bundle id 重复。 |
 | `5730` | `wallet_getCallsStatus` / `wallet_showCallsStatus` 的未知 bundle id。 |
 
 ## 最佳实践
@@ -50,4 +49,3 @@ Pali 使用 JSON-RPC、EIP-1193、EIP-1474 和钱包特定错误。dapp 应始�
 - 将 `4001` 视为正常的用户取消。
 - 将 `4101` 视为引导用户进入正确网络家族的提示。
 - 不要在紧密循环中重试阻塞请求。Pali 会保护用户免受弹窗 spam。
-- 对 sponsor 失败显示可操作的文案，尤其是 guardian or module configuration。

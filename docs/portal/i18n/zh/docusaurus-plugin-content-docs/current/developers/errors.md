@@ -2,13 +2,10 @@
 title: 错误
 ---
 
-提供程序请求始终应放在 `try` / `catch` 中。Pali 会尽可能使用标准 JSON-RPC 和 EIP-1193 风格的错误，并为不受支持的网络、硬件钱包限制和智能账户状态提供钱包特定错误。
-
 ```js
 try {
-  await window.ethereum.request({
-    method: 'eth_sendTransaction',
-    params: [tx],
+  await paliEvm.request({
+    method: 'eth_requestAccounts',
   });
 } catch (error) {
   switch (error.code) {
@@ -38,7 +35,6 @@ try {
 | `4900` | 提供程序已断开连接。 |
 | `4901` | 提供程序与请求的链断开了连接。 |
 | `5710` | EIP-5792 批次所在的链未在钱包中配置 RPC（`wallet_getCallsStatus` / `wallet_showCallsStatus`）。 |
-| `5720` | `wallet_sendCalls` 中由 dapp 提供的 EIP-5792 批次 id 重复。 |
 | `5730` | `wallet_getCallsStatus` / `wallet_showCallsStatus` 中的 EIP-5792 批次 id 未知。 |
 
 完整说明请参阅[错误代码](../reference/error-codes.md)。
@@ -47,4 +43,4 @@ try {
 
 超时、批准窗口关闭或连接丢失，并不总能证明交易从未提交。再次请求签名或提交之前，请检查任何已知的交易哈希、交易历史记录或批次状态。即使随后更新本地历史记录失败，已获确认的广播仍然成功。
 
-可以在适当情况下重试普通读取，但结果不确定时，不要自动重放签名、钱包创建或广播请求。如果账户或网络已变更，请为当前上下文重新取得批准。对于待完成的智能账户设置，请先在原网络检查其状态，再尝试再次部署。
+Pali 不支持 `eth_sign`、`eth_signTransaction` 或通过 `wallet_sendCalls` 提交新的批量调用。收到错误 `4200` 后，请停止请求并向用户显示该错误。

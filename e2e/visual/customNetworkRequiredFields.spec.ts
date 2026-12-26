@@ -17,8 +17,8 @@ import {
   UTXO_FIXTURE_SEED,
 } from '../harness/utxoFixture';
 
-const CHAIN_ID = 31337;
-const RPC = 'https://required-fields.synthetic.invalid/rpc';
+const CHAIN_ID = 5700;
+const RPC = 'https://rpc.tanenbaum.io';
 const LABEL = '  Required fields fixture  ';
 const SYMBOL = ' TST ';
 
@@ -336,7 +336,7 @@ test('custom network required fields refuse blank text and preserve meaningful p
           });
           return route.abort('blockedbyclient');
         };
-        if (request.url() !== RPC) return refuse();
+        if (request.url() !== RPC + '/') return refuse();
         const headers = {
           'access-control-allow-origin': '*',
           'access-control-allow-headers': '*',
@@ -399,7 +399,8 @@ test('custom network required fields refuse blank text and preserve meaningful p
       'open the ordinary custom network form and validate its synthetic endpoint',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
         await wallet!.ensureOnHome();
         before = await publicState(page);
         expect(before.live).toBeNull();
@@ -658,7 +659,9 @@ test('custom network required fields refuse blank text and preserve meaningful p
     );
     expect(reads.length).toBeGreaterThan(0);
     expect(
-      reads.every((read) => read.url === RPC && read.method === 'eth_chainId')
+      reads.every(
+        (read) => read.url === RPC + '/' && read.method === 'eth_chainId'
+      )
     ).toBe(true);
     expect(unexpectedRpcRequests).toEqual([]);
     expect(attemptedWrites).toEqual([]);

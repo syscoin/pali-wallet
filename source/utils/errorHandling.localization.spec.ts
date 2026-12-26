@@ -35,7 +35,7 @@ describe.each(Object.keys(resources))(
       i18n.init({
         resources,
         lng,
-        initImmediate: false,
+        initAsync: false,
         fallbackLng: false,
         interpolation: { escapeValue: true },
       })

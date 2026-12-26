@@ -508,7 +508,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
       'onboard the public synthetic wallet behind the launch-time deny proxy',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(chain.fixture.userAddress);
         await ensureHome();
         await observeDocument(wallet!.page);
         await sample('baseline', true);
@@ -601,6 +601,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
           .getByText(en.accountMenu.createNewAccount, { exact: true })
           .click();
         await page.locator('#account-name-input').fill('Sustained stress B');
+        await wallet!.selectLegacyPayment(1);
         await page.locator('#create-btn').click();
         await page.getByRole('button', { name: /^ok$/i }).first().click();
         await ensureHome();
@@ -620,7 +621,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
           await timed('account-switch-a', async () => {
             await page.locator('#general-settings-button').click();
             await page
-              .locator('#account-HDAccount-0')
+              .locator('#account-Imported-0')
               .locator('span.truncate')
               .click();
             await assertHistory();
@@ -642,7 +643,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
           if (index + 1 < (mode === 'quick' ? 2 : 6)) {
             await page.locator('#general-settings-button').click();
             await page
-              .locator('#account-HDAccount-1')
+              .locator('#account-Imported-1')
               .locator('span.truncate')
               .click();
             await ensureHome();
@@ -660,7 +661,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
           const page = wallet!.page;
           await page.locator('#general-settings-button').click();
           await page
-            .locator('#account-HDAccount-1')
+            .locator('#account-Imported-1')
             .locator('span.truncate')
             .click();
           await ensureHome();
@@ -679,7 +680,7 @@ test('offline sustained wallet stress: pending MAX, edits, vault switches, read 
           fault = injected;
           await page.locator('#general-settings-button').click();
           await page
-            .locator('#account-HDAccount-0')
+            .locator('#account-Imported-0')
             .locator('span.truncate')
             .click();
           await assertHistory();

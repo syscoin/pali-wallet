@@ -56,7 +56,7 @@ test('local passkey enrolls, unlocks the same wallet and can be removed with pas
     });
     await wallet.step('import a public synthetic wallet', async () => {
       await wallet!.importSeedAndCreatePassword();
-      await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet!.restoreLegacyTestnet(fixture.userAddress);
       await wallet!.ensureOnHome();
     });
     await wallet.step(

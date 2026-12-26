@@ -10,7 +10,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
-import { INetworkType } from 'types/network';
+import { INetwork, INetworkType } from 'types/network';
 import {
   NETWORK_SWITCH_REVIEW_CHANGED,
   networkRegistrationFingerprint,
@@ -31,6 +31,7 @@ const mockNetworks = {
       kind: INetworkType.Syscoin,
       currency: 'SYS',
       slip44: 57,
+      utxoBackendChain: 'main',
       url: 'https://syscoin-main.example',
       label: 'Syscoin Mainnet',
     },
@@ -39,6 +40,7 @@ const mockNetworks = {
       kind: INetworkType.Syscoin,
       currency: 'SYS',
       slip44: 1,
+      utxoBackendChain: 'test',
       url: 'https://syscoin-test.example',
       label: 'Syscoin Testnet',
     },
@@ -49,22 +51,22 @@ const mockNetworks = {
       kind: INetworkType.Ethereum,
       currency: 'ETH',
       slip44: 60,
-      url: 'https://ethereum-main.example',
+      url: 'https://ethereum-rpc.publicnode.com',
       label: 'Ethereum Mainnet',
     },
     testnet: {
-      chainId: 11155111,
+      chainId: 5700,
       kind: INetworkType.Ethereum,
       currency: 'ETH',
       slip44: 60,
-      url: 'https://ethereum-test.example',
-      label: 'Ethereum Sepolia',
+      url: 'https://rpc.tanenbaum.io',
+      label: 'Ethereum Secondary',
     },
   },
 };
 const mockState = {
   vault: {
-    activeNetwork: mockNetworks.syscoin.mainnet,
+    activeNetwork: mockNetworks.syscoin.mainnet as INetwork,
     isBitcoinBased: true,
   },
   vaultGlobal: {
@@ -252,7 +254,7 @@ it('preserves choice typeahead and restores trigger focus after Escape without s
   await user.keyboard(' S');
   await expectActive(
     menu,
-    screen.getByRole('menuitem', { name: 'Ethereum Sepolia' })
+    screen.getByRole('menuitem', { name: 'Ethereum Secondary' })
   );
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('menu')).toBeNull();
@@ -589,7 +591,7 @@ it('disables all choices while switching, keeps the current spinner, and skips d
     'Syscoin Mainnet',
     'Syscoin Testnet',
     'Ethereum Mainnet',
-    'Ethereum Sepolia',
+    'Ethereum Secondary',
   ]) {
     const row = screen.getByRole('menuitem', { name }) as HTMLButtonElement;
     expect(row.disabled).toBe(true);

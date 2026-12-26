@@ -12,35 +12,42 @@ Syscoin test dapp은 다음 위치에 hosted되어 있습니다.
 https://syscoin-test-dapp.vercel.app/
 ```
 
-여기에는 `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, 일반적인 wallet request가 포함되어 있습니다.
+## 로컬 테스트 dapp
 
-## Local test dapp
-
-공개되지 않은 변경 사항을 테스트해야 하는 경우:
+각 저장소의 `.nvmrc`에 지정된 Node.js 버전과 Yarn 1.22.22를 사용하세요. 다음 예시에서는 nvm을 사용합니다. 테스트 dapp에 필요한 설치 스크립트를 실행하려면 `yarn setup`을 사용하세요.
 
 ```bash
 git clone https://github.com/syscoin/test-dapp.git
 cd test-dapp
-yarn install
+nvm use
+yarn setup
 yarn start
 ```
 
-## Local Pali extension
+서버를 실행한 상태로 `http://localhost:9011`을 여세요.
+
+## 로컬 Pali 확장 프로그램
+
+별도의 터미널에서 다음 명령을 실행하세요.
 
 ```bash
 git clone https://github.com/syscoin/pali-wallet.git
-cd pali_wallet
-yarn install
+cd pali-wallet
+nvm use
+yarn install --frozen-lockfile
 yarn dev:chrome
 ```
 
-그런 다음 browser extension developer page를 통해 `build/chrome`을 로드하세요.
+그런 다음 브라우저의 확장 프로그램 개발자 페이지에서 `build/chrome`을 로드하세요.
 
-## 스마트 계정 테스트
+## EVM 요청
 
-1. 기본 provider selector를 통해 Pali에 연결합니다.
-2. 스마트 계정을 만들거나 기존 계정을 복구하세요.
-3. 테스트에 필요하면 계정을 배포하고 자금을 넣으세요.
-4. ERC-20 approve와 `transferFrom` batch를 만듭니다.
-5. `wallet_sendCalls`로 batch를 전송합니다.
-6. 디코딩된 호출을 확인한 뒤 Pali에서 전체 배치를 한 번에 승인하세요.
+Ethereum(1) 또는 NEVM(57 또는 5700)에서는 일반 계정을 사용하세요. Ethereum Sepolia(11155111)에서 보내려면 먼저 네트워크 목록에서 이 테스트넷을 추가하세요.
+
+두 zkSYS 네트워크 모두 일반 ECDSA 계정으로는 dapp을 통해 트랜잭션을 보낼 수 없습니다. 사이트용 Frame 서명 기능은 아직 일반에 공개되지 않았습니다. 5757에서는 설정을 마친 사이트가 지원되는 Frame 계정에 표준 메서드로 서명과 전송을 요청할 수 있습니다. 57057에는 사이트용 서명 기능이 없습니다.
+
+단일 트랜잭션에는 `eth_sendTransaction`, 메시지에는 `personal_sign`, 구조화된 데이터에는 `eth_signTypedData_v4`를 사용하세요. 토큰 사용 승인과 브리지를 통한 전송은 각각 확인해야 합니다.
+
+모바일 테스트에서 NEVM(5700) 수신 권한은 수신 주소를 검토하고 확인하는 데만 사용됩니다. 자금을 쓰거나 선택한 출금 계정을 변경할 수 없습니다. 이 권한이 없으면 별도의 수신 주소를 직접 입력하고 확인하세요.
+
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

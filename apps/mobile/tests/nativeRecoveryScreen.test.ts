@@ -37,6 +37,8 @@ import { createNativePrivateAuthenticationScope, type NativePrivateAuthenticatio
 import { allowsPrivateAuthenticationInterruption } from '../src/screens/privateAuthenticationLifecycle.ts';
 import * as networkContext from '../src/custody/networkContext.ts';
 import { isAllowedSentryKeyRoleScheme, type SentryKeySummary } from '../../../source/wallet/sentryKeyVault.ts';
+import * as sentryKeyIdentity from '../../../source/shared/sentryKeyIdentity.ts';
+import * as sentryOwnerBackup from '../../../source/shared/sentryOwnerBackup.ts';
 import { containsSentryPrivateKey, parseSentryKeyBatch } from '../../../source/utils/sentry/importBatch.ts';
 import { createNativeSentryKeyManagement, type NativeSentryKeyManagement } from '../src/custody/sentryKeyManagement.ts';
 import type { NativeConnectionsSnapshot, NativeConnectionsView } from '../src/connections/types.ts';
@@ -361,7 +363,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     await security.securityPreferences.load();
     Object.assign(root.idle.security, security);
   }
-  const networkId = networkMode === 'utxo' ? utxoResume ? 'syscoin' : 'bitcoin' : networkOverride?.id ?? 'ethereum';
+  const networkId = networkMode === 'utxo' ? utxoResume ? 'syscoin' : 'utxo:5700' : networkOverride?.id ?? 'zksys';
   const address = `0x${'11'.repeat(20)}`;
   let catalogue = { revision: 1, active: { accountId: 'hd:60:0', networkId },
     accounts: [{ id: 'hd:60:0', type: utxoResume ? 'Trezor' : 'HDAccount', index: 0, slip44: 60, address, label: 'Account 1' }],
@@ -371,7 +373,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
   if (publicNavigation) catalogue = { ...catalogue, accounts: [...catalogue.accounts, { ...catalogue.accounts[0]!, id: 'hd:60:1', index: 1, address: '0x' + '22'.repeat(20), label: 'Account 2' }] };
   const guardianActivity = publicNavigation?.guardianActivity;
   if (guardianActivity) {
-    const smart = { id: 'smart:60:0', type: 'SmartAccount', index: 0, slip44: 60, address: '0x' + '33'.repeat(20), label: 'Guardian target', smartAccount: { chainId: 1 } };
+    const smart = { id: 'smart:60:0', type: 'SmartAccount', index: 0, slip44: 60, address: '0x' + '33'.repeat(20), label: 'Guardian target', smartAccount: { chainId: 5757 } };
     catalogue = { ...catalogue, active: { ...catalogue.active, accountId: smart.id }, accounts: [...catalogue.accounts, smart] };
     state = { ...state, phase: 'ready', account: { address: smart.address, network: networkId } };
   }
@@ -458,7 +460,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
         check();
         if (setting) { publish({ phase: 'authenticating', account: null }); await setting.wait; }
         check(); biometricsEnabled = enabled; enrollments.push({ enabled, password });
-        if (setting) publish({ phase: 'ready', account: { address, network: 'ethereum' } });
+        if (setting) publish({ phase: 'ready', account: { address, network: 'zksys' } });
       },
       async unlockWithDevice(check: () => void) {
         check(); publish({ phase: 'authenticating', error: null });
@@ -507,7 +509,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
         backupAcknowledgements.push(id);
         backupShown = false;
         await backupCompletion;
-        publish({ phase: 'ready', backup: 'confirmed', account: { address, network: 'ethereum' } });
+        publish({ phase: 'ready', backup: 'confirmed', account: { address, network: 'zksys' } });
       },
     },
     disposeTokens() {}, disposeTransfers() {}, async disposeConnections() {},
@@ -565,7 +567,7 @@ async function walletFeedbackFixture(deviceUnlock = false, empty = false, settin
     '../../../../source/shared/sptInventory': { supportsSptUtxoChain, sptBalanceTotalUnits },
     '../custody/nativeControllerLifecycle': { NativeControllerLifecycle }, '../custody/recoveryFlow': { NativeRecoveryFlow },
     '../custody/networkContext': networkContext,
-    '../../../../source/shared/evmNetworks': { EVM_NETWORK_DEFINITIONS: [{ id: 'ethereum', name: 'Ethereum' }] },
+    '../../../../source/shared/evmNetworks': { EVM_NETWORK_DEFINITIONS: [{ id: 'zksys', name: 'zkSYS' }] },
     './NativeSend': { NativeSend: 'NativeSend' }, './NativeUtxoSend': { NativeUtxoSendScreen: 'NativeUtxoSendScreen' },
     './NativeTrezor': { NativeTrezor: 'NativeTrezor', NativeTrezorResumeNotice: 'NativeTrezorResumeNotice' },
     './trezorResumeDraft': { trezorResumeDraft },
@@ -949,13 +951,13 @@ for (const wordCount of [12, 24] as const) test(`wallet creation submits ${wordC
     const selector = all(tree).find(node => node.type === 'SegmentedControl');
     assert(selector);
     assert.equal(selector.props.label, 'Recovery phrase length');
-    assert.equal(selector.props.value, 12);
+    assert.equal(selector.props.value, 24);
     const options = selector.props.options as { value: number; label: string }[];
     assert.deepEqual(Array.from(options, option => option.label), ['12 words', '24 words']);
-    if (wordCount === 24) {
-      (selector.props.onChange as (value: number) => void)(24);
+    if (wordCount === 12) {
+      (selector.props.onChange as (value: number) => void)(12);
       tree = f.render();
-      assert.equal(all(tree).find(node => node.type === 'SegmentedControl')?.props.value, 24);
+      assert.equal(all(tree).find(node => node.type === 'SegmentedControl')?.props.value, 12);
     }
     assert.equal(button(tree, 'Create wallet').props.disabled, false);
     press(button(tree, 'Create wallet')); await new Promise(resolve => setImmediate(resolve));
@@ -980,13 +982,15 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     ...common,
     './NativeSentrySettings': { NativeSentrySettings: () => null },
     './BackupPasswordField': secure,
+    '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey, parseSentryKeyBatch },
     'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } },
   }).NativeSentryKeys as (props: object) => Element;
-  const secret = '13'.repeat(32), publicKey = '29'.repeat(48);
+  const secret = '13'.repeat(48), publicKey = '29'.repeat(48);
   const storedKey = Object.freeze({
-    id: 'public-id', network: 'mainnet', label: 'Node one', role: 'operator', scheme: 'bls-basic', publicKey,
+    id: 'public-id', network: 'mainnet', label: 'Node one', role: 'operator', scheme: 'shrincs-sha256', publicKey,
   } as const) satisfies SentryKeySummary;
   let keys: readonly SentryKeySummary[] = [];
   let scope!: AbortSignal;
@@ -995,6 +999,17 @@ test('actual native Sentry surface reviews once, copies only public data and ret
   let removeReview: Awaited<ReturnType<NativeSentryKeyManagement['prepareRemoval']>>;
   let hold: Promise<void> | undefined, busyConfirmation: Promise<void> | undefined;
   const manager: NativeSentryKeyManagement = {
+    async generateOwner(label) {
+      const key: SentryKeySummary = {id:'generated-owner',network:'mainnet',label,role:'owner',scheme:'shrincs-sha256',
+        ownerMaster:true,publicKey:'ab'.repeat(48)};
+      keys = [...keys,key];
+      return key;
+    },
+    async exportOwner(id) {
+      assert.equal(id,'generated-owner');
+      return 'syspqkey2:public-fixture';
+    },
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
     async saveSettings(settings) { return settings; },
@@ -1002,7 +1017,7 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     async prepareImport(input, role, scheme) {
       previewCount++;
       assert.equal(input, 'Node one | ' + secret);
-      assert.equal(role, 'operator'); assert.equal(scheme, 'bls-basic');
+      assert.equal(role, 'operator'); assert.equal(scheme, 'shrincs-sha256');
       await hold;
       return importReview = Object.freeze({
         network: 'mainnet', expiresAt: performance.now() + 90_000,
@@ -1097,6 +1112,17 @@ test('actual native Sentry surface reviews once, copies only public data and ret
     assert.equal(removalCount, 1);
     assert.equal(keys.length, 0);
 
+    await activate(button(render(), 'Create SHRINCS owner key'));
+    const row = all(render()).find(item => item.type === 'Row' && item.props.title === 'SHRINCS owner');
+    assert.ok(row);
+    activate(row);
+    activate(button(render(), 'Reveal owner backup'));
+    assert(!text(render()).includes('syspqkey2:'));
+    await activate(button(render(), 'Reveal owner backup'));
+    assert.match(text(render()), /syspqkey2:public-fixture/);
+    activate(button(render(), 'Hide private keys'));
+    assert(!text(render()).includes('syspqkey2:'));
+    assert.deepEqual(copied, [publicKey]);
     await activate(draft());
     render();
     t.mock.timers.tick(90_000);
@@ -1147,6 +1173,8 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
   const view = evaluate(load('NativeSentryKeys'), {
     ...common, './NativeSentrySettings': { NativeSentrySettings: () => null },
     './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
+    '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey }, 'expo-clipboard': {},
   }).NativeSentryKeys as (props: object) => Element;
@@ -1160,13 +1188,16 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
     },
   });
   const held = Promise.withResolvers<void>();
-  const key = { id: 'key', network: 'mainnet', role: 'operator', scheme: 'bls-basic', label: 'Node', publicKey: '39'.repeat(48) } as const;
+  const key = { id: 'key', network: 'mainnet', role: 'operator', scheme: 'shrincs-sha256', label: 'Node', publicKey: '39'.repeat(48) } as const;
   let scope!: AbortSignal;
   let check: () => void = () => undefined;
   let proofOwned = false, writes = 0, retired = 0;
   let keys: readonly SentryKeySummary[] = [];
   const unused = async (): Promise<never> => { throw Error('Unexpected operation'); };
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
+    network: 'mainnet',
     isAuthenticating: () => credentialPromptActivityState('android', f.native.AppState.currentState, { isCredentialPromptActive: () => false }) !== 'background' && proofOwned && nativePrompt.isActive(scope),
     getSettings: unused, saveSettings: unused, list: async () => keys,
     prepareImport: async () => ({ network: 'mainnet', expiresAt: performance.now() + 90000, keys: [key] }),
@@ -1186,7 +1217,7 @@ for (const interruption of ['owned', 'background', 'unowned'] as const) test(`Se
     render(); await new Promise<void>(resolve => setImmediate(resolve));
     activate('Import key');
     (field(render(), 'Key label').props.onChangeText as (value: string) => void)('Node');
-    (field(render(), 'Private key').props.onChangeText as (value: string) => void)('13'.repeat(32));
+    (field(render(), 'Private key').props.onChangeText as (value: string) => void)('13'.repeat(48));
     await activate('Review key');
     const saving = activate('Save key');
     assert.equal(nativePrompt.isAnyPromptActive(), true);
@@ -1217,11 +1248,16 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     ...common,
     './NativeSentrySettings': { NativeSentrySettings: () => null },
     './BackupPasswordField': evaluate(load('BackupPasswordField'), common),
+    '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': { getStringAsync: () => pendingClipboard ?? Promise.resolve(clipboard), setStringAsync: async () => true },
   }).NativeSentryKeys as (props: object) => Element;
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings() { return { serviceUrl: 'https://sysnode.info', maxFeeSatoshis: '100000' }; },
     async saveSettings(settings) { return settings; },
@@ -1230,7 +1266,7 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
       const parsed = parseSentryKeyBatch(input, scheme);
       if (parsed.issues.length) throw Object.assign(new Error('Invalid batch'), { code: 'INVALID_INPUT', issues: parsed.issues });
       return { network: 'mainnet', expiresAt: performance.now() + 90000,
-        keys: parsed.entries.map(({ label }, index) => ({ label, role: 'operator', scheme: 'bls-basic', publicKey: (index ? '48' : '39').repeat(48) })) };
+        keys: parsed.entries.map(({ label }, index) => ({ label, role: 'operator', scheme: 'shrincs-sha256', publicKey: (index ? '48' : '39').repeat(48) })) };
     },
     async confirmImport(review) { confirmed++; return review.keys.map((key, index) => ({ ...key, id: String(index), network: 'mainnet' })); },
     prepareRemoval: async () => { throw new Error('Unused'); },
@@ -1244,19 +1280,19 @@ test('Sentry batch paste reviews ordered public keys and rejects duplicates, ove
     render(); await new Promise<void>((resolve) => setImmediate(resolve));
     await press('Import multiple keys');
     assert.equal(all(render()).filter((node) => node.type === 'TextInput').length, 0);
-    clipboard = `One | ${'13'.repeat(32)}\nTwo | ${'13'.repeat(32)}`;
+    clipboard = `One | ${'13'.repeat(48)}\nTwo | ${'13'.repeat(48)}`;
     await press('Paste and review keys');
     assert.match(text(render()), /Check the private key/);
     assert(!JSON.stringify(render()).includes(clipboard));
-    clipboard = `One | ${'13'.repeat(32)}` + '\n'.repeat(6001);
+    clipboard = `One | ${'13'.repeat(48)}` + '\n'.repeat(8101);
     await press('Paste and review keys');
     assert.match(text(render()), /Check the private key/);
-    clipboard = `One | ${'13'.repeat(32)}\nTwo | ${'24'.repeat(32)}`;
+    clipboard = `One | ${'13'.repeat(48)}\nTwo | ${'24'.repeat(48)}`;
     await press('Paste and review keys');
     let tree = render();
     assert(text(tree).indexOf('One') < text(tree).indexOf('Two'));
-    assert(!JSON.stringify(tree).includes('13'.repeat(32)));
-    assert(!JSON.stringify(tree).includes('24'.repeat(32)));
+    assert(!JSON.stringify(tree).includes('13'.repeat(48)));
+    assert(!JSON.stringify(tree).includes('24'.repeat(48)));
     await press('Save keys');
     assert.equal(confirmed, 1);
     await press('Import multiple keys');
@@ -1296,6 +1332,8 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
   const parentView = evaluate(load('NativeSentryKeys'), {
     ...common(parent), './NativeSentrySettings': { NativeSentrySettings: 'SettingsChild' },
     './BackupPasswordField': evaluate(load('BackupPasswordField'), common(parent)),
+    '../../../../source/shared/sentryKeyIdentity': sentryKeyIdentity,
+    '../../../../source/shared/sentryOwnerBackup': sentryOwnerBackup,
     '../../../../source/wallet/sentryKeyVault': { isAllowedSentryKeyRoleScheme },
     '../../../../source/utils/sentry/importBatch': { containsSentryPrivateKey },
     'expo-clipboard': {},
@@ -1304,6 +1342,9 @@ for (const parentLast of [false, true]) test(`Sentry settings Android Back drain
   let readGuard!: () => void, cancelled = 0, closed = 0;
   const unused = async () => { throw Error('Unexpected key operation'); };
   const manager: NativeSentryKeyManagement = {
+    async generateOwner() { throw Error('Unexpected generation'); },
+    async exportOwner() { throw Error('Unexpected backup'); },
+    network: 'mainnet',
     isAuthenticating: () => false,
     async getSettings(check) {
       readGuard = check;
@@ -1510,7 +1551,7 @@ for (const family of ['evm'] as ('evm' | 'utxo')[]) test(`contextual ${family} n
   const f = await walletFeedbackFixture(false, false, undefined, undefined, family);
   const form = family === 'evm'
     ? { kind: 'evm', recipient: '0x52908400098527886E0F7030069857D2E4169EE7', amount: '2.5', nonce: '8', tokenId: '3', max: true, advanced: true }
-    : { kind: 'utxo', recipient: UTXO_ADDRESSES.bitcoin, amount: '0.2', max: true, rbf: false };
+    : { kind: 'utxo', recipient: UTXO_ADDRESSES['utxo:5700'], amount: '0.2', max: true, rbf: false };
   const sendType = family === 'evm' ? 'NativeSend' : 'NativeUtxoSendScreen';
   try {
     const portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
@@ -1542,14 +1583,14 @@ for (const family of ['evm'] as ('evm' | 'utxo')[]) test(`contextual ${family} n
 });
 
 test('Tools uses the selected saved network label for custom EVM, renamed presets and UTXO', async () => {
-  const ethereum = networkContext.getNativeNetwork('ethereum');
+  const ethereum = networkContext.getNativeNetwork('zksys');
   const custom = networkContext.createNativeNetwork({ ...ethereum, id: 'custom-evm', name: 'Custom EVM', chainId: '31337', rpcUrl: 'https://custom.example/rpc' });
   const renamed = networkContext.createNativeNetwork({ ...ethereum, name: 'My Ethereum connection' });
   for (const { family, registration, expected } of [
     { family: 'evm' as const, registration: custom, expected: custom.name },
     { family: 'evm' as const, registration: renamed, expected: renamed.name },
     { family: 'evm' as const, registration: undefined, expected: ethereum.name },
-    { family: 'utxo' as const, registration: undefined, expected: findUtxoNetwork('bitcoin')!.name },
+    { family: 'utxo' as const, registration: undefined, expected: findUtxoNetwork('utxo:5700')!.name },
   ]) {
     const f = await walletFeedbackFixture(false, false, undefined, undefined, family, undefined,
       quietActivityNotifications, undefined, undefined, registration, { initialTab: 'tools' });
@@ -1627,7 +1668,7 @@ test('same-network asset changes preserve recipient but clear amount, MAX, and a
     const changed = f.render();
     assert.equal(changed.type, 'NativeSend'); assert.equal(changed.props.token, asset);
     assert.deepEqual(JSON.parse(JSON.stringify(changed.props.initialDraft)), { kind: 'evm', recipient: 'alice.eth', amount: '', nonce: '', max: false, advanced: false });
-    assert.equal(f.selectedNetwork(), 'ethereum');
+    assert.equal(f.selectedNetwork(), 'zksys');
     (changed.props.onBack as () => void)();
     (send.props.onChangeAsset as (form: unknown) => void)({ kind: 'evm', recipient: 'stale.eth', amount: '9', nonce: '', max: false, advanced: false });
     await new Promise(resolve => setImmediate(resolve));
@@ -1639,7 +1680,7 @@ test('Receive network selection returns to the canonical address and does not re
   const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm');
   try {
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    const continuation = { account: { network: 'ethereum', address: '0x' + '11'.repeat(20), revision: 1 }, backupAcknowledged: true };
+    const continuation = { account: { network: 'zksys', address: '0x' + '11'.repeat(20), revision: 1 }, backupAcknowledged: true };
     (portfolio.props.onChangeReceiveNetwork as (value: object) => void)(continuation);
     let picker = f.render(); assert.equal(picker.type, 'NativeNetworks');
     (picker.props.onBack as () => void)();
@@ -1652,15 +1693,15 @@ test('Receive network selection returns to the canonical address and does not re
     (portfolio.props.onChangeReceiveNetwork as (value: object) => void)(continuation);
     picker = f.render();
     const view = picker.props.controller as ReturnType<typeof createNativeNetworkView>;
-    const receipt = await view.select('bitcoin', view.getContextRevision(), view.getSnapshot()!.revision, () => {});
+    const receipt = await view.select('utxo:5700', view.getContextRevision(), view.getSnapshot()!.revision, () => {});
     (picker.props.selection as { onSelected(value: unknown): void }).onSelected(receipt);
     portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.initialReceive)), {
-      account: { address: UTXO_ADDRESSES.bitcoin, network: 'bitcoin', revision: 2 }, backupAcknowledged: false,
+      account: { address: UTXO_ADDRESSES['utxo:5700'], network: 'utxo:5700', revision: 2 }, backupAcknowledged: false,
     });
     consumePrevious();
     portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    assert.equal((portfolio.props.initialReceive as typeof continuation).account.network, 'bitcoin', 'a stale consumer cannot clear a newer network continuation');
+    assert.equal((portfolio.props.initialReceive as typeof continuation).account.network, 'utxo:5700', 'a stale consumer cannot clear a newer network continuation');
     (portfolio.props.onReceiveIntentConsumed as () => void)();
     assert.equal(all(f.render()).find(node => node.type === 'NativePortfolio')!.props.initialReceive, undefined);
   } finally { f.dispose(); }
@@ -1809,7 +1850,7 @@ test(`a ${name} arriving during an alert lookup keeps the active network until i
     const tree = f.render();
     assert.equal(tree.type, field === 'callsStatus' ? 'NativeCallsStatus' : 'NativeTransactionReviewScreen');
     held.resolve(); await settle(); f.render(); await settle();
-    assert.equal(f.selectedNetwork(), 'ethereum');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.ok(tap.port.getSnapshot().pendingEventId);
     assert.deepEqual(f.notificationRoutes, []);
     assert.equal(tap.resolutions(), 1);
@@ -1830,7 +1871,7 @@ test('native alert routing waits for Connections startup and proceeds if Connect
   try {
     f.setConnectionState({ status: 'locked' }); f.render(); await settle();
     assert.equal(f.notificationNavigationBlocked(), false, 'a locked controller owns no review in the parent');
-    assert.equal(f.selectedNetwork(), 'ethereum');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, []);
     assert.ok(tap.port.getSnapshot().pendingEventId);
     f.setConnectionState({ status: 'unavailable' }); f.render(); await settle();
@@ -1880,7 +1921,7 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
   try {
     const tools = all(f.render()).find(node => node.type === 'RealTools')!;
     const recovery = tools.props.guardianRecovery as { recovery: { onActivity(id: string, chainId: number, hash: string): Promise<void> } };
-    const opening = recovery.recovery.onActivity('hd:60:0', 1, '0x' + 'ab'.repeat(32));
+    const opening = recovery.recovery.onActivity('hd:60:0', 5757, '0x' + 'ab'.repeat(32));
     void opening.catch(() => undefined);
     assert.equal(tap.port.getSnapshot().pendingEventId, null);
     tap.tapAgain(); f.render();
@@ -1894,7 +1935,7 @@ for (const invalidateScope of [false, true]) test(`Guardian and Activity retain 
     assert.equal(f.notificationNavigationBlocked(), true);
     const activity = f.render();
     assert.equal(f.notificationNavigationBlocked(), false);
-    assert.deepEqual(f.notificationRoutes, [{ tab: 'activity', identity: 'hd:60:0:ethereum' }]);
+    assert.deepEqual(f.notificationRoutes, [{ tab: 'activity', identity: 'hd:60:0:zksys' }]);
 
     transition = toGuardian;
     press(button(activity, 'Return to recovery'));
@@ -1931,7 +1972,7 @@ test('native tap resolution cannot select a network after background revocation'
   try {
     f.render(); await new Promise(resolve => setImmediate(resolve));
     f.emit('change', 'background'); held.resolve(); await new Promise(resolve => setImmediate(resolve)); f.render();
-    assert.equal(f.selectedNetwork(), 'ethereum'); assert.deepEqual(f.notificationRoutes, []);
+    assert.equal(f.selectedNetwork(), 'zksys'); assert.deepEqual(f.notificationRoutes, []);
   } finally { f.dispose(); }
 });
 
@@ -1945,7 +1986,7 @@ test('Back from native Settings declines the held alert until a new tap', async 
     f.hardware(); f.render();
     held.resolve(); await settle(); f.render();
     assert.equal(tap.port.getSnapshot().pendingEventId, null);
-    assert.equal(f.selectedNetwork(), 'ethereum');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, [{ tab: 'wallet', identity: 'tab-switch' }]);
     tap.tapAgain(); f.render(); await settle(); f.render();
     assert.equal(tap.resolutions(), 2);
@@ -1961,7 +2002,7 @@ test('a newer same-ID guardian tap retires the earlier native route before selec
     f.render(); await settle();
     assert.equal(tap.resolutions(), 1);
     tap.tapAgain(); f.render(); held.resolve(); await settle();
-    assert.equal(f.selectedNetwork(), 'ethereum');
+    assert.equal(f.selectedNetwork(), 'zksys');
     assert.deepEqual(f.notificationRoutes, []);
     f.render(); await settle();
     assert.equal(tap.resolutions(), 2);
@@ -2054,7 +2095,7 @@ test(`root-owned queued send is cancelled by ${interruption} before its destinat
     if (interruption === 'back') f.hardware();
     else if (interruption === 'tab') (shell.props.onTab as (tab: string) => void)('settings');
     else {
-      for (const network of ['ethereum', 'syscoin-nevm']) {
+      for (const network of ['zksys', 'syscoin-nevm']) {
         const state = f.authority!.getSnapshot(), catalogue = f.authority!.getCatalogue()!;
         await f.authority!.selectNetwork(network, state.revision, catalogue.revision, () => {});
       }
@@ -2068,9 +2109,9 @@ test(`root-owned queued send is cancelled by ${interruption} before its destinat
 });
 
 const currentNavigationChoice = () => {
-  const choice = navigationChoice(), network = networkContext.getNativeNetwork('ethereum');
+  const choice = navigationChoice(), network = networkContext.getNativeNetwork('zksys');
   return { ...choice, networkName: network.name, symbol: network.symbol,
-    scope: { ...choice.scope, id: 'native:hd:60:0:ethereum', network } };
+    scope: { ...choice.scope, id: 'native:hd:60:0:zksys', network } };
 };
 
 test('unbacked Receive can select another network without authorizing a send', async () => {
@@ -2079,11 +2120,11 @@ test('unbacked Receive can select another network without authorizing a send', a
     let portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     await (portfolio.props.navigateDetail as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), true, undefined, () => {});
     portfolio = all(await settleRootNavigation(f)).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'ethereum', receive: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'zksys', receive: true });
     const consumePrevious = portfolio.props.onReceiveIntentConsumed as () => void;
     consumePrevious();
     portfolio = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(portfolio);
-    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'ethereum', receive: false });
+    assert.deepEqual(JSON.parse(JSON.stringify(portfolio.props.detail)), { accountId: 'hd:60:0', networkId: 'zksys', receive: false });
     await (portfolio.props.navigateDetail as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), true, undefined, () => {});
     portfolio = all(await settleRootNavigation(f)).find(node => node.type === 'NativePortfolio'); assert(portfolio);
     consumePrevious();
@@ -2142,18 +2183,18 @@ test('same-network root Send uses the current authority without an authenticatio
     await (portfolio.props.sendFrom as (...args: unknown[]) => Promise<void>)(currentNavigationChoice(), undefined, () => {});
     assert(all(await settleRootNavigation(f)).some(node => node.type === 'NativeSend'));
     assert.deepEqual(phases, []);
-    assert.equal(f.authority!.getSnapshot().account?.network, 'ethereum');
+    assert.equal(f.authority!.getSnapshot().account?.network, 'zksys');
   } finally { f.dispose(); }
 });
 
-for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`root Trezor ${operation} return retains routing and refuses stale account, network and lock state`, async () => {
+for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`root Trezor ${operation} return rejects unsupported signing and stale account, network or lock state`, async () => {
   const f = await walletFeedbackFixture(false, false, undefined, undefined, 'evm', undefined, quietActivityNotifications, undefined, { nativeUnits: '1' });
   try {
     const home = all(f.render()).find(node => node.type === 'NativePortfolio'); assert(home);
     ((home.props.hardwareRequest as Element).props.onResume as () => void)();
     const trezor = f.render(); assert.equal(trezor.type, 'NativeTrezor');
-    const resume = { id: 'replacement-resume', accountId: 'hd:60:0', networkId: 'ethereum', kind: 'evm' as const,
-      unsignedTransaction: Transaction.from({ type: 2, chainId: 1, nonce: 7,
+    const resume = { id: 'replacement-resume', accountId: 'hd:60:0', networkId: 'zksys', kind: 'evm' as const,
+      unsignedTransaction: Transaction.from({ type: 2, chainId: 5757, nonce: 7,
         to: operation === 'speed-up' ? null : '0x' + '11'.repeat(20),
         data: operation === 'speed-up' ? '0x6001600055' : '0x', value: 0,
         gasLimit: 50000, maxFeePerGas: 9, maxPriorityFeePerGas: 1 }).unsignedSerialized,
@@ -2161,10 +2202,8 @@ for (const operation of ['speed-up', 'cancel', 'cancel-saved'] as const) test(`r
     const onResume = trezor.props.onResumeSend as (intent: NativeTrezorResumeIntent) => Promise<void>;
     await assert.rejects(onResume({ ...resume, accountId: 'other-account' }), /CANCELLED/);
     await assert.rejects(onResume({ ...resume, networkId: 'base' }), /CANCELLED/);
-    await onResume(resume);
-    const send = f.render(); assert.equal(send.type, 'NativeSend');
-    assert.deepEqual(JSON.parse(JSON.stringify(send.props.replacement)), { hash: resume.replacement.originalHash, mode: operation });
-    assert.equal(send.props.review, undefined); assert.equal(send.props.authentication, undefined);
+    await assert.rejects(onResume(resume), /UNSUPPORTED/);
+    assert.equal(f.render().type, 'NativeTrezor');
     f.publish({ phase: 'locked', account: null });
     await assert.rejects(onResume(resume), /CANCELLED/);
   } finally { f.dispose(); }
@@ -2276,7 +2315,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
       f.emit('change', 'active'); await lifecycleTick();
       (oldChild.props.onBack as () => void)(); assert.notEqual(f.render().type, 'NativeSecurity');
     } else {
-      f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'ethereum' } }); f.render();
+      f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'zksys' } }); f.render();
       (oldChild.props.onBack as () => void)(); assert.notEqual(f.render().type, 'NativeSecurity');
       assert(all(f.render()).some(node => node.type === 'RealSettings'));
     }
@@ -2313,7 +2352,7 @@ for (const boundary of ['new-child', 'background', 'context'] as const) test(`re
         f.emit('change', 'background'); f.render();
         f.emit('change', 'active'); await lifecycleTick();
       } else {
-        f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'ethereum' } }); f.render();
+        f.publish({ revision: f.state().revision + 1, account: { address: '0x' + '22'.repeat(20), network: 'zksys' } }); f.render();
       }
       back();
       assert.notEqual(f.render().type, 'NativeSecurity');
@@ -2328,7 +2367,7 @@ async function notificationReturnFixture() {
   (shell.props.onTab as (tab: string) => void)('settings');
   const settings = all(f.render()).find(node => node.type === 'RealSettings'); assert(settings);
   const target = settings.props.notifications as import('../src/screens/ActivityNotifications').NotificationSettingsTarget;
-  const scope = target.readChoices().find(choice => choice.scope.network.id === 'ethereum')!.scope;
+  const scope = target.readChoices().find(choice => choice.scope.network.id === 'zksys')!.scope;
   const result = Promise.withResolvers<NotificationPermissionResult>();
   target.onPermissionPresentation!(scope, result.promise);
   return { f, settings, target, scope, result,

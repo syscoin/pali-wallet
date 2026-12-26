@@ -5,8 +5,10 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { randomUUID } from 'crypto';
+import { Wallet } from 'ethers/wallet';
 import React from 'react';
 
+import { EVM_NETWORK_DEFINITIONS } from '../../shared/evmNetworks';
 import { createRpcReadCapabilitiesOwner } from '../../shared/rpcReadCapabilities';
 import { EvmSignedRecords } from '../../wallet/evmSignedRecords';
 import MainController from 'scripts/Background/controllers/MainController';
@@ -26,21 +28,22 @@ const mockAuth = {
   connectionUnavailable: false,
 };
 const mockScope = { account: 'fee-account', network: 'fee-network' };
+const signer = new Wallet('0x' + '1'.padStart(64, '0'));
+const networkFor = (chainId: number) =>
+  EVM_NETWORK_DEFINITIONS.find(({ network }) => network.chainId === chainId)!
+    .network;
 const mockState: any = {
   vault: {
-    activeNetwork: {
-      kind: 'ethereum',
-      chainId: 89000,
-      currency: 'TEST',
-      url: 'https://fee-capability.invalid',
-    },
+    activeNetwork: networkFor(5700),
     isBitcoinBased: false,
     activeAccount: { type: 'HDAccount', id: 0 },
     accounts: {
       HDAccount: {
         0: {
           id: 0,
-          address: '0x1111111111111111111111111111111111111111',
+          address: signer.address,
+          xpub: signer.signingKey.publicKey,
+          xprv: 'fixture ciphertext',
           balances: { ethereum: '100' },
         },
       },
@@ -61,7 +64,7 @@ const mockLocation: any = {
     submissionStarted: false,
     walletScope: mockScope,
     tx: {
-      sender: '0x1111111111111111111111111111111111111111',
+      sender: signer.address,
       receivingAddress: '0x2222222222222222222222222222222222222222',
       amount: '1',
       transactionType: 'NATIVE_ETH',
@@ -251,7 +254,7 @@ beforeEach(() => {
   capability = undefined;
   mockFreshProviders = [];
   london = false;
-  mockState.vault.activeNetwork.chainId += 1;
+  mockState.vault.activeNetwork = networkFor(5700);
   mockLocation.key += '-next';
   delete mockLocation.state.tx.cachedGasData;
   window.history.replaceState(null, '', '/');
@@ -377,6 +380,8 @@ it.each([false, true])(
   'waits for modern capability before using a quote (prefetched: %s)',
   async (prefetched) => {
     london = true;
+    // Slow capability reads require distinct cold entries in useEIP1559.
+    mockState.vault.activeNetwork = networkFor(prefetched ? 1 : 57057);
     capability = deferred();
     if (prefetched) {
       mockLocation.state.tx.cachedGasData = {
@@ -399,6 +404,7 @@ it.each([false, true])(
 
 it('keeps a fast modern capability and its ordinary SDK quote usable', async () => {
   london = true;
+  mockState.vault.activeNetwork = networkFor(5757);
   await renderConfirm();
   await advance();
   expect(screen.queryByText('send.unableToLoad')).toBeNull();
@@ -408,6 +414,7 @@ it('keeps a fast modern capability and its ordinary SDK quote usable', async () 
 });
 
 it('retains the existing legacy fallback when the capability RPC fails', async () => {
+  mockState.vault.activeNetwork = networkFor(57);
   capability = deferred();
   await renderConfirm();
   await act(async () =>
@@ -425,6 +432,7 @@ it('retains the existing legacy fallback when the capability RPC fails', async (
 
 it('retains a fee transport error and recovers only after an explicit retry', async () => {
   london = true;
+  mockState.vault.activeNetwork = networkFor(5757);
   provider.getGasPrice.mockRejectedValueOnce(
     new Error('Synthetic fee RPC failure')
   );

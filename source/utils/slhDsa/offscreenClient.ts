@@ -18,6 +18,11 @@ export type SLHDSAOffscreenResponse =
   | { error: string; success: false };
 
 let offscreenCreationPromise: Promise<void> | null = null;
+let backgroundSession: AbortController | undefined;
+
+// Capture before the lazy worker import so a wallet lock also cancels a pending start.
+export const backgroundSigningSignal = () =>
+  (backgroundSession ??= new AbortController()).signal;
 
 const canEnumerateOffscreenContexts = () =>
   typeof chrome !== 'undefined' &&
@@ -176,6 +181,8 @@ export const clearSLHDSAXmssCacheInOffscreen = async (): Promise<void> => {
 };
 
 export const cancelSLHDSAWorkerInOffscreen = async (): Promise<void> => {
+  backgroundSession?.abort();
+  backgroundSession = undefined;
   await sendBestEffortOffscreenCleanupMessage('PALI_SLH_DSA_CANCEL_WORKER');
   await sendBestEffortOffscreenCleanupMessage('PALI_SENTRY_CANCEL_WORKER');
 };

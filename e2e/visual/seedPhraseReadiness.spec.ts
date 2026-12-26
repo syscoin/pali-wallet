@@ -330,6 +330,7 @@ test('seed confirmation Validate is unavailable until every word is selected', a
         });
         await page.locator('#create-password-action').click();
         await expectPhraseRoute(page);
+        await page.getByRole('combobox', { name: 'Words' }).selectOption('12');
         const acknowledgement = page.getByRole('checkbox', {
           name: en.seedConfirm.backupAcknowledgement,
           exact: true,

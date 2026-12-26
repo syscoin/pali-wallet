@@ -212,7 +212,7 @@ test('connection and account-switch approvals keep complete origins and uncompre
         await wallet!.page
           .locator('#account-name-input')
           .fill('Other origin-review account');
-        await wallet!.page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await wallet!.page
           .getByRole('button', { name: en.buttons.ok, exact: true })
           .click();

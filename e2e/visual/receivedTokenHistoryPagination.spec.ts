@@ -261,20 +261,26 @@ for (const mode of ['reload', 'received', 'mixed', 'partial'] as const) {
               await wallet!.ensureOnHome();
               await page.locator('#activity-btn').click();
               await expect(details).toHaveCount(30);
-              expect(
-                explorerReads.some(
-                  (read) =>
-                    read.action === 'tokentx' &&
-                    read.rows === (partial ? 30 : tokenRows.length)
-                )
-              ).toBe(true);
-              expect(
-                explorerReads
-                  .filter((read) => read.action === 'txlist')
-                  .every(
-                    (read) => read.rows === (partial ? 30 : nativeRows.length)
-                  )
-              ).toBe(true);
+              for (const [action, rows] of [
+                ['txlist', nativeRows],
+                ['tokentx', tokenRows],
+              ] as const) {
+                const reads = explorerReads.filter(
+                  (read) => read.action === action
+                );
+                expect(reads.length).toBeGreaterThan(0);
+                for (const read of reads) {
+                  expect(read).toMatchObject({
+                    page: '1',
+                    offset: '30',
+                    rows: Math.min(30, rows.length),
+                  });
+                }
+              }
+              expect(rpcReads).not.toContain('eth_getTransactionCount');
+              expect(routes!.reads).not.toContain(
+                'synthetic-evm:eth_getTransactionCount'
+              );
               observations.initialRows = await details.count();
             } finally {
               if (!page.isClosed()) await capture(page);

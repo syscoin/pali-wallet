@@ -101,7 +101,7 @@ test('native MAX must not prepare an acknowledged spent parent while the indexer
       'import the synthetic wallet with a controlled native funding parent',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(chain.fixture.userAddress);
         await wallet!.ensureOnHome();
       }
     );

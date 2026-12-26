@@ -209,7 +209,7 @@ test('manual Refresh retrieves new confirmed history within the normal cache int
     await wallet.step(
       'prime confirmed history through ordinary network selection and Activity',
       async () => {
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.userAddress);
         await wallet!.ensureOnHome();
         await page.locator('#activity-btn').click();
         await expect(row(initial.txid)).toBeVisible();

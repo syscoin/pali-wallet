@@ -73,6 +73,22 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 +++ b/packages/sign-client/src/controllers/engine.ts
 @@ -8,0 +9 @@
 +  JsonRpcHistoryTopicMismatchError,
+@@ -761,6 +762,4 @@
+-      await this.sendError({
+-        id,
+-        topic: pairingTopic,
+-        error: reason,
+-        rpcOpts: ENGINE_RPC_OPTS.wc_sessionPropose.reject,
+-      });
++      return this.sendError(
++        { id, topic: pairingTopic, error: reason, rpcOpts: ENGINE_RPC_OPTS.wc_sessionPropose.reject },
++        () => this.deleteProposal(id),
++      );
+@@ -1037 +1036,3 @@
+-        await this.sendError({ id, topic, error: response.error, appLink });
++        return await this.sendError({ id, topic, error: response.error, appLink }, () =>
++          this.cleanupAfterResponse(params),
++        );
 @@ -1961,0 +1963,7 @@
 +  private pendingRequestTopic(id: number): string | undefined {
 +    if (this.client.pendingRequest.keys.includes(id)) {
@@ -91,13 +107,37 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 -    });
 +    await this.client.core.expirer.set(id, expiry);
 +    await this.client.pendingRequest.set(id, { id, topic, params, verifyContext });
-@@ -2205 +2208 @@
+@@ -2181 +2184,2 @@
+-      const opts = ENGINE_RPC_OPTS[method].res;
++      // The next error response may reuse this method's defaults.
++      const opts = { ...ENGINE_RPC_OPTS[method].res };
+@@ -2205 +2209 @@
 -    await this.client.runMutation(() => this.client.core.history.resolve(payload));
 +    await this.client.runMutation(() => this.client.core.history.resolve(payload, topic));
-@@ -2246 +2249 @@
+@@ -2208 +2212,4 @@
+-  private sendError: EnginePrivate["sendError"] = async (params) => {
++  private sendError = async (
++    params: Parameters<EnginePrivate["sendError"]>[0],
++    onRecorded?: () => void | Promise<void>,
++  ) => {
+@@ -2210,0 +2218 @@
++    let publishing: Promise<void> | undefined;
+@@ -2240,2 +2248 @@
+-      // await is intentionally omitted to speed up performance
+-      this.client.runMutation(() =>
++      publishing = this.client.runMutation(() =>
+@@ -2246 +2253,9 @@
 -    await this.client.runMutation(() => this.client.core.history.resolve(payload));
-+    await this.client.runMutation(() => this.client.core.history.resolve(payload, topic));
-@@ -2334,7 +2337,5 @@
++    // Record the terminal decision promptly so other sessions can progress. The
++    // caller still owns its reply slot until the relay and its writes settle.
++    try {
++      await this.client.runMutation(() => this.client.core.history.resolve(payload, topic));
++      await onRecorded?.();
++    } finally {
++      // Error replies remain best effort even if the relay rejects after cleanup.
++      if (onRecorded) await publishing?.catch(() => undefined);
++    }
+@@ -2334,7 +2349,5 @@
 -        await this.client.runMutation(() => this.client.core.history.set(topic, payload));
 -        await this.onRelayEventRequest({
 -          topic,
@@ -110,7 +150,7 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 +          if ((this.pendingRequestTopic(payload.id) ?? topic) !== topic) return false;
 +          await this.client.core.history.set(topic, payload);
 +          return true;
-@@ -2341,0 +2343,9 @@
+@@ -2341,0 +2355,9 @@
 +        if (admitted) {
 +          await this.onRelayEventRequest({
 +            topic,
@@ -120,10 +160,10 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 +            encryptedId: hashMessage(message),
 +          });
 +        }
-@@ -2343 +2353 @@
+@@ -2343 +2365 @@
 -        await this.client.runMutation(() => this.client.core.history.resolve(payload));
 +        await this.client.runMutation(() => this.client.core.history.resolve(payload, topic));
-@@ -2349,0 +2360,12 @@
+@@ -2349,0 +2372,12 @@
 +    } catch (error) {
 +      if (!(error instanceof JsonRpcHistoryTopicMismatchError)) {
 +        this.client.logger.error(
@@ -136,13 +176,13 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 +
 +    // Discard a deliberate history rejection from local replay after restart.
 +    try {
-@@ -2352,3 +2373,0 @@
+@@ -2352,3 +2385,0 @@
 -      this.client.logger.error(
 -        `onRelayMessage() -> failed to process an inbound message: ${message}`,
 -      );
-@@ -2389,0 +2409 @@
+@@ -2389,0 +2421 @@
 +    if ((this.pendingRequestTopic(payload.id) ?? topic) !== topic) return;
-@@ -2879 +2899,9 @@
+@@ -2879 +2911,9 @@
 -      await this.setPendingSessionRequest(request);
 +      const admitted = await this.client.runMutation(async () => {
 +        const historical = this.client.core.history.records.get(id);
@@ -153,7 +193,7 @@ diff --git a/packages/sign-client/src/controllers/engine.ts b/packages/sign-clie
 +        return true;
 +      });
 +      if (!admitted) return;
-@@ -3049,0 +3078 @@
+@@ -3049,0 +3090 @@
 +    if (this.pendingRequestTopic(params.response.id) !== params.topic) return;
 diff --git a/packages/types/src/core/history.ts b/packages/types/src/core/history.ts
 --- a/packages/types/src/core/history.ts

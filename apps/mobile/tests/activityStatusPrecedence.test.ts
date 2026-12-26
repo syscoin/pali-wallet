@@ -3,10 +3,10 @@ import test from 'node:test';
 import { screenFixture } from './screenFixture.ts';
 import { nativeTranslationFixture } from './localizationFixture.ts';
 import { formatBaseUnits } from '../src/core/amounts.ts';
-import { EVM_TRANSACTION_HISTORY_SOURCE } from '../../../source/shared/evmHistory.ts';
+import * as evmHistory from '../../../source/shared/evmHistory.ts';
 import { formatTokenUnits } from '../../../source/shared/erc20.ts';
 import { compactActivityAmountLabel } from '../src/activity/activityAmountLabel.ts';
-import { activityRowDirection } from '../src/activity/activityFiltering.ts';
+import { activityRowDirection, frameTokenSide, singleNativeTransfer } from '../src/activity/activityFiltering.ts';
 import { activityRowTimestamp } from '../src/activity/nativeActivity.ts';
 
 function presentationFixture() {
@@ -25,13 +25,13 @@ function presentationFixture() {
       },
       'react-native-safe-area-context': { SafeAreaView: 'View' },
       '../core/amounts': { formatBaseUnits },
-      '../../../../source/shared/evmHistory': { EVM_TRANSACTION_HISTORY_SOURCE },
+      '../../../../source/shared/evmHistory': evmHistory,
       '../../../../source/shared/erc20': { formatTokenUnits },
       '../activity/activityAmountLabel': { compactActivityAmountLabel },
       './ActivityListRow': {
         activityDate: () => ({ label: 'Today', time: '' }),
       },
-      '../activity/activityFiltering': { activityRowDirection },
+      '../activity/activityFiltering': { activityRowDirection, frameTokenSide, singleNativeTransfer },
       '../activity/nativeActivity': { activityRowTimestamp },
       './TransactionDetailLayout': {},
       'expo-clipboard': {},

@@ -50,7 +50,7 @@ test('signature headings center every rendered line in the saved language', asyn
     const page = wallet.page;
     await wallet.step('ordinary onboarding and dapp connection', async () => {
       await wallet!.importSeedAndCreatePassword();
-      await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+      await wallet!.restoreLegacyTestnet(fixture.userAddress);
       await wallet!.ensureOnHome();
       await page.goto(server.url);
       await page.waitForFunction(() => Boolean((window as any).pali));

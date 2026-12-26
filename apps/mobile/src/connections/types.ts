@@ -1,3 +1,4 @@
+import type { NativeFrameApproval, NevmFrameMethod } from './nevmFrames.ts';
 import type { NativeAccountChangeReview } from './accountChangeRequests.ts';
 import type { AssetTransferCall } from '../../../../source/shared/assetTransfer.ts';
 import type { DappEncryptionMethod } from '../../../../source/shared/dappEncryptionRequest.ts';
@@ -13,7 +14,6 @@ import type { NativeDappControlReview } from './controlRequests.ts';
 import type { NativeDappReturnTarget } from './pairingReturn.ts';
 import type { NativeSentryReview, NativeSentryAssent } from './sentryRequests.ts';
 import type { NativePsbtReview } from './psbtRequests.ts';
-import type { NativeSmartPreparationReview } from './smartPreparationRequests.ts';
 
 export type NativeConnectionError =
   | 'INVALID_LINK'
@@ -126,15 +126,30 @@ export type NativeEncryptionReview = NativeSigningReviewBase & Readonly<{
   ciphertext: string | null;
 }>;
 
+export type NativeNevmFrameReview = NativeSigningReviewBase & Readonly<{
+  kind: 'nevm-frame';
+  method: NevmFrameMethod;
+  frame: NativeFrameApproval['view'] | null;
+  broadcastHash?: string;
+}>;
+
 export type NativeSigningReview =
+  | NativeNevmFrameReview
   | NativeEncryptionReview
   | NativeMessageReview
   | NativeTransactionReview
   | NativeSmartTransactionReview;
 
+export type NativeReceiverOption = Readonly<{
+  networkId: string;
+  networkLabel: string;
+  chainId: string;
+  methods: readonly string[];
+  sender: string | null;
+}>;
+
 export type NativeConnectionsSnapshot = Readonly<{
   accountChangeReview?: NativeAccountChangeReview | null;
-  preparationReview: NativeSmartPreparationReview | null;
   psbtReview: NativePsbtReview | null;
   sentryReview: NativeSentryReview | null;
   controlReview: NativeDappControlReview | null;
@@ -158,7 +173,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     verification: WalletConnectVerification;
     expiresAt: number | null;
     requiredMethods: readonly string[];
-    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean }>[];
+    methodsByAccount: readonly Readonly<{ accountId: string; methods: readonly string[]; canApprove: boolean; frameSender?:string|null; receivers?: readonly NativeReceiverOption[] }>[];
     canApprove: boolean;
   }>[];
   sessions: readonly Readonly<{
@@ -170,6 +185,7 @@ export type NativeConnectionsSnapshot = Readonly<{
     address: string | null;
     expiresAt: number;
     methods: readonly string[];
+    receiver?: NativeReceiverOption;
     returnTarget: NativeDappReturnTarget | null;
   }>[];
   signingReview: NativeSigningReview | null;
@@ -183,10 +199,6 @@ export type NativeConnectionsView = Readonly<{
   rejectAccountChange(id: string): Promise<void>;
   /** Status only for the exact current request; never grants signing authority. */
   isRequestAuthenticating(id: string): boolean;
-  approveSmartPreparation(id: string, revision: number, externalOwnersAck: boolean): Promise<void>;
-  confirmSmartPreparationPayer(id: string, revision: number, payerId: number): Promise<void>;
-  retrySmartPreparationMetadata(id: string, revision: number): Promise<void>;
-  rejectSmartPreparation(id: string): Promise<void>;
   approvePsbt(id: string, revision: number): Promise<void>;
   rejectPsbt(id: string): Promise<void>;
   backgroundSigning(): void;
@@ -207,7 +219,8 @@ export type NativeConnectionsView = Readonly<{
     proposalId: number,
     accountId: string,
     networkId: string,
-    revision: number
+    revision: number,
+    receiverNetworkId?: string
   ): Promise<void>;
   reject(proposalId: number): Promise<void>;
   /** A caller with its own scoped feedback can opt out of the shared error banner. */

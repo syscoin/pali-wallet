@@ -7,6 +7,10 @@ import path from 'path';
 import { utils as sys } from 'syscoinjs-lib';
 
 import en from '../../source/assets/locales/en.json';
+import {
+  installImportStatus,
+  isAnsweredImportAbort,
+} from '../harness/blockbookRegistrationFixture';
 import { E2E_CONFIG } from '../harness/config';
 import { PaliWallet } from '../harness/pali';
 import { verifyExecutingWorker } from '../harness/runtimeIdentity';
@@ -14,10 +18,11 @@ import { extensionEvidence } from '../harness/testDappConformance';
 import {
   startUtxoFixtureServer,
   UTXO_FIXTURE_SEED,
+  utxoFixtureStatus,
 } from '../harness/utxoFixture';
 import { isOfflineWalletReleaseAbort } from '../harness/walletReleaseFixture';
 
-// The real local HD creation flow supplies its own address. Only exact public
+// The real local BIP84 recovery flow supplies its own address. Only exact public
 // HTTP reads are synthetic. No wallet state, controller result or address is
 // injected into the renderer. Onboarding's existing masking is sanitization.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -345,7 +350,7 @@ for (const viewport of [
   { width: 320, height: 360 },
 ]) {
   test(`new account success preserves readable public identity with ordinary controls at ${viewport.width}x${viewport.height}`, async ({}, info) => {
-    expect(process.version).toBe('v26.12.1');
+    expect(process.version).toBe('v26.15.1');
     expect(info.config.workers).toBe(1);
     expect(info.retry).toBe(0);
     expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -382,7 +387,7 @@ for (const viewport of [
       }).address!;
       signer.createAccountAtIndex(1, 84);
       const created = {
-        kind: 'HDAccount',
+        kind: 'Imported',
         id: 1,
         label: LABEL,
         address: sys.bitcoinjs.payments.p2wpkh({
@@ -497,14 +502,7 @@ for (const viewport of [
             ['/api/v2', '/api/v2/'].includes(url.pathname) &&
             !url.search
           )
-            body = {
-              blockbook: {
-                coin: 'Syscoin Testnet',
-                inSync: true,
-                bestHeight: 1,
-              },
-              backend: { chain: 'test', blocks: 1 },
-            };
+            body = utxoFixtureStatus();
           if (match) {
             const identifier = decodeURIComponent(match[2]);
             const initial =
@@ -564,6 +562,7 @@ for (const viewport of [
         page.on('pageerror', (error) => pageErrors.push(error.message));
         const releasePage = wallet.page;
         wallet.context.on('requestfailed', (request) => {
+          if (isAnsweredImportAbort(request)) return;
           if (isOfflineWalletReleaseAbort(request, releasePage)) return;
           if (/^https?:/.test(request.url()))
             failedRequests.push({
@@ -584,13 +583,14 @@ for (const viewport of [
             .click();
         };
         await wallet.step(
-          `${prefix} real onboarding retains one public HD account and no inventory or grants`,
+          `${prefix} real onboarding retains the pending HD profile, one recovered BIP84 account and no inventory or grants`,
           async () => {
+            await installImportStatus(wallet!.context);
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+            await wallet!.restoreLegacyTestnet(firstAddress);
             await wallet!.ensureOnHome();
             baseline = await publicState(page);
-            expect(baseline.active).toEqual({ id: 0, type: 'HDAccount' });
+            expect(baseline.active).toEqual({ id: 0, type: 'Imported' });
             expect(baseline.savedActive).toEqual(baseline.active);
             expect(baseline.slip44).toBe(1);
             expect(baseline.network).toMatchObject({
@@ -604,6 +604,13 @@ for (const viewport of [
                 kind: 'HDAccount',
                 id: 0,
                 label: 'SYS-T 1',
+                address: '',
+                xpub: '',
+              },
+              {
+                kind: 'Imported',
+                id: 0,
+                label: 'SYS-T 1',
                 address: firstAddress,
                 xpub: firstXpub,
               },
@@ -611,6 +618,7 @@ for (const viewport of [
             expect(baseline.savedAccounts).toEqual(baseline.liveAccounts);
             expect(baseline.liveAssets).toEqual([
               { kind: 'HDAccount', id: 0, ethereum: [], syscoin: [], nfts: [] },
+              { kind: 'Imported', id: 0, ethereum: [], syscoin: [], nfts: [] },
             ]);
             expect(baseline.savedAssets).toEqual(baseline.liveAssets);
             expect(baseline.grants).toEqual([]);
@@ -661,19 +669,20 @@ for (const viewport of [
             await open(en.accountMenu.createNewAccount);
             await expect(page).toHaveURL(/#\/settings\/account\/new$/);
             await page.locator('#account-name-input').fill(LABEL);
+            await wallet!.selectLegacyPayment(1);
             await page.locator('#create-btn').click();
             await expect(dialog).toBeVisible();
             await expect(address).toHaveCount(1);
             await expect(address).toHaveText(created.address);
             const assets = [
               ...baseline.liveAssets,
-              { kind: 'HDAccount', id: 1, ethereum: [], syscoin: [], nfts: [] },
+              { kind: 'Imported', id: 1, ethereum: [], syscoin: [], nfts: [] },
             ];
             const accounts = [...baseline.liveAccounts, created];
             accepted = {
               ...baseline,
-              active: { id: 1, type: 'HDAccount' },
-              savedActive: { id: 1, type: 'HDAccount' },
+              active: { id: 1, type: 'Imported' },
+              savedActive: { id: 1, type: 'Imported' },
               liveAccounts: accounts,
               savedAccounts: accounts,
               liveAssets: assets,

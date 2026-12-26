@@ -16,6 +16,7 @@ import http from 'http';
 import https from 'https';
 
 import { createTestKeyringManager } from '../../../../tests/fixtures/extensionKeyring';
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { loadSlip44State, walletPersistenceGate } from 'state/paliStorage';
 import store, { persistCommittedWalletState } from 'state/store';
 import {
@@ -26,7 +27,7 @@ import {
 } from 'state/vault';
 import vaultCache from 'state/vaultCache';
 import { setActiveSlip44 } from 'state/vaultGlobal';
-import { INetworkType, KeyringAccountType } from 'types/network';
+import { KeyringAccountType } from 'types/network';
 
 import MainController from './MainController';
 
@@ -75,14 +76,7 @@ beforeEach(async () => {
   store.dispatch(
     restoreVaultSnapshot({
       ...store.getState().vault,
-      activeNetwork: {
-        kind: INetworkType.Ethereum,
-        slip44: 60,
-        chainId: 1,
-        url: 'https://hd-create.synthetic.invalid',
-        currency: 'eth',
-        label: 'Synthetic EVM',
-      },
+      activeNetwork: createExtensionEvmNetworks()[1],
       activeAccount: { id: 0, type: KeyringAccountType.HDAccount },
       isBitcoinBased: false,
       accounts,
@@ -168,8 +162,8 @@ const holdCommit = () => {
 };
 
 it('persists ordinary sequential HD creations with distinct derived identities', async () => {
-  const first = await wallet.createAccount('First');
-  const second = await wallet.createAccount('Second');
+  const first = await wallet.createLegacyEvmAccount('First');
+  const second = await wallet.createLegacyEvmAccount('Second');
   expect([first.id, second.id]).toEqual([1, 2]);
   expect(first.address).not.toBe(second.address);
   expect(projection(await loadSlip44State(60))).toEqual(
@@ -180,15 +174,17 @@ it('persists ordinary sequential HD creations with distinct derived identities',
 it('keeps a refused HD creation unpublished and lets the same user action retry exactly once', async () => {
   const before = projection(store.getState().vault);
   refuseNextCommit = true;
-  await expect(wallet.createAccount('Requested account')).rejects.toMatchObject(
-    { message: FAILURE }
-  );
+  await expect(
+    wallet.createLegacyEvmAccount('Requested account')
+  ).rejects.toMatchObject({ message: FAILURE });
   const afterRefusal = {
     live: projection(store.getState().vault),
     cached: projection(await vaultCache.getSlip44Vault(60)),
     cold: projection(await loadSlip44State(60)),
   };
-  const retried = await wallet.createAccount('Requested account');
+  expect(wallet.refreshActiveAccountLightweight).not.toHaveBeenCalled();
+  const retried = await wallet.createLegacyEvmAccount('Requested account');
+  expect(wallet.refreshActiveAccountLightweight).toHaveBeenCalledTimes(1);
   const afterRetry = projection(await loadSlip44State(60));
   expect({
     afterRefusal,
@@ -204,14 +200,14 @@ it('keeps a refused HD creation unpublished and lets the same user action retry 
 
 it('reuses the requested HD slot after cold hydration without changing SDK bookkeeping', async () => {
   refuseNextCommit = true;
-  await expect(wallet.createAccount('Requested account')).rejects.toMatchObject(
-    { message: FAILURE }
-  );
+  await expect(
+    wallet.createLegacyEvmAccount('Requested account')
+  ).rejects.toMatchObject({ message: FAILURE });
   const cold = await loadSlip44State(60);
   expect(projection(cold).accounts.map((account) => account.id)).toEqual([0]);
   vaultCache.clearCache();
   store.dispatch(restoreVaultSnapshot(cold));
-  const retry = await wallet.createAccount('Requested account');
+  const retry = await wallet.createLegacyEvmAccount('Requested account');
   expect(retry.id).toBe(1);
   expect(
     projection(await loadSlip44State(60)).accounts.map((account) => account.id)
@@ -221,7 +217,7 @@ it('reuses the requested HD slot after cold hydration without changing SDK bookk
 it('does not publish an HD account or its active selection before the real held commit', async () => {
   const before = projection(store.getState().vault);
   const write = holdCommit();
-  const creating = wallet.createAccount('Requested account');
+  const creating = wallet.createLegacyEvmAccount('Requested account');
   await write.started;
   expect(projection(store.getState().vault)).toEqual(before);
   expect(projection(await vaultCache.getSlip44Vault(60))).toEqual(before);
@@ -241,7 +237,7 @@ it.each(['account', 'network', 'lock', 'keyring'] as const)(
   'repairs an unpublished HD creation after a held-save %s change',
   async (change) => {
     const write = holdCommit();
-    const creating = wallet.createAccount('Requested account');
+    const creating = wallet.createLegacyEvmAccount('Requested account');
     const rejected = expect(creating).rejects.toThrow('Wallet session changed');
     await write.started;
     if (change === 'keyring') {
@@ -289,7 +285,7 @@ it.each(['account', 'network', 'lock', 'keyring'] as const)(
 
 it('refuses a partial HD record arriving after derivation but before commit completion', async () => {
   const write = holdCommit();
-  const creating = wallet.createAccount('Requested account');
+  const creating = wallet.createLegacyEvmAccount('Requested account');
   const rejected = expect(creating).rejects.toThrow('recovery');
   await write.started;
   const current = store.getState().vault;
@@ -315,7 +311,7 @@ it('refuses a partial HD record arriving after derivation but before commit comp
 
 it('leaves old-wallet repair to the new reset owner', async () => {
   const write = holdCommit();
-  const creating = wallet.createAccount('Requested account');
+  const creating = wallet.createLegacyEvmAccount('Requested account');
   const rejected = expect(creating).rejects.toThrow('Wallet session changed');
   await write.started;
   wallet.walletSessionGeneration += 1;

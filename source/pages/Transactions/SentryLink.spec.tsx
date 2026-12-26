@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
@@ -10,7 +11,7 @@ const mockEmitter = jest.fn();
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
-      key.startsWith('sentry.')
+      key.startsWith('sentry.') || key.startsWith('buttons.')
         ? key
             .split('.')
             .reduce((value: any, part: string) => value?.[part], mockEnglish) ||
@@ -43,11 +44,7 @@ jest.mock('components/index', () => ({
       {children}
     </div>
   ),
-  Button: ({ children, loading, ...props }: any) => (
-    <button {...props} aria-busy={loading}>
-      {children}
-    </button>
-  ),
+  Button: jest.requireActual('components/Button').Button,
 }));
 const approval = {
   id: 'link-id',
@@ -87,6 +84,12 @@ it('shows exact registered node and collateral before a public-only link approva
   expect(
     await screen.findByText(`${approval.node.collateralOutpoint.txid}:2`)
   ).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass(
+    'bg-button-secondary'
+  );
+  expect(screen.getByRole('button', { name: 'Link node' })).toHaveClass(
+    'bg-button-primary'
+  );
   expect(screen.getByText(/No transaction is signed or sent/)).toBeTruthy();
   expect(screen.queryByLabelText('Wallet password')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Link node' }));

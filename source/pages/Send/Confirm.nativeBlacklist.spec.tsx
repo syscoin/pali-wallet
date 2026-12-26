@@ -101,7 +101,7 @@ const mockLocation: any = {
     submissionStarted: false,
     walletScope: mockScope,
     tx: {
-      sender: '0x1111111111111111111111111111111111111111',
+      sender: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
       receivingAddress: '0x2222222222222222222222222222222222222222',
       amount: '1',
       transactionType: 'NATIVE_ETH',
@@ -116,7 +116,8 @@ const mockState = {
       kind: 'ethereum',
       chainId: 5700,
       currency: 'TSYS',
-      url: 'https://rpc.invalid',
+      slip44: 60,
+      url: 'https://rpc.tanenbaum.io',
     },
     isBitcoinBased: false,
     activeAccount: { type: 'HDAccount', id: 0 },
@@ -124,7 +125,10 @@ const mockState = {
       HDAccount: {
         0: {
           id: 0,
-          address: '0x1111111111111111111111111111111111111111',
+          address: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
+          xpub: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+          xprv: 'encrypted-test-record',
+          paymentProfile: undefined as string | undefined,
           balances: { ethereum: '100' },
         },
       },
@@ -539,6 +543,22 @@ it('accepts an unlisted native recipient through the same controller path', asyn
     'transactions.replay.unknown'
   );
 });
+it('refuses to sign if the selected legacy record becomes a PQ account after review', async () => {
+  await readyNative(false);
+  const account = mockState.vault.accounts.HDAccount[0];
+  account.paymentProfile = 'shrincs';
+  try {
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'buttons.confirm' }))
+    );
+    await waitFor(() => expect(mockNativeReplies).toHaveLength(1));
+    expect(mockNativeReplies[0]).toMatchObject({ success: false });
+    expect(mockSdkSend).not.toHaveBeenCalled();
+  } finally {
+    account.paymentProfile = undefined;
+  }
+});
+
 it('shows Activity guidance when a retained transaction blocks the initial review', async () => {
   mockRetainedNonce = true;
   mockLocation.state.tx.transactionType = 'NATIVE_ETH';

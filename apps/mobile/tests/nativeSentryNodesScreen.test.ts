@@ -1,5 +1,7 @@
+import * as withdrawal from '../../../source/shared/sentryWithdrawal.ts';
 import { walletUiFixture } from './walletUiFixture.ts';
 import { SENTRY_NETWORKS } from '../../../source/shared/sentryNetworks.ts';
+import { sentrySetupUrl } from '../../../source/shared/sentrySetup.ts';
 import { isSentryRegistrationId } from '../../../source/shared/sentryNodeLookup.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -66,7 +68,9 @@ function renderer() {
     '../EventEmitter/RCTDeviceEventEmitter': { addListener(_name: string, callback: () => void) { hardware = callback; } },
     './HardwareBackPressEvent': { HardwareBackPressEvent: class {} },
   }, true).default as { addEventListener(name: string, callback: () => boolean): { remove(): void } };
+  const openedUrls: string[] = [];
   const native = {
+    Linking: { async openURL(url: string) { openedUrls.push(url); } },
     Platform: { OS: 'android' }, BackHandler: back,
     AppState: { get currentState() { return active; }, addEventListener(event: string, listener: (state: string) => void) {
       if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event)!.add(listener);
@@ -79,7 +83,11 @@ function renderer() {
   const idle = createIdleComponentFixture(hook, native);
   const common = { '../platform/localization': nativeTranslationFixture, '../../../../source/shared/sentryNetworks': { SENTRY_NETWORKS }, '../../../../source/shared/sentryNodeLookup': { isSentryRegistrationId }, react: hook, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../ui': ui, './IdleActivityBoundary': idle.components };
   const load = (name: string, additional: Record<string, unknown> = {}) => evaluate(readFileSync(new NodeURL(`../src/screens/${name}.tsx`, import.meta.url), 'utf8'), { ...common, ...additional });
+  const clipboard: string[] = [];
   const nodes = load('NativeSentryNodes', { '../custody/privateAuthentication': privateAuthentication,
+    '../../../../source/shared/sentrySetup': { sentrySetupUrl },
+    '../../../../source/shared/sentryWithdrawal': withdrawal,
+    'expo-clipboard': { async setStringAsync(value: string) { clipboard.push(value); return true; } },
     './privateAuthenticationLifecycle': { allowsPrivateAuthenticationInterruption } }).NativeSentryNodes as Component;
   const hub = load('NativeSentryHub', { './NativeSentryKeys': { NativeSentryKeys: 'NativeSentryKeys' }, './NativeSentryNodes': { NativeSentryNodes: 'NativeSentryNodes' } }).NativeSentryHub as Component;
   const expand = (value: unknown): unknown => {
@@ -90,7 +98,7 @@ function renderer() {
     return { ...element, children: element.children.flat(Infinity).map(expand) };
   };
   return {
-    nodes, hub, back,
+    nodes, hub, back, clipboard, openedUrls,
     render(component: Component, props: object) { cursor = 0; const tree = component(props); layouts.splice(0).forEach(run => run()); return expand(tree) as Element; },
     emit(event: string, state = '') { if (event === 'change') active = state; for (const listener of [...listeners.get(event) ?? []]) listener(state); },
     hardware: () => hardware(), defaults: () => defaults, dismisses: () => dismisses,
@@ -113,7 +121,7 @@ const field = (tree: Element, label: string) => find(tree, 'TextInput', 'accessi
 const press = (element: Element) => element.props.onPress({ nativeEvent: {} });
 const goBack = (tree: Element) => find(tree, 'Header').props.onBack();
 
-function fixture(options: { initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
+function fixture(options: { withdraw?: NativeSentryNodeManagement['withdraw']; initial?: Snapshot; opening?: Promise<void>; preparing?: Promise<void>; confirming?: Promise<void>; releasing?: Promise<void>; proofActive?: boolean; openingFailure?: boolean; listFailureAt?: number } = {}) {
   const r = renderer();
   let snapshot: Snapshot = options.initial ?? empty, backs = 0, opened = 0;
   const calls = { list: 0, prepare: [] as { request: unknown; origin: string }[], confirm: [] as SentryNodeLinkReview[], cancel: [] as string[], release: [] as { reservation: unknown; acknowledgeNodeStops: boolean }[], dispose: 0, writes: 0 };
@@ -127,6 +135,7 @@ function fixture(options: { initial?: Snapshot; opening?: Promise<void>; prepari
     });
     const current = () => { check(); if (disposed) throw new Error('Manager disposed'); };
     const manager: NativeSentryNodeManagement = {
+      ...(options.withdraw && { withdraw: options.withdraw }),
       isAuthenticating: () => authentication.isAuthenticating(),
       async list() { calls.list++; current(); if (calls.list === options.listFailureAt) throw new Error('Private refresh error'); return snapshot; },
       async prepareLink(request, origin) { calls.prepare.push({ request, origin }); current(); await options.preparing; current(); return review; },
@@ -154,7 +163,7 @@ async function reviewNode(f: ReturnType<typeof fixture>) {
   tree = f.render(); press(button(tree, 'Review node')); await settle(); return f.render();
 }
 async function releaseForm(f: ReturnType<typeof fixture>) {
-  let tree = await ready(f); press(button(tree, 'Release collateral')); tree = f.render();
+  let tree = await ready(f); press(button(tree, 'Remove wallet protection')); tree = f.render();
   find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.onValueChange(true);
   return f.render();
 }
@@ -227,7 +236,7 @@ test('release requests shared authorization without an inline PIN and clears ack
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: pending.promise });
   let tree = await releaseForm(f);
   assert.equal(all(tree).filter(element => element.type === 'PinField').length, 0);
-  const submit = button(tree, 'Release collateral'); assert.equal(submit.props.disabled, false); press(submit); press(submit);
+  const submit = button(tree, 'Remove wallet protection'); assert.equal(submit.props.disabled, false); press(submit); press(submit);
   tree = f.render();
   assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false);
   assert.equal(f.calls.release.length, 1); assert.equal(Object.hasOwn(f.calls.release[0]!, 'password'), false);
@@ -255,14 +264,14 @@ test('Back from a reviewed node retires its manager and rejects the prior confir
 });
 
 test('Back clears release consent and rejects its prior submit under the replacement owner', async () => {
-  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Release collateral');
+  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection');
   goBack(tree); await settle(); tree = f.render(); press(stale); await settle(); assert.equal(f.calls.release.length, 0);
-  press(button(tree, 'Release collateral')); tree = f.render();
+  press(button(tree, 'Remove wallet protection')); tree = f.render();
   assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); f.dispose();
 });
 
 for (const event of ['background', 'inactive', 'blur'] as const) test(`${event} closes the release pane, clears credentials and rejects late actions after focus`, async () => {
-  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Release collateral');
+  const f = fixture({ initial: { ...empty, collateral: [reservation] } }); let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection');
   if (event === 'blur') f.emit('blur'); else f.emit('change', event);
   tree = f.render(); assert.ok(all(tree).filter(element => element.type === 'TextInput').every(element => element.props.value !== '123456')); assert.equal(f.calls.dispose, 1); assert.equal(f.backs(), 1);
   f.emit('change', 'active'); press(stale); await settle(); assert.equal(f.calls.release.length, 0); assert.equal(f.calls.writes, 0);
@@ -273,7 +282,7 @@ for (const event of ['inactive', 'blur', 'background'] as const) test(`collatera
   const proof = deferred<void>();
   const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: proof.promise, proofActive: true });
   try {
-    const tree = await releaseForm(f); press(button(tree, 'Release collateral'));
+    const tree = await releaseForm(f); press(button(tree, 'Remove wallet protection'));
     if (event === 'blur') f.emit('blur'); else f.emit('change', event);
     assert.equal(f.backs(), 0);
     assert.equal(f.calls.dispose, 0);
@@ -286,10 +295,10 @@ test('an authorization refusal completed while inactive retires the release atte
   const proof = deferred<void>();
   const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: proof.promise, proofActive: true });
   try {
-    const tree = await releaseForm(f); press(button(tree, 'Release collateral'));
+    const tree = await releaseForm(f); press(button(tree, 'Remove wallet protection'));
     f.emit('change', 'inactive'); proof.reject(Error('Synthetic OS refusal')); await settle();
     f.emit('change', 'active');
-    const retry = button(f.render(), 'Release collateral');
+    const retry = button(f.render(), 'Remove wallet protection');
     assert.equal(retry.props.disabled, false); assert.equal(f.calls.writes, 0);
     press(retry);
     assert.equal(find(f.render(), 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false);
@@ -306,7 +315,7 @@ for (const end of ['Back', 'background', 'unmount'] as const) test(`${end} dispo
 for (const action of ['prepare', 'confirm', 'release'] as const) test(`Back during ${action} disposes its owner and rejects a late result`, async () => {
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, ...(action === 'prepare' ? { preparing: pending.promise } : action === 'confirm' ? { confirming: pending.promise } : { releasing: pending.promise }) });
   let tree: Element;
-  if (action === 'release') { tree = await releaseForm(f); press(button(tree, 'Release collateral')); }
+  if (action === 'release') { tree = await releaseForm(f); press(button(tree, 'Remove wallet protection')); }
   else if (action === 'confirm') { tree = await reviewNode(f); press(button(tree, 'Link node')); }
   else { tree = await ready(f); press(button(tree, 'Link a node')); tree = f.render(); field(tree, 'Registration transaction ID').props.onChangeText(node.proTxHash); tree = f.render(); press(button(tree, 'Review node')); }
   tree = f.render(); goBack(tree); assert.equal(f.backs(), 1); assert.equal(f.calls.dispose, 1);
@@ -337,10 +346,56 @@ test('a failed refresh after a confirmed link never retries the commit or report
 
 test('a refused release retires its callback and a new release form requires acknowledgement again', async () => {
   const pending = deferred<void>(); const f = fixture({ initial: { ...empty, collateral: [reservation] }, releasing: pending.promise });
-  let tree = await releaseForm(f); const stale = button(tree, 'Release collateral'); press(stale);
+  let tree = await releaseForm(f); const stale = button(tree, 'Remove wallet protection'); press(stale);
   pending.reject(new Error('Private password error')); await settle(); tree = f.render();
   assert.match(text(tree), /Could not complete the action/); assert.doesNotMatch(text(tree), /Private password error|Collateral protection released\./);
   press(stale); await settle(); assert.equal(f.calls.release.length, 1); assert.equal(f.calls.writes, 0);
-  press(button(tree, 'Release collateral')); tree = f.render();
-  assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); assert.equal(button(tree, 'Release collateral').props.disabled, true); f.dispose();
+  press(button(tree, 'Remove wallet protection')); tree = f.render();
+  assert.equal(find(tree, 'Switch', 'accessibilityLabel', 'Allow collateral spending').props.value, false); assert.equal(button(tree, 'Remove wallet protection').props.disabled, true); f.dispose();
+});
+
+test('mobile opens the verified Sysnode route and can copy it without exposing wallet data', async () => {
+  const f = fixture({ initial: { ...empty, network: 'mainnet', serviceUrl: 'https://sysnode.info',
+    linkedNodes: [node], collateral: [reservation] } });
+  const tree = await ready(f);
+  assert.match(text(tree), /Connect Pali mobile in Sysnode using WalletConnect/);
+  press(button(tree, 'Start in Sysnode'));
+  await settle();
+  assert.deepEqual(f.openedUrls, ['https://sysnode.info/nodes?setup=register']);
+  press(button(f.render(), 'Copy Sysnode setup link'));
+  await settle();
+  assert.deepEqual(f.clipboard, ['https://sysnode.info/nodes?setup=register']);
+  assert.match(text(f.render()), /setup link copied/);
+  assert.equal(f.calls.prepare.length, 0);
+  assert.equal(f.calls.writes, 0);
+  f.dispose();
+});
+
+test('does not turn a custom Sentry data service into a registration link', async () => {
+  const f = fixture({ initial: { ...empty, network: 'mainnet', serviceUrl: 'https://nodes.example' } });
+  const tree = await ready(f);
+  assert.match(text(tree), /Connect Pali mobile in Sysnode using WalletConnect/);
+  assert.equal(all(tree).some(el => el.props.title === 'Copy Sysnode setup link' || el.props.title === 'Start in Sysnode'), false);
+  assert.deepEqual(f.clipboard, []);
+  f.dispose();
+});
+
+test('cold withdrawal shows the exact payout and requires a stop confirmation, never removing protection',async()=>{
+  const sent:string[]=[];
+  const snapshot = {...empty,canWithdraw:true as const,collateral:[reservation],linkedNodes:[node]};
+  const txid='34'.repeat(32);
+  const f=fixture({initial:snapshot,withdraw:{
+    async prepare(value){assert.deepEqual(value,reservation);return {id:'one',proTxHash:node.proTxHash,txid,recipient:'tsys1zpayment',network:'testnet',amountSatoshis:'9999999998042',feeSatoshis:'1958',resubmit:false};},
+    async confirm(id,accepted){assert.equal(accepted,true);sent.push(id);return {txid,state:'unknown'};}
+  }});
+  let tree=await ready(f);
+  press(button(tree,'Withdraw collateral'));await settle();tree=f.render();
+  assert.match(text(tree),/99999\.99998042 TSYS/);
+  assert.match(text(tree),/0\.00001958 TSYS/);
+  assert.match(text(tree),/tsys1zpayment/);
+  assert.equal(button(tree,'Send to my wallet').props.disabled,true);
+  find(tree,'Switch','accessibilityLabel','Allow collateral spending').props.onValueChange(true);
+  press(button(f.render(),'Send to my wallet'));await settle();tree=f.render();
+  assert.match(text(tree),/No confirmation yet/);
+  assert.deepEqual(sent,['one']);assert.equal(f.calls.release.length,0);
 });

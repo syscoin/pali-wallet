@@ -4,6 +4,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
+import { createBrowsingNavigationContext } from 'utils/index';
+
 import { EvmAssetsList } from './EvmList';
 
 let mockAssets: any[];
@@ -190,3 +192,38 @@ it.each([false, true])(
     ).not.toBeInTheDocument();
   }
 );
+
+it('keeps the displayed collectible page and the return from details in sync after clearing search', async () => {
+  mockView.isCoinSelected = false;
+  mockAssets = Array.from({ length: 105 }, (_, id) => ({
+    ...token(true),
+    id: String(id),
+    tokenSymbol: `NFT${id}`,
+    contractAddress: '0x' + (id + 1).toString(16).padStart(40, '0'),
+  }));
+  const user = userEvent.setup();
+  const view = <EvmAssetsList scope="synthetic-test-scope" />;
+  const list = render(view);
+  const details = 'View details for NFT75 collection';
+  await user.click(screen.getByText(/\(50\/105\)/));
+  expect(screen.getByLabelText(details)).toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: 'tooltip.searchAssets' })
+  );
+  const input = screen.getByRole('textbox');
+  await user.type(input, 'z');
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'assetsHeader.noMatchingAssets'
+  );
+  await user.clear(input);
+  expect(screen.queryByLabelText(details)).not.toBeInTheDocument();
+  await user.click(screen.getByText(/\(50\/105\)/));
+  await user.click(screen.getByLabelText(details));
+  const saved = jest.mocked(createBrowsingNavigationContext).mock.calls[0][1];
+  mockView = saved?.homeAssets.value;
+  expect(mockView.nftsVisibleCount).toBe(100);
+  list.unmount();
+  render(view);
+  expect(screen.getByLabelText(details)).toBeInTheDocument();
+  expect(screen.getByText(/\(100\/105\)/)).toBeInTheDocument();
+});

@@ -16,8 +16,9 @@ import { activityAssetIcon } from '../activity/assetIcon';
 import type { SmartAccountCancellationRequest } from '../../../../source/wallet/smartAccountCancellation';
 
 export type AccountActivityAction = 'cancel' | 'cancel-saved' | 'speed-up';
-export function AllNetworksActivity({ controller, accountLabel, navigation, onAction, initialTarget, onInitialTargetOpened }: {
+export function AllNetworksActivity({ controller, accountLabel, frameHistory, navigation, onAction, initialTarget, onInitialTargetOpened }: {
   controller: AccountActivityController;
+  frameHistory?: { networkId: string; entry: React.ReactNode };
   accountLabel: string;
   navigation?: ShellLeafNavigation;
   onAction?(entry: AccountActivityRow, action: AccountActivityAction, hash: string, assertCurrent: () => void, reference?: SmartAccountCancellationRequest): Promise<void>;
@@ -140,6 +141,7 @@ export function AllNetworksActivity({ controller, accountLabel, navigation, onAc
       {!!error && <Notice title={t('mobile.activityViews.allNetworksActivity.couldNotOpenTransfer')} body={error} tone="amber" />}
     </View>;
   }
+  const loading = snapshot.status === 'loading' || snapshot.refreshing || snapshot.loadingMore;
   const filterChoice = snapshot.choices.find(choice => choice.scope.network.id === snapshot.filter);
   const filterName = snapshot.filter === 'all' ? t('mobile.accountPortfolio.allNetworks') : filterChoice?.networkName ?? t('mobile.accountPortfolio.unavailableNetwork');
   const networkStates = snapshot.choices.map(choice => ({ choice,
@@ -153,7 +155,7 @@ export function AllNetworksActivity({ controller, accountLabel, navigation, onAc
     (child.error === 'feed-unavailable' || child.error === 'older-unavailable' || child.error === 'load-incomplete'));
   return <SafeAreaView edges={navigation ? ['top'] : ['top', 'bottom']} style={s.root}>
     <View style={s.header}><Header title={t('buttons.activity')} subtitle={accountLabel} right={<View style={s.toolbar}>
-      <IconButton label={t('mobile.activityViews.nativeActivity.refreshActivity')} icon="refresh" disabled={busy || snapshot.refreshing || snapshot.status === 'loading'} onPress={() => void run(async check => {
+      <IconButton label={t('mobile.activityViews.nativeActivity.refreshActivity')} icon="refresh" disabled={busy || loading} onPress={() => void run(async check => {
         check();
         // Retry a failed notification target only on this deliberate refresh.
         if (arrival.current === `failed:${targetKey}`) arrival.current = '';
@@ -161,7 +163,9 @@ export function AllNetworksActivity({ controller, accountLabel, navigation, onAc
         check();
       })} />
       <IconButton label={t('mobile.activityViews.nativeActivity.activityOptions')} icon="settings" selected={sheet === 'options'} onPress={() => openSheet('options')} />
-    </View>} /></View>
+    </View>} />
+      {frameHistory && (snapshot.filter === 'all' || snapshot.filter === frameHistory.networkId) && frameHistory.entry}
+    </View>
     <FlatList ref={list} testID="account-activity-list" data={snapshot.rows} keyExtractor={entry => entry.key} contentContainerStyle={s.content}
       scrollEventThrottle={16} onScroll={event => { if (!scrollPosition.current.restore) scrollPosition.current.offset = event.nativeEvent.contentOffset.y; }}
       onLayout={restoreScroll} onContentSizeChange={(_width, height) => { scrollPosition.current.height = height; restoreScroll(); }}
@@ -189,15 +193,15 @@ export function AllNetworksActivity({ controller, accountLabel, navigation, onAc
           heading={first ? display.date.label : undefined} title={display.title} subtitle={display.statusSummary}
           networkBadge={snapshot.filter === 'all' ? item.choice.networkName : undefined} networkId={item.choice.scope.network.id} networkSymbol={item.choice.symbol}
           direction={display.direction} amount={display.amount} time={display.date.time}
-          asset={activityAssetIcon(item.row, String(item.choice.scope.network.chainId), 'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined)}
+          asset={item.row.frameDetailLimit === undefined ? activityAssetIcon(item.row, String(item.choice.scope.network.chainId), 'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined) : undefined}
           registrationHash={'registrationHash' in item.choice.scope.network ? item.choice.scope.network.registrationHash : undefined} assetSymbol={item.row.display?.displaySymbol ?? item.row.local?.token?.symbol}
           label={t('mobile.activityViews.allNetworksActivity.networkRowLabel', { description: display.label, network: item.choice.networkName })} disabled={busy} onPress={() => { retireArrival(); rememberScroll(); setError(''); setSelection(item); }} />;
       }}
-      ListEmptyComponent={snapshot.status !== 'loading' && !snapshot.refreshing ? <View style={s.empty}>
+      ListEmptyComponent={!loading ? <View style={s.empty}>
         <Text style={s.emptyTitle}>{snapshot.status === 'unavailable' ? t('mobile.activity.unavailableTitle') : t('mobile.activityViews.nativeActivity.noActivityToShow')}</Text>
         <Text style={s.caption}>{t('mobile.activityViews.nativeActivity.refreshOrChooseAnotherFilter')}</Text>
       </View> : undefined}
-      ListFooterComponent={<View style={s.section}>{snapshot.hasMore && !snapshot.refreshing && <Button title={snapshot.loadingMore ? t('mobile.activityViews.nativeActivity.loadingOlderActivity') : retryOlder ? t('mobile.activityViews.allNetworksActivity.retryActivity') : t('mobile.activityViews.nativeActivity.loadOlderActivity')} variant="secondary" size="compact"
+      ListFooterComponent={<View style={s.section}>{snapshot.hasMore && !snapshot.refreshing && <Button title={snapshot.loadingMore ? t(snapshot.rows.length ? 'mobile.activityViews.nativeActivity.loadingOlderActivity' : 'mobile.activityViews.nativeActivity.loadingActivity') : retryOlder ? t('mobile.activityViews.allNetworksActivity.retryActivity') : t('mobile.activityViews.nativeActivity.loadOlderActivity')} variant="secondary" size="compact"
         disabled={busy || snapshot.loadingMore} onPress={() => void run(async () => {
           if (!retryOlder) retireArrival();
           await controller.loadMore();

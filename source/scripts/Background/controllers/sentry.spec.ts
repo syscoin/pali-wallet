@@ -20,6 +20,7 @@ import { SentryController, SentryWalletScope } from './sentry';
 jest.mock(
   '@sidhujag/sysweb3-sentry',
   () => ({
+    isSentryOwnerDraft: () => false,
     validateSentryOperationRequest: (value: unknown) => value,
     validateSentryManagementRequest: (value: unknown) => value,
     inspectSentryManagementOperation: (value: any) =>
@@ -1143,4 +1144,24 @@ it('finishes an accepted link commit if cancellation arrives after the commit bo
   await expect(approval).resolves.toMatchObject({ linked: true });
   expect(reserveSentryCollateral).toHaveBeenCalledTimes(1);
   expect(chromeStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('binds a wallet-initiated link to the same network and outpoint on both reads', async () => {
+  const review = await controller.reviewLocalNode(
+    observation.node.proTxHash.toUpperCase()
+  );
+  expect(review.origin).toBe('Pali');
+  expect(reserveSentryCollateral).not.toHaveBeenCalled();
+  observation.node.collateralOutpoint.vout++;
+  await expect(controller.approveLink(review.id)).rejects.toThrow(/changed/);
+  expect(reserveSentryCollateral).not.toHaveBeenCalled();
+  const replacement = await controller.reviewLocalNode(
+    observation.node.proTxHash
+  );
+  await expect(controller.approveLink(replacement.id)).resolves.toMatchObject({
+    linked: true,
+  });
+  expect(reserveSentryCollateral).toHaveBeenCalledTimes(1);
+  expect(runSentryCrypto).not.toHaveBeenCalled();
+  expect(getSeed).not.toHaveBeenCalled();
 });

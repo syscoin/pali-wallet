@@ -8,6 +8,7 @@ import en from '../../source/assets/locales/en.json';
 import { ellipsis } from '../../source/utils/format';
 import { E2E_CONFIG } from '../harness/config';
 import {
+  bitcoinHdRead,
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
@@ -497,7 +498,8 @@ test('Connected Sites keeps a foreign-family grant separate from the current acc
     routes = await installIsolatedVaultRoutes(
       wallet.context,
       fixture,
-      server.url
+      server.url,
+      bitcoinHdRead()
     );
     strict = await strictConnectionRpc(wallet.context, fixture.evmAddresses[0]);
     wallet.page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -844,7 +846,7 @@ test('Connected Sites keeps a foreign-family grant separate from the current acc
     await wallet.step(
       'switch through Home to UTXO and label its distinct current account',
       async () => {
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.switchNetwork('Bitcoin', 'UTXO');
         await page
           .getByRole('button', { name: en.buttons.edit, exact: true })
           .click();
@@ -858,6 +860,8 @@ test('Connected Sites keeps a foreign-family grant separate from the current acc
         await expect(page).toHaveURL(/#\/home$/);
         switched = await publicConnectionState(page, origin);
         expect(switched.network.kind).toBe('syscoin');
+        expect(switched.network.chainId).toBe(0);
+        expect(switched.account.address).toMatch(/^bc1q/);
         expect(switched.account.address).not.toBe(originalAddress);
         expect(switched.account.label).toBe(currentLabel);
         expect(switched.account.id).toBe(original.account.id);

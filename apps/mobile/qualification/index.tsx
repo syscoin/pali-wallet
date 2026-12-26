@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import React, { useEffect, useState } from 'react';
 import { AppState, Linking, Platform, Text, View } from 'react-native';
+import { DEFAULT_GENERATED_PHRASE_WORD_COUNT } from '../../../source/shared/recoveryPhrase.ts';
 import { assertQualificationBuild, parseQualificationLaunch } from './launch-parameters.ts';
 import {
   physicalBuild,
@@ -162,7 +163,9 @@ function QualificationApp() {
       try {
         parameters = await launchParameters();
         const requestedWordCount = 'wordCount' in parameters ? parameters.wordCount : undefined;
-        const expectedWordCount = requestedWordCount ?? 12;
+        const expectedWordCount = parameters.scenario === 'generate'
+          ? requestedWordCount ?? DEFAULT_GENERATED_PHRASE_WORD_COUNT
+          : PUBLIC_PHRASE.split(' ').length;
         if ((parameters.physical?.scenario === 'full_slh') !== (parameters.physical !== undefined && fullSlhConfiguration !== undefined) ||
           fullSlhConfiguration !== undefined && ((parameters.physical ? parameters.scenario !== 'full_slh' : parameters.scenario !== 'import' || parameters.http) ||
           Constants.expoConfig?.extra?.paliHttpQualification !== undefined))
@@ -315,11 +318,9 @@ function QualificationApp() {
         });
         const { createNativeSentryPublicKeyDeriver } = await import('../src/crypto/sentryPublicKey.native');
         const { qualifyNativeSentryClassical, SENTRY_CLASSICAL_CHECK } = await import('./native-sentry-classical.ts');
-        const { qualifyNativeSentryShake, SENTRY_SHAKE_CHECK } = await import('./native-sentry-shake.ts');
         const sentryDerive = createNativeSentryPublicKeyDeriver();
         await check(SENTRY_CLASSICAL_CHECK, () => qualifyNativeSentryClassical(
           qualificationLifetime.signal, () => sentryBlindingCalls, sentryDerive));
-        await check(SENTRY_SHAKE_CHECK, () => qualifyNativeSentryShake(qualificationLifetime.signal, sentryDerive));
         const { qualifyNativeSentryApprovals, SENTRY_APPROVAL_CHECK } = await import('./native-sentry-approvals.ts');
         const { createNativeSentryCryptoExecutor } = await import('../src/crypto/sentryCrypto.native');
         const executeSentry = createNativeSentryCryptoExecutor();
@@ -403,7 +404,7 @@ function QualificationApp() {
               const diagnostic = { ...build, kind: isPost ? 'native-post-diagnostic' : 'native-http-diagnostic', status: 'failed', diagnosticOnly: true,
                 failedCase: error.failedCase, token: parameters.http.token, phase: parameters.phase,
                 scenario: parameters.scenario, platform: Platform.OS, sessionId: Constants.sessionId,
-                failureDetail: isPost ? error.failureDetail : null };
+                failureDetail: error.failureDetail };
               await FileSystem.writeAsStringAsync(`${failedDestination}.tmp`, JSON.stringify(diagnostic))
                 .then(() => FileSystem.moveAsync({ from: `${failedDestination}.tmp`, to: failedDestination })).catch(() => undefined);
             }

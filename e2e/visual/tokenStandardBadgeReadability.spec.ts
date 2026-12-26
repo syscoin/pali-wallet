@@ -151,7 +151,7 @@ for (const width of [400, 320]) {
         'import the synthetic funded SPT through its normal discovered row',
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.userAddress);
           await wallet!.ensureOnHome();
           await expect(page.locator('#home-balance')).toHaveText('0.001');
           await page.locator('#assets-btn').click();

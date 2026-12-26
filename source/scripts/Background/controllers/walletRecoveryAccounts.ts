@@ -5,6 +5,7 @@ import {
   listSentryKeys,
   loadSentryKey,
 } from '../../../utils/sentry/keyStore';
+import { runSentryCrypto } from '../../../utils/sentry/workerClient';
 import { getSLHDSAStateStorageKey } from '../../../utils/slhDsa/constants';
 import { loadEncryptedSLHDSAState } from '../../../utils/slhDsa/state';
 import { assertCompleteHDAccountData } from '../../../wallet/accountRecords';
@@ -18,6 +19,9 @@ import {
   importedRecoveryStorageKey,
   snapshotImportedRecoveryEntry,
 } from '../../../wallet/importedAccountRecovery';
+import { bindRegtestShrincsPublicKey } from '../../../wallet/p2mrPaymentSigner';
+import { retireImportedSentryOwner } from '../../../wallet/sentryOwnerCustody';
+import { extensionSentryOwnerSlots } from '../../../wallet/sentryOwnerSlots';
 import { createSlhDsaProfileStateCrypto } from '../../../wallet/slhDsaStateCrypto';
 import {
   UTXO_SIGNED_RECORD_PREFIX,
@@ -118,6 +122,8 @@ export async function prepareExtensionAccountRecovery(
       // This module is registered during worker installation. A nested SDK
       // chunk cannot first be loaded by importScripts after MV3 installation.
       loadSdk: async () => recoverySdk,
+      deriveRegtestShrincsPaymentPublicKey:
+        bindRegtestShrincsPublicKey(runSentryCrypto),
       validateRetained: async ({ keyring, profileId }) => {
         for (const [key, value] of Object.entries(before)) {
           assertCurrent();
@@ -167,9 +173,10 @@ export async function prepareExtensionAccountRecovery(
           await Promise.all(
             groups
               .filter((group) => group.accounts.HDAccount[0])
-              .map((group) =>
-                getSentryVaultId(group.accounts.HDAccount[0].xpub)
-              )
+              .map((group) => {
+                const root = group.accounts.HDAccount[0];
+                return getSentryVaultId(root.paymentIdentity ?? root.xpub);
+              })
           )
         );
         for (const [key, value] of Object.entries(before)) {
@@ -195,6 +202,11 @@ export async function prepareExtensionAccountRecovery(
               seed: phrase,
               assertCurrent,
             });
+            await retireImportedSentryOwner(
+              summary,
+              extensionSentryOwnerSlots(),
+              assertCurrent
+            );
           }
         }
         assertCurrent();

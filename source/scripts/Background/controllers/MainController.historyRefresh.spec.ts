@@ -1,6 +1,8 @@
 import { configureStore } from '@reduxjs/toolkit';
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 
 import { notificationManager } from '..';
+import { SENTRY_NETWORKS } from '../../../shared/sentryNetworks';
 import vaultReducer from 'state/vault';
 
 import MainController from './MainController';
@@ -89,7 +91,7 @@ const deferred = () => {
 };
 let controller: any;
 let fixtureId = 0;
-const setHistory = (transactions = [pending]) => {
+const setHistory = (transactions = [pending], account = {}) => {
   const initial = vaultReducer(undefined, { type: 'test/init' });
   mockStore = configureStore({
     reducer: {
@@ -109,6 +111,7 @@ const setHistory = (transactions = [pending]) => {
               xpub: `zpub-history-refresh-${++fixtureId}`,
               address: 'syscoin-fixture-address',
               label: 'History fixture',
+              ...account,
             },
           },
         },
@@ -160,6 +163,65 @@ afterEach(() => {
 const independentHistoryReads = () => {
   mockIndependentHistoryReads = true;
 };
+
+it('skips addressless SYS history on startup, polling and account switch', async () => {
+  setHistory([], { paymentProfile: 'shrincs-pending', address: '', xpub: '' });
+  mockTransport.mockResolvedValue(body([]));
+  await controller.getLatestUpdateForCurrentAccount(true, true, false, true);
+  await controller.getLatestUpdateForCurrentAccount(true);
+  controller.refreshActiveAccountLightweight('account switch');
+  await controller.cancellablePromises.transactionPromise?.transactionPromise;
+  expect(mockTransport).not.toHaveBeenCalled();
+  expect(
+    notificationManager.updatePendingTransactionBadge
+  ).not.toHaveBeenCalled();
+  expect(controller.updateUserNativeBalance).not.toHaveBeenCalled();
+});
+
+it('stores payment window history and notifies the first incoming SYS exactly once', async () => {
+  const { genesisHash, encoding } = SENTRY_NETWORKS.mainnet;
+  const { descriptor, receive } = parsePaymentWindow(
+    [
+      'p2mrw1',
+      genesisHash,
+      0,
+      0,
+      'ab'.repeat(32) + 'ef'.repeat(32),
+      'cd'.repeat(32),
+    ].join(':'),
+    genesisHash,
+    encoding.bech32Hrp
+  );
+  const select = (address: string) =>
+    setHistory([], { paymentProfile: 'p2mr-hd-v1', address, xpub: descriptor });
+  const incoming = {
+    ...confirmed,
+    addressValueIn: '0',
+    addressValueOut: '100',
+  };
+  mockTransport
+    .mockResolvedValueOnce(body([]))
+    .mockResolvedValue(body([incoming]));
+  independentHistoryReads();
+  select(receive[0].address);
+  await refresh();
+  select(receive[1].address);
+  await refresh();
+  await refresh();
+  expect(mockTransport.mock.calls.map(([, identifier]) => identifier)).toEqual([
+    descriptor,
+    descriptor,
+    descriptor,
+  ]);
+  expect(rows()).toMatchObject([{ txid: incoming.txid }]);
+  expect(notificationManager.notifyTransaction).toHaveBeenCalledTimes(1);
+  expect(notificationManager.notifyTransaction).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'confirmed',
+      fact: expect.objectContaining({ direction: 'incoming' }),
+    })
+  );
+});
 
 it('shares identical in-flight requests while a slow transport is still pending', async () => {
   const now = jest.spyOn(Date, 'now').mockReturnValue(1000);

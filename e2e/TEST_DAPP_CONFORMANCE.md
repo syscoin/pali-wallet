@@ -24,7 +24,11 @@ The broader wallet journeys remain in the existing nightly/manual
 `e2e-harness.yml` workflow. Both workflows install Anvil v1.7.1 through a pinned
 Foundry action and label reports with the tested checkout's `github.sha`.
 
-The journey owns and stops two Anvil processes, chains 31337 and 31338. Default
+The journey owns and stops two Anvil processes with chain IDs 5700 and 1.
+Both RPCs are local. The official dapp's address recovery checks exercise
+ordinary ECDSA accounts. For Frame accounts, test the same provider calls
+with [contract signature verification](../docs/frame-message.md). An EOA
+recovery result cannot certify a smart account. Default
 loopback ports are 28545 and 28546; set `PALI_TEST_DAPP_PORT_A` and
 `PALI_TEST_DAPP_PORT_B` to unused ports when necessary. Occupied ports fail
 preflight rather than attaching to or killing another task's RPC. All fixture

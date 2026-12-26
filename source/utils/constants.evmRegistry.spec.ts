@@ -30,9 +30,10 @@ describe('shared built-in EVM registrations', () => {
       coingeckoId: 'syscoin',
     });
     expect(PALI_NETWORKS_STATE.ethereum[57570]).toBeUndefined();
+    expect(PALI_NETWORKS_STATE.ethereum[11155111]).toBeUndefined();
     expect(
       OPTIONAL_EVM_NETWORK_DEFINITIONS.map(({ network }) => network.chainId)
-    ).toEqual([57570]);
+    ).toEqual([57570, 11155111]);
     expect(ROLLUX_DEFAULT_NETWORK.network).toBe(
       PALI_NETWORKS_STATE.ethereum[570]
     );

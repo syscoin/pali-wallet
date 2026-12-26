@@ -5,24 +5,20 @@ slug: /
 
 Paliは、1つのセキュリティレイヤーからアカウントベースとUTXOベースの両方のブロックチェーンアクセスを必要とするユーザーとアプリケーション向けのブラウザ拡張ウォレットです。
 
-EVM dapps向けに、PaliはEIP-1193リクエスト、EIP-6963ディスカバリー、アカウント権限、チェーン切り替え、署名、トランザクション、バッチ呼び出しに対応したMetaMask互換の`window.ethereum`プロバイダーを公開します。Syscoin UTXOおよびBitcoinスタイルのアプリケーション向けに、Paliはアカウント、xpub、変更アドレス、PSBT署名、トランザクション、アセットの各メソッドを備えた`window.pali`を公開します。
-
-dapp は `wallet_prepareSmartAccount` を使ってスマートアカウントの作成をリクエストできます。
-
-Pali の違いは、その組み合わせにあります。EVM と Syscoin UTXO の両方のフローを 1 つの拡張機能で扱い、Multicall3 と RPC バッチのフォールバックで高速に読み取り、通常アカウントとモジュール式スマートアカウントを並べて使えます。さらに、dapp 向けには MetaMask 互換の標準を提供し、署名、復元、アカウントポリシーは Pali サーバーではなく、ユーザー承認とオンチェーンモジュールで強制されるセルフカストディ型の安全モデルです。全体像は[Paliとは](./start-here/what-is-pali.md)を参照してください。
+`window.ethereum` を使い、サイトの接続やネットワークの切り替え、残高やレシートの確認ができます。
 
 ## 進む道を選ぶ
 
 - **ユーザー**は[Getting started](./users/getting-started.md)から始めてください。
 - **EVM開発者**は[Provider discovery](./developers/provider-discovery.md)と[EVM API overview](./evm-api/overview.md)から始めてください。
 - **UTXOおよびSyscoin開発者**は[UTXO and Syscoin API overview](./utxo-syscoin-api/overview.md)から始めてください。
-- [スマートアカウント](./passkeys-institutions/overview.md)
+- [Frame とガーディアン通知](./users/frames-and-guardians.md)
 
 ## プロバイダーサーフェス
 
 | プロバイダー | チェーンファミリー | 主な用途 |
 | --- | --- | --- |
-| `window.ethereum` | EVM | MetaMask互換のdapp連携、署名、トランザクション、権限、EIP-5792バッチ。 |
+| `window.ethereum` | EVM | アカウントへのアクセス、権限、ネットワークの選択 |
 | `window.pali` | UTXO / Syscoin | Syscoin UTXOアカウント、PSBT署名、xpub/変更アドレスのワークフロー、アセットヘルパー。 |
 
 ## 重要なセーフティモデル

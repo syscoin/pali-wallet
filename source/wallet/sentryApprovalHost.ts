@@ -11,7 +11,7 @@ import type {
 } from './sentryCollateral.ts';
 import type { RunSentryCrypto } from './sentryCryptoJobs.ts';
 import type { WalletAuthentication } from '../shared/walletAuthentication.ts';
-import type { SentryAuthorityKey } from '@sidhujag/sysweb3-sentry';
+import type { SentryAuthorityKey } from './sentryKeyVault.ts';
 
 export type SentryWalletAuthorityRequest = Readonly<{
   address: string;
@@ -163,6 +163,14 @@ export type SentryApprovalHost = Readonly<{
 
 export type SentryOperationHost = SentryApprovalHost &
   Readonly<{
+    sentryOwnerSlots?: import('./sentryOwnerSlots.ts').SentryOwnerSlots;
+    ownerDisclosure?(
+      scope: SentryApprovalScope,
+      publicKey: string,
+      request: { intent: string; nonce: string } | true,
+      commit: boolean,
+      assertCurrent: () => void
+    ): Promise<string | undefined>;
     captureCollateralAdmission(
       scope: SentryApprovalScope
     ): Promise<SentryCollateralAdmission>;

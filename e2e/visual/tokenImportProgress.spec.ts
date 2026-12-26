@@ -319,10 +319,15 @@ for (const family of ['evm', 'utxo'] as const) {
             E2E_CONFIG.networkLabel,
             family === 'evm' ? 'EVM' : 'UTXO'
           );
+          if (family === 'utxo')
+            await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
           await wallet!.ensureOnHome();
           observations.before = await publicProjection(page, family);
           expect(observations.before).toMatchObject({
-            account: { id: 0, type: 'HDAccount' },
+            account: {
+              id: 0,
+              type: family === 'utxo' ? 'Imported' : 'HDAccount',
+            },
             chainId: 5700,
             live: [],
             saved: [],

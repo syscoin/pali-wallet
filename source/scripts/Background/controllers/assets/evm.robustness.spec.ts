@@ -6,6 +6,7 @@ jest.mock('scripts/Background', () => ({ getController: jest.fn() }));
 jest.mock('@sidhujag/sysweb3-network', () => ({ retryableFetch: jest.fn() }));
 jest.mock('@sidhujag/sysweb3-utils', () => ({
   contractChecker: jest.fn(),
+  fetchStandardTokenMetadata: jest.fn(),
   getErc21Abi: jest.fn(),
   getTokenStandardMetadata: jest.fn(),
   getNftStandardMetadata: jest.fn(),
@@ -27,6 +28,7 @@ import { retryableFetch } from '@sidhujag/sysweb3-network';
 import {
   cleanTokenSymbol,
   contractChecker,
+  fetchStandardTokenMetadata,
   getTokenStandardMetadata,
   getNftStandardMetadata,
   getERC721StandardBalance,
@@ -668,25 +670,44 @@ it('uses RPC for tracked balances with a configured API and preserves a failed t
 
 it('deduplicates same-chain metadata but not a switched chain; old results cannot be relabelled', async () => {
   const old = deferred();
+  const provider = { call: jest.fn() } as any;
   (contractChecker as jest.Mock).mockResolvedValue({ type: 'ERC-20' });
-  (getTokenStandardMetadata as jest.Mock)
+  (fetchStandardTokenMetadata as jest.Mock)
     .mockReturnValueOnce(old.promise)
     .mockResolvedValue({ tokenSymbol: 'NEW', decimals: 6 });
   const controller = EvmAssetsController();
-  const first = controller.getTokenDetails(TOKEN, ACCOUNT, {} as any);
+  const first = controller.getTokenDetails(TOKEN, ACCOUNT, provider);
   const duplicate = controller.getTokenDetails(
     TOKEN.toUpperCase().replace('0X', '0x'),
     ACCOUNT,
-    {} as any
+    provider
   );
   await Promise.resolve();
   network = { ...network, chainId: 2, url: 'https://new-rpc.test' };
-  const next = await controller.getTokenDetails(TOKEN, ACCOUNT, {} as any);
+  const next = await controller.getTokenDetails(TOKEN, ACCOUNT, provider);
   old.resolve({ tokenSymbol: 'OLD', decimals: 18 });
   expect(await first).toBeNull();
   expect(await duplicate).toBeNull();
   expect(next).toMatchObject({ symbol: 'NEW', chainId: 2 });
-  expect(getTokenStandardMetadata).toHaveBeenCalledTimes(2);
+  expect(fetchStandardTokenMetadata).toHaveBeenCalledTimes(2);
+  expect(getTokenStandardMetadata).not.toHaveBeenCalled();
+});
+
+it('preserves the holder check when the token standard is unknown', async () => {
+  (contractChecker as jest.Mock).mockResolvedValue({ type: 'Unknown' });
+  (getTokenStandardMetadata as jest.Mock).mockRejectedValueOnce(
+    new Error('Not a token')
+  );
+  const provider = { call: jest.fn() } as any;
+  await expect(
+    EvmAssetsController().getTokenDetails(TOKEN, ACCOUNT, provider)
+  ).resolves.toBeNull();
+  expect(getTokenStandardMetadata).toHaveBeenCalledWith(
+    TOKEN,
+    ACCOUNT,
+    provider
+  );
+  expect(fetchStandardTokenMetadata).not.toHaveBeenCalled();
 });
 
 it('reuses cold import metadata once and keeps balances out of the basic cache', async () => {

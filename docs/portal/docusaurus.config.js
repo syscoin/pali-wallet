@@ -46,7 +46,7 @@ const searchLanguages = docsLocales.filter((locale) => locale !== 'ko');
 const config = {
   title: 'Pali Docs',
   tagline:
-    'Build EVM, Syscoin UTXO, Bitcoin-style, and smart-account dapps with Pali.',
+    'Pali for EVM, Syscoin and Bitcoin',
   favicon: 'img/favicon.svg',
 
   url: 'https://docs.paliwallet.com',
@@ -131,11 +131,6 @@ const config = {
             position: 'left',
           },
           {
-            to: '/docs/passkeys-institutions/overview',
-            label: 'Smart Accounts',
-            position: 'left',
-          },
-          {
             href: 'https://github.com/syscoin/pali-wallet',
             label: 'GitHub',
             position: 'right',
@@ -163,19 +158,6 @@ const config = {
               {
                 label: 'UTXO and Syscoin API',
                 to: '/docs/utxo-syscoin-api/overview',
-              },
-            ],
-          },
-          {
-            title: 'Smart Accounts',
-            items: [
-              {
-                label: 'Pali Smart Accounts',
-                to: '/docs/passkeys-institutions/overview',
-              },
-              {
-                label: 'Gas and Funding',
-                to: '/docs/passkeys-institutions/gas-funding',
               },
             ],
           },

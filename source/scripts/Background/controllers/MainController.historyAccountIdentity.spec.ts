@@ -31,6 +31,7 @@ jest.mock(
   })
 );
 
+import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import http from 'http';
 import https from 'https';
 import { utils as sys } from 'syscoinjs-lib';
@@ -50,7 +51,7 @@ import {
   setAccountPropertyByIdAndType,
 } from 'state/vault';
 import vaultCache from 'state/vaultCache';
-import { setActiveSlip44 } from 'state/vaultGlobal';
+import { setActiveSlip44, setNetwork } from 'state/vaultGlobal';
 import { INetworkType, KeyringAccountType } from 'types/network';
 import { chromeStorage } from 'utils/storageAPI';
 
@@ -63,6 +64,7 @@ const network = {
   chainId: 5700,
   url: 'https://utxo-incarnation.synthetic.invalid',
   currency: 'tsys',
+  utxoBackendChain: 'test' as const,
   label: 'Synthetic UTXO history',
 };
 const row = (digit: string) => ({
@@ -163,6 +165,7 @@ beforeEach(() => {
       accountTransactions: groups(),
     } as any)
   );
+  store.dispatch(setNetwork({ network }));
   store.dispatch(setActiveSlip44(1));
   disk = {};
   jest.spyOn(chromeStorage, 'setItems').mockImplementation(async (items) => {
@@ -344,7 +347,11 @@ it('joins an older pending read after five seconds for an unchanged account', as
 
 it('retains a current HD history read when receiving address rotates under the same xpub', async () => {
   manager.getDecryptedMnemonic = () => PHRASE;
-  const account = await wallet.createAccount('Rotating HD account');
+  const account = await wallet.createAccount(
+    'Rotating HD account',
+    'HDAccount',
+    true
+  );
   await advanceImportRefresh();
   await jest.advanceTimersByTimeAsync(110);
   transport.mockImplementation(async () => oldRead.promise);
@@ -418,3 +425,221 @@ it('normalizes EVM address casing without invalidating the same account read', a
     store.getState().vault.accountTransactions[TYPE][account.id].ethereum[1]
   ).toEqual([tx]);
 });
+
+it('restores the original BIP84 account zero separately from the selected HD account', async () => {
+  manager.getDecryptedMnemonic = () => PHRASE;
+  const vault = store.getState().vault;
+  const originalAddress = vault.accounts.HDAccount[0].address;
+  const before = await manager.deriveSyscoinHDAccount(0, 'New HD account');
+  expect(before.paymentProfile).toBe('shrincs-pending');
+  store.dispatch(
+    restoreVaultSnapshot({
+      ...vault,
+      accounts: { ...vault.accounts, HDAccount: { 0: before } },
+    } as any)
+  );
+  wallet.updateUserTransactionsState = jest.fn().mockResolvedValue(undefined);
+  const restored = await wallet.restoreLegacySyscoinAccount(
+    'Original account zero',
+    0
+  );
+  expect(restored.isImported).toBe(true);
+  expect(restored.legacySyscoinDerivationIndex).toBe(0);
+  expect(restored.address).toBe(originalAddress);
+  expect(store.getState().vault.accounts.HDAccount[0]).toEqual(before);
+  expect(store.getState().vault.accounts.Imported[restored.id].xpub).toEqual(
+    restored.xpub
+  );
+  await expect(
+    wallet.restoreLegacySyscoinAccount('Duplicate', 0)
+  ).rejects.toThrow('already exists');
+  expect(wallet.updateUserTransactionsState).toHaveBeenCalledTimes(1);
+  const activeAccount = { id: restored.id, type: TYPE };
+  expect(wallet.updateUserNativeBalance).toHaveBeenCalledTimes(1);
+  expect(wallet.updateUserNativeBalance).toHaveBeenCalledWith(
+    expect.objectContaining({ activeAccount })
+  );
+  expect(wallet.updateAssetsFromCurrentAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ activeAccount })
+  );
+});
+
+it('persists HD discovery pages before extension receive and change enter a new page', async () => {
+  jest.useRealTimers();
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: jest.requireActual('crypto').webcrypto,
+  });
+  transport.mockRestore();
+  const { SENTRY_NETWORKS } = jest.requireActual(
+    '../../../shared/sentryNetworks'
+  );
+  const status = async () => ({
+    chain: 'test',
+    blocks: 99,
+    p2mr: {
+      genesisHash: SENTRY_NETWORKS.testnet.genesisHash,
+      nextBlockHeight: 100,
+      preparationActive: true,
+      shrincsPaymentActive: true,
+      paymentSignatureSuite: 'shrincs-sha256-v1',
+    },
+  });
+  const { SoftwareKeyring, createKeyringHost } = jest.requireActual(
+    '@sidhujag/sysweb3-keyring/cjs/software.js'
+  );
+  const { regtestShrincsPaymentInWorker } = jest.requireActual(
+    '../../../wallet/regtestShrincsPayment'
+  );
+  const rows = new Map();
+  const ring = new SoftwareKeyring(
+    createKeyringHost({
+      get: async (k: string) => rows.get(k),
+      set: async (k: string, v: unknown) => {
+        rows.set(k, v);
+      },
+      deleteItem: async (k: string) => {
+        rows.delete(k);
+      },
+      createManyIfAbsent: async (entries: Record<string, unknown>) => {
+        Object.entries(entries).forEach(([k, v]) => rows.set(k, v));
+        return true;
+      },
+    }),
+    {
+      captureEvmSubmission: null,
+      readPublicShrincsPaymentStatus: status,
+      deriveRegtestShrincsPaymentPublicKey: async (secret: string) =>
+        (await regtestShrincsPaymentInWorker(secret)).publicKey,
+    }
+  );
+  try {
+    const getVault = () => store.getState().vault;
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        activeNetwork: network,
+        accounts: { ...getVault().accounts, HDAccount: {} },
+      } as any)
+    );
+    ring.setVaultStateGetter(getVault);
+    const root = await ring.initializeWalletSecurely(
+      PHRASE,
+      'Disposable public testing password 123!'
+    );
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        accounts: { ...getVault().accounts, HDAccount: { 0: root } },
+      } as any)
+    );
+    const active = await ring.activateP2MRPaymentAccount();
+    store.dispatch(
+      restoreVaultSnapshot({
+        ...getVault(),
+        accounts: { ...getVault().accounts, HDAccount: { 0: active } },
+      } as any)
+    );
+    let counters = { receivingIndex: 19, changeIndex: 19 };
+    const check = () => {};
+    const read = {
+      assertCurrent: check,
+      signal: new AbortController().signal,
+      assertP2MRPaymentActive: async () => {},
+      authorizeP2MRWatchPage: () => {},
+      paymentWatchPages: () => [],
+      getP2MRIssuedState: async () => ({
+        receive: counters.receivingIndex,
+        change: counters.changeIndex,
+      }),
+      allocateUtxoAddress: async (
+        select: (current: typeof counters) => {
+          issued: { index: number };
+          state: typeof counters;
+        }
+      ) => {
+        const next = select(counters);
+        if (next.issued.index >= 20) {
+          expect(
+            getVault().accounts.HDAccount[0].paymentWatchPages?.length
+          ).toBeGreaterThan(0);
+          expect(
+            (await loadSlip44State(1)).accounts.HDAccount[0].paymentWatchPages
+              .length
+          ).toBeGreaterThan(0);
+        }
+        counters = next.state;
+        return next.issued;
+      },
+      fetch: async (url: string) => ({
+        ok: true,
+        json: async () => ({
+          address: decodeURIComponent(new URL(url).pathname.split('/').at(-1)!),
+          tokens: [],
+        }),
+      }),
+    };
+    wallet.captureUtxoSigningContext = () => ({
+      keyring: ring,
+      assertCurrent: check,
+      assertWalletReviewCurrent: check,
+      context: {
+        ...network,
+        rpcUrl: network.url,
+        account: { ...getVault().accounts.HDAccount[0], type: 'HDAccount' },
+      },
+      withRead: (op: (context: typeof read) => unknown) => op(read),
+    });
+    const incoming = {
+      ...row('e'),
+      vin: [{ value: '101000', isOwn: false }],
+      vout: [{ value: '100000', isOwn: true }],
+      addressValueIn: '0',
+      addressValueOut: '100000',
+    };
+    const history = jest
+      .spyOn(sys, 'fetchBackendAccount')
+      .mockImplementation(async (_url, address) => ({ ...body([]), address }));
+    await refresh();
+    const first = await wallet.updateUtxoReceivingAddress(),
+      change = await wallet.getChangeAddress(0);
+    const second = await wallet.updateUtxoReceivingAddress(),
+      nextChange = await wallet.getChangeAddress(0);
+    expect(new Set([first, second, change, nextChange]).size).toBe(4);
+    expect(counters).toEqual({ receivingIndex: 21, changeIndex: 21 });
+    const account = getVault().accounts.HDAccount[0];
+    expect(account.xpub).toBe(active.xpub);
+    const { genesisHash, encoding } = SENTRY_NETWORKS.testnet;
+    const window = (page: string) =>
+      parsePaymentWindow(page, genesisHash, encoding.bech32Hrp);
+    expect(window(active.xpub).receive[19].address).toBe(first);
+    const nextPage = account.paymentWatchPages?.find(
+      (page) => window(page).receive[0].address === second
+    );
+    expect(nextPage).toBeDefined();
+    history.mockImplementation(async (_url, address) => ({
+      ...body(address === nextPage ? [incoming] : []),
+      address,
+    }));
+    await refresh();
+    await refresh();
+    expect(history.mock.calls.some(([, address]) => address === nextPage)).toBe(
+      true
+    );
+    expect(
+      getVault().accountTransactions.HDAccount[0].syscoin[5700]
+    ).toMatchObject([{ txid: incoming.txid }]);
+    expect(notificationManager.notifyTransaction).toHaveBeenCalledTimes(1);
+    expect(notificationManager.notifyTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'confirmed',
+        fact: expect.objectContaining({ direction: 'incoming' }),
+      })
+    );
+  } finally {
+    await ring.destroy();
+    if (originalCrypto)
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+  }
+}, 120000);

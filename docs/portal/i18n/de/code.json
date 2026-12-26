@@ -3,7 +3,7 @@
     "message": "MetaMask-kompatible EVM-Dapps"
   },
   "homepage.feature.evm.description": {
-    "message": "Nutze vertraute APIs wie EIP-1193, EIP-6963, Berechtigungen, Signaturen, Netzwerkverwaltung, Assets und Batch-Aufrufe über window.ethereum."
+    "message": "Verbinde eine Website, wechsle das Netzwerk und rufe Guthaben oder Belege über window.ethereum ab."
   },
   "homepage.feature.utxo.title": {
     "message": "UTXO- und Syscoin-Dapps"
@@ -11,17 +11,11 @@
   "homepage.feature.utxo.description": {
     "message": "Nutze window.pali für Syscoin-UTXO-Konten, PSBT-Signaturen, Wechselgeldadressen, xpub-basierten Status, SPT-Assets und Bitcoin-ähnliche Integrationen."
   },
-  "homepage.feature.smartAccounts.title": {
-    "message": "Smart Accounts"
-  },
-  "homepage.feature.smartAccounts.description": {
-    "message": "Erstelle modulare Konten, wähle Validatoren, konfiguriere Guardian-Recovery, verwalte Module und sende atomare Batches."
-  },
   "homepage.hero.eyebrow": {
     "message": "Pali Dokumentation"
   },
   "homepage.hero.title": {
-    "message": "Eine Wallet-Oberfläche für EVM, Syscoin UTXO, Bitcoin-ähnliche Apps und Smart Accounts."
+    "message": "Pali für EVM, Syscoin und Bitcoin"
   },
   "homepage.hero.subtitle": {
     "message": "Pali ist eine sichere Browser-Wallet-Erweiterung für Nutzer, Entwickler und Institutionen, die über kontobasierte und UTXO-basierte Chains hinweg bauen."
@@ -57,7 +51,7 @@
     "message": "Aktion anfordern"
   },
   "homepage.flow.request.description": {
-    "message": "Sende EVM-Transaktionen, signiere Typed Data, signiere UTXO-PSBTs oder erstelle Pali Smart Accounts mit konfigurierbaren Validatoren."
+    "message": "Beleg abrufen oder UTXO-Signatur anfordern"
   },
   "theme.ErrorPageContent.title": {
     "message": "Die Seite ist abgestürzt.",
@@ -420,5 +414,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "Tags",
     "description": "The title of the tag list page"
+  },
+  "homepage.feature.frames.title": {
+    "message": "Frames und Warnungen zur Wiederherstellung"
+  },
+  "homepage.feature.frames.description": {
+    "message": "Prüfe, welche Frame-Funktionen verfügbar sind und was eine Warnung der Wächter bedeutet."
   }
 }

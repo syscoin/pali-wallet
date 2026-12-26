@@ -10,22 +10,12 @@ Pali는 non-custodial wallet입니다. Pali는 private key를 dapp에 노출하�
 - **dapp당 하나의 active account:** 여러 사이트가 연결될 수 있어도 연결된 사이트 하나는 한 번에 하나의 active account만 가집니다.
 - **직렬화된 approval:** popup을 여는 차단형 요청은 사용자가 경쟁하는 approval에 파묻히지 않도록 조율됩니다.
 - **Network-family check:** EVM method와 UTXO method는 분리됩니다. 잘못된 계열의 호출은 복구 가능한 dapp error로 처리해야 합니다.
-- **명시적 서명:** transaction, PSBT, typed data, message signing, asset watch request, chain change에는 올바른 wallet state와 사용자 approval이 필요합니다.
 - **Provider isolation:** Pali는 provider를 top-level page에 inject합니다. iframe에는 inject하지 않습니다.
 
 ## dapp이 받는 것
 
 dapp은 public account identifier, provider state, signature, transaction hash, 명시적 RPC result를 받습니다. seed phrase, private key, passkey private material, authenticator secret은 절대 받지 않습니다.
 
-## 패스키로 로컬 잠금 해제
+가져온 키는 별도로 백업하세요. 복구 문구로는 해당 문구에서 파생된 계정만 복구할 수 있습니다.
 
-비밀번호를 설정하면 이 기기의 Pali 확장 프로그램을 패스키로 잠금 해제할 수 있습니다. 다른 기기에서 복구하려면 복구 문구를 보관하고 가져온 키를 별도로 백업하세요.
-
-## Smart-account module policy 안전성
-
-기관 smart-account module policy는 다음으로 나뉩니다.
-
-- **On-chain policy:** mode, sponsor signer, sponsor URL.
-- **Wallet metadata:** 표시용 policy text 및 기타 local wallet context.
-
-`policyText` field는 사용자에게 맥락으로 표시됩니다. 이는 on-chain enforcement primitive가 아닙니다.
+[Frame과 가디언 알림](../users/frames-and-guardians.md)

@@ -22,7 +22,9 @@ jest.mock('@sidhujag/sysweb3-network', () => ({
         slip44: expect.any(Number),
       })
     );
-    expect(owner.backendChain).toBe('test');
+    expect(owner.backendChain).toBe(
+      owner.registration.slip44 === 1 ? 'test' : 'main'
+    );
     return { rpc: { formattedNetwork: { currency: 'test' } } };
   }),
 }));
@@ -41,6 +43,7 @@ jest.mock('utils/storageAPI', () => ({
   },
 }));
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import store from 'state/store';
 import vaultCache from 'state/vaultCache';
 import vaultGlobalReducer from 'state/vaultGlobal';
@@ -58,6 +61,14 @@ const network = {
   slip44: 1,
   utxoBackendChain: 'test',
   url: 'https://one.invalid',
+};
+const testnet = { ...network, chainId: 5700 };
+const bitcoin = {
+  ...network,
+  chainId: 0,
+  slip44: 0,
+  utxoBackendChain: 'main',
+  url: 'https://btc.invalid',
 };
 const other = {
   ...network,
@@ -115,16 +126,16 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 it('allows distinct UTXO vaults and edits to the same registration', async () => {
-  await wallet.addCustomRpc(network);
-  await wallet.addCustomRpc({ ...other, slip44: 2 });
-  const edited = { ...network, label: 'Updated test network' };
+  await wallet.addCustomRpc(testnet);
+  await wallet.addCustomRpc(bitcoin);
+  const edited = { ...testnet, label: 'Updated test network' };
   await expect(
     wallet.editCustomRpc(
       edited,
-      networkRegistrationFingerprint(state.vaultGlobal.networks.syscoin[999])
+      networkRegistrationFingerprint(state.vaultGlobal.networks.syscoin[5700])
     )
   ).resolves.toEqual(edited);
-  expect(state.vaultGlobal.networks.syscoin[999].url).toBe(edited.url);
+  expect(state.vaultGlobal.networks.syscoin[5700].url).toBe(edited.url);
   expect(Object.keys(state.vaultGlobal.networks.syscoin)).toHaveLength(2);
 });
 
@@ -136,41 +147,43 @@ it('rejects a concurrent distinct-chain registration that would share a UTXO vau
     entered();
     await new Promise<void>((resolve) => (finish = resolve));
   });
-  const first = wallet.addCustomRpc(network);
+  const first = wallet.addCustomRpc(testnet);
   await started;
   const second = wallet.addCustomRpc(other);
-  const rejected = expect(second).rejects.toThrow('UTXO network');
-  expect(state.vaultGlobal.networks.syscoin[999]).toBeUndefined();
+  const rejected = expect(second).rejects.toThrow(
+    'unavailable for wallet activity'
+  );
+  expect(state.vaultGlobal.networks.syscoin[5700]).toBeUndefined();
   finish();
-  await expect(first).resolves.toMatchObject(network);
+  await expect(first).resolves.toMatchObject(testnet);
   await rejected;
   expect(state.vaultGlobal.networks.syscoin[998]).toBeUndefined();
   expect(chromeStorage.setItem).toHaveBeenCalledTimes(1);
 });
 
 it('rejects editing another registration into an already owned UTXO vault', async () => {
-  await wallet.addCustomRpc(network);
-  await wallet.addCustomRpc({ ...other, slip44: 2 });
+  await wallet.addCustomRpc(testnet);
+  await wallet.addCustomRpc(bitcoin);
   const before = JSON.stringify(state);
   const saves = jest.mocked(chromeStorage.setItem).mock.calls.length;
   await expect(
     wallet.editCustomRpc(
-      other,
-      networkRegistrationFingerprint(state.vaultGlobal.networks.syscoin[998])
+      { ...bitcoin, slip44: 1 },
+      networkRegistrationFingerprint(state.vaultGlobal.networks.syscoin[0])
     )
-  ).rejects.toThrow('UTXO network');
+  ).rejects.toThrow('unavailable for wallet activity');
   expect(JSON.stringify(state)).toBe(before);
   expect(chromeStorage.setItem).toHaveBeenCalledTimes(saves);
 });
 
 it('keeps EVM chains independent of a shared BIP44 coin type', async () => {
   await wallet.addCustomRpc({
-    ...network,
+    ...createExtensionEvmNetworks()[1],
     kind: INetworkType.Ethereum,
     slip44: 60,
   });
   await wallet.addCustomRpc({
-    ...other,
+    ...createExtensionEvmNetworks()[57],
     kind: INetworkType.Ethereum,
     slip44: 60,
   });

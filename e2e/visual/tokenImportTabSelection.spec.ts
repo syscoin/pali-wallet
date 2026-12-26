@@ -77,7 +77,7 @@ async function nativeTabState(context: BrowserContext, page: Page) {
 
 test('token import tabs expose native selected state across UTXO and EVM views', async ({}, info) => {
   test.setTimeout(180_000);
-  expect(process.version).toBe('v26.12.1');
+  expect(process.version).toBe('v26.15.1');
   expect(info.config.workers).toBe(1);
   expect(info.retry).toBe(0);
   expect(process.env.PALI_TEST_DAPP_REVISION).toMatch(/^[a-f0-9]{40}$/);
@@ -146,7 +146,7 @@ test('token import tabs expose native selected state across UTXO and EVM views',
       'onboard the public synthetic wallet behind the launch-time deny proxy',
       async () => {
         await wallet!.importSeedAndCreatePassword();
-        await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+        await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
         await wallet!.ensureOnHome();
         await expect(page.locator('#home-balance')).toHaveText('0.001');
       }

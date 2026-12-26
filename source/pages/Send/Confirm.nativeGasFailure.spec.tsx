@@ -12,9 +12,11 @@ import {
   within,
 } from '@testing-library/react';
 import { randomUUID } from 'crypto';
+import { Wallet } from 'ethers/wallet';
 import React from 'react';
 
 import { EvmAutoNonceAcceptance } from '../../shared/evmAutoNonce';
+import { EVM_NETWORK_DEFINITIONS } from '../../shared/evmNetworks';
 import { createRpcReadCapabilitiesOwner } from '../../shared/rpcReadCapabilities';
 import MainController from 'scripts/Background/controllers/MainController';
 import { BigNumber } from 'utils/ethersV6Compat';
@@ -40,21 +42,19 @@ const mockAuth = {
   isLoading: false,
   connectionUnavailable: false,
 };
+const signer = new Wallet('0x' + '1'.padStart(64, '0'));
 const mockState: any = {
   vault: {
-    activeNetwork: {
-      kind: 'ethereum',
-      chainId: 89000,
-      currency: 'TEST',
-      url: 'https://native-gas.invalid',
-    },
+    activeNetwork: undefined,
     isBitcoinBased: false,
     activeAccount: { type: 'HDAccount', id: 0 },
     accounts: {
       HDAccount: {
         0: {
           id: 0,
-          address: '0x1111111111111111111111111111111111111111',
+          address: signer.address,
+          xpub: signer.signingKey.publicKey,
+          xprv: 'fixture ciphertext',
           balances: { ethereum: '100' },
         },
       },
@@ -248,7 +248,6 @@ beforeEach(() => {
   mockEnsNameToAddress = {};
   mockFreshProviders = [];
   modern = true;
-  mockState.vault.activeNetwork.chainId += 1;
   mockLocation.key += '-next';
   // The ordinary SendEth producer supplies exactly this native review shape.
   mockLocation.state = {
@@ -391,6 +390,15 @@ afterEach(() => {
 
 async function mount(mode: Mode) {
   modern = mode !== 'legacy';
+  // The EIP-1559 hook caches a capability per endpoint across mounts.
+  const chainId = mockLocation.state.tx.receivingAddress.endsWith('.eth')
+    ? 1
+    : modern
+    ? 57057
+    : 5700;
+  mockState.vault.activeNetwork = EVM_NETWORK_DEFINITIONS.find(
+    ({ network }) => network.chainId === chainId
+  )!.network;
   if (mode === 'prefetched')
     mockLocation.state.tx.cachedGasData = {
       maxFeePerGas: '0xb2d05e00',
@@ -406,7 +414,9 @@ function expectedFee(gas: number, mode: Mode) {
     ((gas * (mode === 'legacy' ? 1 : mode === 'prefetched' ? 3 : 3.5)) / 1e9)
       .toFixed(9)
       .replace(/0+$/, '')
-      .replace(/\.$/, '') + ' TEST'
+      .replace(/\.$/, '') +
+    ' ' +
+    mockState.vault.activeNetwork.currency.toUpperCase()
   );
 }
 function assertHealthyQuote(mode: Mode, gas: number) {

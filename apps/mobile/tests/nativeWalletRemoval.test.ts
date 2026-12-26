@@ -323,6 +323,29 @@ test('aborting a held OS removal proof cannot issue a ticket or retire producers
   } finally { gate?.release(); await f.close(); }
 });
 
+test('failed Frame history cleanup blocks removal success and resumes on cold reopen', async () => {
+  const f = await fixture();
+  let reopened: KeyringRuntime | undefined, attempts = 0;
+  try {
+    f.ports.clearRemovedWalletHistory = async () => {
+      assert.equal(f.owner.getSnapshot().phase, 'disposed');
+      assert.equal(f.held, true);
+      assert.equal(f.removalCommits, 1);
+      if (++attempts === 1) throw Error('History unavailable');
+    };
+    const ticket = await f.authorize();
+    assert.equal(attempts, 0);
+    await assert.rejects(f.removal.confirm(ticket, current), { code: 'REOPEN_REQUIRED' });
+    assert.equal(f.removal.hasVerifiedRemoval(), false);
+    assert.equal(attempts, 1);
+    assert.deepEqual(f.removedCredentials, []);
+    reopened = await f.reopenRuntime();
+    assert.equal(attempts, 2);
+    assert.equal((await reopened.storage.readState()).presence, 'empty');
+    assert.deepEqual(f.removedCredentials, [f.initialPin]);
+  } finally { await reopened?.storage.close(); await f.close(); }
+});
+
 test('real SDK authorization issues an empty one-use ticket and only explicit confirmation removes records', async () => {
   const f = await fixture();
   try {
@@ -660,9 +683,12 @@ for (const when of ['before', 'after'] as const) {
     try {
       f.values.set(ACCOUNT_SELECTION_KEY, WATCH_HINT);
       const ticket = await f.authorize();
+      let historyCleared = false;
+      f.ports.clearRemovedWalletHistory = async () => { historyCleared = true; };
       f.loseRemovalAck(when);
       assert.equal(await f.removal.confirm(ticket, current), when === 'after' ? 'wallet-records-removed' : 'wallet-records-unchanged');
       assert.equal(f.removal.hasVerifiedRemoval(), when === 'after');
+      assert.equal(historyCleared, when === 'after');
       assert.equal(f.reopenedIdentity, INSTALLATION);
       assert.equal(f.opens, 2);
       assert.equal(f.removalCommits, 1);

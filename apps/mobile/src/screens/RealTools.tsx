@@ -14,7 +14,7 @@ export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, o
   navigation: ShellLeafNavigation; guardianRecovery?: WatchGuardianRecoveryTool; onGuardianClose?(): void;
   initialGuardianScope?: string | null; onGuardianOpened?(): void;
   connections?: NativeConnectionsView;
-  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string): void;
+  incomingPairing?: NativePairingEntry | null; onPairingHandled?(id: string, paired?: boolean): void;
   initialScan?: boolean; onScanStarted?(): void; onScanFinished?(): void;
 }) {
   const { t } = useNativeTranslation();
@@ -61,7 +61,7 @@ export function RealTools({ accountLabel, networkLabel, watchOnly, onAccounts, o
         navigation.beginNavigation();
         setPane({ kind: 'guardian', scope: guardianRecovery.scope, lifetime: new AbortController() });
       }} last={watchOnly} />}
-      {!watchOnly && <Row title={t('mobile.tools.sentry')} subtitle={onSentryKeys ? t('mobile.tools.sentryBody') : t('mobile.tools.sentryUnavailable')} icon="shield" onPress={onSentryKeys} last />}</Card>
+      {!watchOnly && <Row title={t('sentry.sectionTitle')} subtitle={onSentryKeys ? t('mobile.tools.sentryBody') : t('mobile.tools.sentryUnavailable')} icon="shield" onPress={onSentryKeys} last />}</Card>
     {watchOnly && <Notice title={t('mobile.tools.publicTitle')} body={t('mobile.tools.publicBody')} />}
     <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 22 }}>{t('mobile.tools.receiveHint')}</Text>
   </Screen></SafeAreaView>;

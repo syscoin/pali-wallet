@@ -139,7 +139,7 @@ for (const scenario of ['historical dates', 'duplicate page'] as const) {
         `${scenario}: open ordinary Activity with the expected current HTTP rows`,
         async () => {
           await wallet!.importSeedAndCreatePassword();
-          await wallet!.switchNetwork('Syscoin Testnet', 'UTXO');
+          await wallet!.restoreLegacyTestnet(fixture.userAddress);
           await wallet!.ensureOnHome();
           await page.locator('#activity-btn').click();
           await expect(row(initial[0].txid)).toBeVisible();

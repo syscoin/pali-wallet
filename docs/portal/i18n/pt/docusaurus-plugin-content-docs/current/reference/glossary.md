@@ -14,17 +14,9 @@ A interface padrão de provider JavaScript usada por carteiras Ethereum por meio
 
 Um padrão de descoberta multi-carteira que permite que dapps descubram providers sem depender apenas de `window.ethereum`.
 
-## Contas inteligentes
-
-As contas inteligentes usam ECDSA, SLH-DSA ou uma combinação de validadores instalados com um limiar de aprovação.
-
 ## PSBT
 
 Partially Signed Bitcoin Transaction. Um formato comum para coordenar assinatura de transações UTXO.
-
-## Serviço de sponsor
-
-Um serviço operado por instituição que pode fornecer sponsorship de gas, suporte de relay ou coautorização obrigatória para execução de smart account.
 
 ## SPT
 
@@ -38,6 +30,8 @@ Unspent Transaction Output. O modelo de conta usado por chains semelhantes ao Bi
 
 O padrão de navegador por trás das passkeys. Ele permite que usuários aprovem ações criptográficas por meio de authenticators de plataforma, chaves de hardware ou provedores de passkey sincronizada.
 
-## SLH-DSA
+## Transações Frame
 
-O assinador local usa **SLH-DSA-SHA2-128-24**, um perfil experimental de assinaturas limitadas proposto no rascunho inicial [NIST SP 800-230](https://csrc.nist.gov/pubs/sp/800/230/ipd). Ele não é um conjunto de parâmetros de uso geral aprovado no FIPS 205.
+Um Frame separa a autorização da conta, o pagamento de taxas e a execução. A Pali pode consultar recibos nas redes compatíveis. Esta versão não permite assinar Frames em redes públicas pelo botão Enviar, por dapps via provedor injetado ou pelo WalletConnect.
+
+[Frames e alertas de guardiões](../users/frames-and-guardians.md)

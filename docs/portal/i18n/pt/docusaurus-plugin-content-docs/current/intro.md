@@ -5,24 +5,20 @@ slug: /
 
 A Pali é uma carteira em extensão de navegador para pessoas e aplicações que precisam de acesso a blockchains baseadas em contas e baseadas em UTXO a partir de uma única camada de segurança.
 
-Para dapps EVM, a Pali expõe um provider `window.ethereum` compatível com MetaMask, com solicitações EIP-1193, descoberta EIP-6963, permissões de conta, troca de chain, assinatura, transações e chamadas em lote. Para aplicações Syscoin UTXO e no estilo Bitcoin, a Pali expõe `window.pali` com métodos de conta, xpub, endereço de troco, assinatura PSBT, transação e ativos.
-
-Os dapps podem solicitar a criação de uma conta inteligente com `wallet_prepareSmartAccount`.
-
-O que torna a Pali diferente é a combinação: uma única extensão para fluxos EVM e Syscoin UTXO, leituras rápidas com fallbacks de Multicall3 e RPC em lote, contas comuns e smart accounts modulares, padrões compatíveis com MetaMask para dapps, e um modelo de segurança autocustodial em que assinaturas, recuperação e política de conta são aplicadas por aprovações do usuário e módulos on-chain em vez de um servidor da Pali. Veja [O que é a Pali?](./start-here/what-is-pali.md) para o panorama completo.
+Conecte um site, troque de rede e consulte saldos ou recibos com `window.ethereum`.
 
 ## Escolha seu caminho
 
 - **Usuários** devem começar por [Primeiros passos](./users/getting-started.md).
 - **Desenvolvedores EVM** devem começar por [Descoberta de provider](./developers/provider-discovery.md) e [Visão geral da API EVM](./evm-api/overview.md).
 - **Desenvolvedores UTXO e Syscoin** devem começar por [Visão geral da API UTXO e Syscoin](./utxo-syscoin-api/overview.md).
-- [Contas inteligentes](./passkeys-institutions/overview.md)
+- [Frames e alertas de guardiões](./users/frames-and-guardians.md)
 
 ## Superfícies de provider
 
 | Provider | Família de chain | Uso principal |
 | --- | --- | --- |
-| `window.ethereum` | EVM | Integrações de dapps compatíveis com MetaMask, assinatura, transações, permissões e lotes EIP-5792. |
+| `window.ethereum` | EVM | Acesso a contas, permissões e seleção de rede |
 | `window.pali` | UTXO / Syscoin | Contas Syscoin UTXO, assinatura PSBT, fluxos de xpub/endereço de troco e auxiliares de ativos. |
 
 ## Modelo de segurança importante

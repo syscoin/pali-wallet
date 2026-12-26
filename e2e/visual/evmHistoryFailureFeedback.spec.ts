@@ -391,7 +391,7 @@ test('configured EVM history explains failed reads and retries the same account 
           })
           .click();
         await expect(page).toHaveURL(/#\/settings\/account\/new$/);
-        await page.locator('#create-btn').click();
+        await wallet!.createLegacyEvmAccount();
         await expect(page.getByRole('dialog')).toBeVisible();
         await page
           .getByRole('button', { name: en.buttons.ok, exact: true })

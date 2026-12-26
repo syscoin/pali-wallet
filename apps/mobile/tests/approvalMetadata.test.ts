@@ -96,6 +96,18 @@ test('metadata shares one canonical block and retains independent allowance and 
   assert.equal(transfer?.items[0]?.units, '9');
 });
 
+test('native approval review falls back to raw transaction details for noncanonical calldata', () => {
+  const abi = new Interface(['function approve(address,uint256)', 'function setApprovalForAll(address,bool)']);
+  const amount = abi.encodeFunctionData('approve', [owner, 0]);
+  const operator = abi.encodeFunctionData('setApprovalForAll', [owner, false]);
+  const verified = { standard: 'ERC-20' as const, token: {
+    contractAddress: contract, name: 'Example', symbol: 'TOK', decimals: 6,
+  } };
+  assert.equal(summarizeApproval(amount + '00', contract, verified), null);
+  assert.equal(summarizeApproval(operator.slice(0, -64) + '0'.repeat(63) + '2', contract), null);
+  assert.equal(summarizeApproval(amount, contract, verified)?.isRevocation, true);
+});
+
 test('malformed balance proof cannot certify an ERC20 approval', async () => {
   const f = fixture('ERC-20');
   f.alter((method, params, result) => method === 'eth_call' && String((params[0] as { data: string }).data).startsWith('0x70a08231') ? '0x' : result);

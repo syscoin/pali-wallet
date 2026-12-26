@@ -20,6 +20,7 @@ import { Provider } from 'react-redux';
 
 import { withBundledEvmChainSuggestions } from '../../shared/chainCatalogueData';
 import { coinGeckoNativeQuoteUrl } from '../../shared/nativeCoinQuotes';
+import { canReviewEvmDappRequest } from '../../shared/syscoinNetworkPolicy';
 import EvmAssetsController from 'scripts/Background/controllers/assets/evm';
 import MainController from 'scripts/Background/controllers/MainController';
 import { withUtxoRpcVerification } from 'scripts/Background/controllers/providers/utxoRpcVerification';
@@ -95,14 +96,20 @@ const source: INetwork = {
   currency: 'eth',
   url: 'https://active.api-selection.synthetic.invalid',
 };
-const gateway = withBundledEvmChainSuggestions().find(
-  (chain) => chain.chainId === 57570
+const zksys = withBundledEvmChainSuggestions().find(
+  (chain) => chain.chainId === 5757
+)!;
+const beta = withBundledEvmChainSuggestions().find(
+  (chain) => chain.chainId === 57057
 )!;
 const sameIdEvm = withBundledEvmChainSuggestions().find(
   (chain) => chain.chainId === 5700
 )!;
-const GATEWAY_API = 'https://explorer-gw.syscoin.org/api';
-const GATEWAY_ALTERNATE = 'https://alternate-gateway.synthetic.invalid';
+const sepolia = withBundledEvmChainSuggestions().find(
+  (chain) => chain.chainId === 11155111
+)!;
+const ZKSYS_API = 'https://explorer-zk.syscoin.org/api';
+const ZKSYS_ALTERNATE = 'https://alternate-zksys.synthetic.invalid';
 const SYS_PRICE_URL = coinGeckoNativeQuoteUrl('syscoin', 'usd');
 const chains = [
   {
@@ -113,16 +120,10 @@ const chains = [
     rpc: [{ url: 'https://rpc-alpha.api-selection.synthetic.invalid' }],
     explorers: [{ url: 'https://alpha.api-selection.synthetic.invalid' }],
   },
-  {
-    name: 'Selection Beta',
-    chain: INetworkType.Ethereum,
-    chainId: 31338,
-    nativeCurrency: { symbol: 'BETA' },
-    rpc: [{ url: 'https://rpc-beta.api-selection.synthetic.invalid' }],
-    explorers: [{ url: 'https://beta.api-selection.synthetic.invalid' }],
-  },
+  beta,
   sameIdEvm,
-  gateway,
+  zksys,
+  sepolia,
 ];
 const BLOCKBOOK = 'https://blockbook.api-selection.synthetic.invalid';
 const API_A =
@@ -237,8 +238,8 @@ beforeEach(async () => {
       } as unknown as Response;
     }
     const chain =
-      url === GATEWAY_ALTERNATE
-        ? gateway
+      url === ZKSYS_ALTERNATE
+        ? zksys
         : chains.find((item) => item.rpc[0].url === url);
     if (chain) {
       expect(options?.method).toBe('POST');
@@ -281,7 +282,8 @@ beforeEach(async () => {
     const allowed = [
       new URL(API_A),
       new URL(API_B),
-      new URL(GATEWAY_API),
+      new URL(ZKSYS_API),
+      new URL(beta.apiUrl!),
       new URL(sameIdEvm.apiUrl!),
     ].find(
       (item) => item.origin === api.origin && item.pathname === api.pathname
@@ -435,7 +437,7 @@ const enterApi = (value: string) =>
 const save = async (
   user: ReturnType<typeof userEvent.setup>,
   method = 'addCustomRpc',
-  chainId = 31338
+  chainId = 57057
 ) => {
   await act(async () =>
     user.click(screen.getByRole('button', { name: 'buttons.save' }))
@@ -513,13 +515,36 @@ it('associates the visible explorer API label with its input', async () => {
   expect(field).toHaveFocus();
 });
 
+it('saves optional Sepolia with ordinary Ethereum review only at its bundled RPC', async () => {
+  const user = open();
+  await choose(user, 4);
+  const { saved } = await save(user, 'addCustomRpc', sepolia.chainId);
+  expect(saved).toMatchObject({
+    chainId: 11155111,
+    default: false,
+    kind: INetworkType.Ethereum,
+    url: 'https://ethereum-sepolia-rpc.publicnode.com',
+  });
+  expect(saved.coingeckoId).toBeUndefined();
+  expect(
+    canReviewEvmDappRequest('eth_sendTransaction', saved, 'HDAccount')
+  ).toBe(true);
+  expect(
+    canReviewEvmDappRequest(
+      'eth_sendTransaction',
+      { ...saved, url: 'https://other.invalid' },
+      'HDAccount'
+    )
+  ).toBe(false);
+});
+
 it.each(['absent', 'different-native', 'rejected'] as const)(
-  'persists bundled Gateway metadata and prices SYS when optional discovery is %s',
+  'persists bundled zkSYS metadata and prices SYS when optional discovery is %s',
   async (outcome) => {
     if (outcome === 'different-native')
       wallet.evmAssetsController.detectCoinGeckoIds.mockResolvedValue({
         coingeckoId: 'wrong-native',
-        coingeckoPlatformId: 'gateway-platform',
+        coingeckoPlatformId: 'zksys-platform',
       });
     if (outcome === 'rejected')
       wallet.evmAssetsController.detectCoinGeckoIds.mockRejectedValue(
@@ -527,52 +552,52 @@ it.each(['absent', 'different-native', 'rejected'] as const)(
       );
     const user = open();
     await choose(user, 3);
-    expect(apiField()).toHaveValue(GATEWAY_API);
-    const result = await save(user, 'addCustomRpc', gateway.chainId);
+    expect(apiField()).toHaveValue(ZKSYS_API);
+    const result = await save(user, 'addCustomRpc', zksys.chainId);
     expect(result.saved).toMatchObject({
-      apiUrl: GATEWAY_API,
+      apiUrl: ZKSYS_API,
       coingeckoId: 'syscoin',
     });
     expect(wallet.evmAssetsController.detectCoinGeckoIds).toHaveBeenCalledWith(
-      gateway.chainId
+      zksys.chainId
     );
     await expect(
-      EvmAssetsController().getTokenPriceData(gateway.chainId, 'usd')
+      EvmAssetsController().getTokenPriceData(zksys.chainId, 'usd')
     ).resolves.toMatchObject({ available: true, price: 0.25 });
     expect(reads).toContainEqual({
       url: SYS_PRICE_URL,
       method: 'native-sys-price',
     });
     if (outcome === 'different-native')
-      expect(result.saved.coingeckoPlatformId).toBe('gateway-platform');
+      expect(result.saved.coingeckoPlatformId).toBe('zksys-platform');
     else expect(result.saved).not.toHaveProperty('coingeckoPlatformId');
   }
 );
 
 it.each(['', API_B])(
-  'preserves a deliberate Gateway API edit including clearing: %s',
+  'preserves a deliberate zkSYS API edit including clearing: %s',
   async (apiUrl) => {
     const user = open();
     await choose(user, 3);
-    expect(apiField()).toHaveValue(GATEWAY_API);
+    expect(apiField()).toHaveValue(ZKSYS_API);
     enterApi(apiUrl);
     await choose(user, 3);
     expect(apiField()).toHaveValue(apiUrl);
-    const result = await save(user, 'addCustomRpc', gateway.chainId);
+    const result = await save(user, 'addCustomRpc', zksys.chainId);
     expect(result.saved).toMatchObject({ apiUrl, coingeckoId: 'syscoin' });
   }
 );
 
-it('initializes Gateway API when its chain ID was manually entered before selection', async () => {
+it('initializes zkSYS API when its chain ID was manually entered before selection', async () => {
   const user = open();
   fireEvent.change(screen.getByPlaceholderText('settings.chainIdCustomEvm'), {
-    target: { value: String(gateway.chainId) },
+    target: { value: String(zksys.chainId) },
   });
   await choose(user, 3);
-  expect(apiField()).toHaveValue(GATEWAY_API);
+  expect(apiField()).toHaveValue(ZKSYS_API);
 });
 
-it('retains an explicit API clearing when returning to the draft and reselecting Gateway', async () => {
+it('retains an explicit API clearing when returning to the draft and reselecting zkSYS', async () => {
   let user = open();
   await choose(user, 3);
   enterApi('');
@@ -582,41 +607,49 @@ it('retains an explicit API clearing when returning to the draft and reselecting
   expect(apiField()).toHaveValue('');
 });
 
-it('clears an automatic Gateway API on RPC change after returning to the draft', async () => {
+it('clears an automatic zkSYS API on RPC change after returning to the draft', async () => {
   const user = open();
   await choose(user, 3);
   cleanup();
   open();
-  expect(apiField()).toHaveValue(GATEWAY_API);
+  expect(apiField()).toHaveValue(ZKSYS_API);
   fireEvent.change(screen.getByPlaceholderText('settings.rpcUrlPlaceholder'), {
-    target: { value: GATEWAY_ALTERNATE },
+    target: { value: ZKSYS_ALTERNATE },
   });
   expect(apiField()).toHaveValue('');
 });
 
-it('does not transfer bundled Gateway metadata to a manually replaced RPC', async () => {
+it('does not transfer bundled zkSYS metadata to a manually replaced RPC', async () => {
   const user = open();
   await choose(user, 3);
   fireEvent.change(screen.getByPlaceholderText('settings.rpcUrlPlaceholder'), {
-    target: { value: GATEWAY_ALTERNATE },
+    target: { value: ZKSYS_ALTERNATE },
   });
   expect(apiField()).toHaveValue('');
-  const result = await save(user, 'addCustomRpc', gateway.chainId);
-  expect(result.saved).toMatchObject({ url: GATEWAY_ALTERNATE, apiUrl: '' });
-  expect(result.saved).not.toHaveProperty('coingeckoId');
-  expect(result.saved).not.toHaveProperty('coingeckoPlatformId');
+  await act(async () =>
+    user.click(screen.getByRole('button', { name: 'buttons.save' }))
+  );
+  expect(mockAlert.success).not.toHaveBeenCalledWith(
+    'settings.rpcSuccessfullyAdded'
+  );
+  expect(
+    store.getState().vaultGlobal.networks.ethereum[zksys.chainId]
+  ).toBeUndefined();
+  expect(
+    (await loadState()).vaultGlobal.networks.ethereum[zksys.chainId]
+  ).toBeUndefined();
 });
 
-it('does not transfer bundled Gateway metadata to a different selected chain', async () => {
+it('does not transfer bundled zkSYS metadata to a different selected chain', async () => {
   const user = open();
   await choose(user, 3);
   await choose(user, 1);
   const result = await save(user);
   expect(result.saved).toMatchObject({
-    apiUrl: '',
-    chainId: chains[1].chainId,
+    apiUrl: beta.apiUrl,
+    chainId: beta.chainId,
   });
-  expect(result.saved).not.toHaveProperty('coingeckoId');
+  expect(result.saved.url).toBe(beta.rpc[0].url);
 });
 
 it('does not inherit Alpha API when the ordinary catalogue selection changes to Beta', async () => {
@@ -624,7 +657,7 @@ it('does not inherit Alpha API when the ordinary catalogue selection changes to 
   await choose(user, 0);
   enterApi(API_A);
   await choose(user, 1);
-  expect(apiField()).toHaveValue('');
+  expect(apiField()).toHaveValue(beta.apiUrl);
 });
 
 it('does not durably associate Beta with the inherited Alpha explorer API', async () => {
@@ -633,11 +666,11 @@ it('does not durably associate Beta with the inherited Alpha explorer API', asyn
   enterApi(API_A);
   await choose(user, 1);
   const result = await save(user);
-  expect(result.saved?.apiUrl).toBe('');
+  expect(result.saved?.apiUrl).toBe(beta.apiUrl);
   expect(result.live).toMatchObject({
-    chainId: 31338,
+    chainId: 57057,
     url: chains[1].rpc[0].url,
-    apiUrl: '',
+    apiUrl: beta.apiUrl,
   });
   expect(result.saved).toEqual(result.live);
 });
@@ -645,8 +678,9 @@ it('does not durably associate Beta with the inherited Alpha explorer API', asyn
 it('keeps a fresh Beta catalogue selection valid with no optional API', async () => {
   const user = open();
   await choose(user, 1);
+  enterApi('');
   const result = await save(user);
-  expect(result.live).toMatchObject({ chainId: 31338, apiUrl: '' });
+  expect(result.live).toMatchObject({ chainId: 57057, apiUrl: '' });
   expect(result.saved).toEqual(result.live);
 });
 
@@ -657,7 +691,7 @@ it('preserves an API explicitly supplied after choosing Beta', async () => {
   await choose(user, 1);
   enterApi(API_B);
   const result = await save(user);
-  expect(result.live).toMatchObject({ chainId: 31338, apiUrl: API_B });
+  expect(result.live).toMatchObject({ chainId: 57057, apiUrl: API_B });
   expect(result.saved).toEqual(result.live);
 });
 
@@ -712,7 +746,7 @@ it('preserves an unchanged existing editor API through actual durable save', asy
     ...mockLocation.state,
     isEditing: true,
     isDefault: false,
-    selected: { kind: INetworkType.Ethereum, chainId: 31338 },
+    selected: { kind: INetworkType.Ethereum, chainId: 57057 },
   };
   const user = open();
   expect(apiField()).toHaveValue(API_B);
@@ -744,7 +778,7 @@ it('does not let a held Alpha endpoint response overwrite a later Beta selection
     chains[1].rpc[0].url
   );
   expect(screen.getByPlaceholderText('settings.chainIdCustomEvm')).toHaveValue(
-    '31338'
+    '57057'
   );
   expect(
     mockAlert.success.mock.calls.filter(([message]) =>
@@ -858,15 +892,15 @@ it('refuses missing or changed backend identity before saving UTXO settings', as
       ...preview,
       utxoBackendChain: undefined,
     })
-  ).rejects.toThrow('Verify the UTXO network before saving');
+  ).rejects.toThrow('unavailable for wallet activity');
   expect(reads).toEqual([]);
   await expect(
     wallet.addCustomRpc({
       ...preview,
       utxoBackendChain: 'main',
     })
-  ).rejects.toThrow('UTXO registration does not match');
-  expect(reads.map(({ method }) => method)).toEqual(['blockbook-info']);
+  ).rejects.toThrow('unavailable for wallet activity');
+  expect(reads).toEqual([]);
   expect(
     (await loadState()).vaultGlobal.networks.syscoin[5700]
   ).toBeUndefined();

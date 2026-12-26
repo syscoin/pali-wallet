@@ -13,6 +13,7 @@ import React from 'react';
 import { Provider, useSelector } from 'react-redux';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
+import { createExtensionEvmNetworks } from '../../shared/evmNetworks';
 import { AppLayout } from 'components/Layout/AppLayout';
 import { ChainErrorPage } from 'pages/Chain/ChainErrorPage';
 import { getController } from 'scripts/Background';
@@ -22,6 +23,7 @@ import { restoreVaultSnapshot } from 'state/vault';
 import {
   setActiveSlip44,
   setNetwork,
+  setNetworks,
   startSwitchNetwork,
   switchNetworkSuccess,
 } from 'state/vaultGlobal';
@@ -132,19 +134,19 @@ jest.mock('components/Tooltip', () => ({
 }));
 
 const A = {
-  chainId: 31337,
+  chainId: 5700,
   kind: INetworkType.Ethereum,
   slip44: 60,
   label: 'Synthetic A',
-  url: 'https://a.synthetic.invalid',
+  url: createExtensionEvmNetworks()[5700].url,
   currency: 'eth',
 };
 const B = {
-  chainId: 31338,
+  chainId: 57,
   kind: INetworkType.Ethereum,
   slip44: 60,
   label: 'Synthetic B',
-  url: 'https://b.synthetic.invalid',
+  url: createExtensionEvmNetworks()[57].url,
   currency: 'eth',
 };
 const mockError = jest.fn(),
@@ -227,8 +229,9 @@ beforeEach(() => {
     } as any)
   );
   store.dispatch(setActiveSlip44(60));
-  store.dispatch(setNetwork({ network: A }));
-  store.dispatch(setNetwork({ network: B }));
+  store.dispatch(
+    setNetworks({ ethereum: { [A.chainId]: A, [B.chainId]: B }, syscoin: {} })
+  );
   store.dispatch(switchNetworkSuccess());
   holdTransport = true;
   events = [];
@@ -350,7 +353,7 @@ it('accepts its own requested-target transition when the initial active network 
 });
 
 it('uses the edited registered RPC and accepts that legitimate activation', async () => {
-  const edited = { ...A, url: 'https://edited-a.synthetic.invalid' };
+  const edited = { ...A, url: A.url + '/' };
   store.dispatch(setNetwork({ network: edited, isEdit: true }));
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'buttons.retryConnect' }));
@@ -367,7 +370,11 @@ it('uses the edited registered RPC and accepts that legitimate activation', asyn
 });
 
 it('still retries an unregistered target during reconnect', async () => {
-  const reconnect = { ...B, chainId: 66101 };
+  const reconnect = {
+    ...B,
+    chainId: 5757,
+    url: createExtensionEvmNetworks()[5757].url,
+  };
   store.dispatch(startSwitchNetwork(reconnect));
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'buttons.retryConnect' }));

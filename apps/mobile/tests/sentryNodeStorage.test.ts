@@ -209,6 +209,27 @@ test('CAS refuses forged, consumed and conflicting node-domain snapshots', async
   }
 });
 
+test('pending replacement collateral stays bound to its sentry after reopening the wallet', async () => {
+  const f = await fixture();
+  try {
+    const { port, empty } = await f.bind();
+    const active = linked(empty);
+    const replacement = {
+      txid: 'ef'.repeat(32),
+      vout: 1,
+      pendingRegistration: true as const,
+      rolloverFor: active.linkedNodes[0]!.proTxHash,
+    };
+    const next = { ...active, collateral: [...active.collateral, replacement] };
+    await port.compareAndSet(undefined, next, current);
+    await f.reopen();
+    const reopened = await f.bind();
+    assert.deepEqual(await reopened.port.read(), next);
+  } finally {
+    await f.close();
+  }
+});
+
 test('owner retirement after held SQL rolls back the whole node+collateral commit', async () => {
   let held = false,
     enter!: () => void,
@@ -299,6 +320,9 @@ test('native domain refuses malformed/oversized records and never treats null co
         ],
       },
       { ...good, collateral: [{ ...good.collateral[0], unknown: true }] },
+      { ...good, collateral: [{ ...good.collateral[0], rolloverFor: 'ac'.repeat(32) }] },
+      { ...good, collateral: [{ txid: 'ac'.repeat(32), vout: 0, pendingRegistration: true, rolloverFor: 'invalid' }] },
+      { ...good, collateral: [{ txid: 'ac'.repeat(32), vout: 0, pendingRegistration: true, rolloverFor: ['cd'.repeat(32)] }] },
       { ...good, linkedNodes: Array(1001).fill(good.linkedNodes[0]) },
     ]) {
       await assert.rejects(
@@ -661,6 +685,45 @@ test('Forget Wallet keeps node+collateral records when its owner retires during 
     assert.equal(f.raw(), original);
   } finally {
     release?.();
+    await f.close();
+  }
+});
+
+test('an unanswered withdrawal survives a SQLite reopen without disclosing its bytes in a node listing', async () => {
+  const f = await fixture();
+  try {
+    for (const network of ['mainnet','testnet'] as const) {
+      const open = async () => {
+        const { port, empty, scope, rootPublicIdentity } = await f.bind(network);
+        return {
+          port,
+          empty,
+          ...createNativeSentryCollateral({
+            storage: port,
+            rootPublicIdentity,
+            scope,
+            coordinator: createSentryCollateralCoordinator(),
+            assertCurrent: current,
+          })
+        };
+      };
+      const { port, empty, registry, scope } = await open();
+      const original = linked(empty);
+      const point = original.collateral[0]!;
+      await port.compareAndSet(undefined, original, current);
+      const saved = 'aa'.repeat(6050);
+      const admission = await registry.captureSentryCollateralAdmission(scope);
+      await registry.submitColdWithdrawal(scope,point,admission,undefined,saved,current,async () => {
+        assert.equal((await port.read())!.collateral[0]!.signedWithdrawal,saved);
+      });
+      await f.reopen();
+      const restored = await open();
+      assert.equal(await restored.registry.readColdWithdrawal(restored.scope,point),saved);
+      assert.deepEqual(await restored.registry.getSentryCollateralReservations(restored.scope),[point]);
+      await restored.registry.finishColdWithdrawal(restored.scope,point,saved,current);
+      assert.deepEqual(await restored.port.read(),original);
+    }
+  } finally {
     await f.close();
   }
 });

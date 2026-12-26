@@ -161,7 +161,7 @@ test('missing or oversized input retains only bounded failure metadata', () => {
 
 test('native workflow preserves maps from the same actual iOS and Android build outputs', () => {
   const workflow = require('js-yaml').load(fs.readFileSync(require.resolve('../../../.github/workflows/mobile-native-qualification.yml'), 'utf8'));
-  const ios = workflow.jobs.ios.steps.find((step) => step.name === 'Build real iOS simulator binary');
+  const ios = workflow.jobs['ios-build'].steps.find((step) => step.name === 'Build real iOS simulator binary');
   const android = workflow.jobs.android.steps.find((step) => step.name === 'Build real Android binary');
   assert.equal(ios.env.SOURCEMAP_FILE, '${{ runner.temp }}/pali-native-ios/ios-main.jsbundle.map');
   assert(ios.run.includes('PaliQualification.app/main.jsbundle'));

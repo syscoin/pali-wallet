@@ -38,8 +38,9 @@ type Props = Readonly<{ onClose(): void; allowGasLimit?: boolean }> &
       }>
     | Readonly<{
         mode: 'utxo';
+        requestedFeeRate?: boolean;
         choice: UtxoFeeChoice;
-        load(signal: AbortSignal): Promise<string>;
+        load(signal: AbortSignal): Promise<number>;
         onApply(choice: UtxoFeeChoice): void;
       }>
   );
@@ -71,14 +72,14 @@ export function NetworkFeeSheet(props: Props) {
     initial?.type === 2 ? formatBaseUnits(initial.maxPriorityFeePerGas, 9) : ''
   );
   const [gas, setGas] = useState(initial?.gasLimit ?? '');
-  const [rates, setRates] = useState<EvmFeeRates | string | null>(null);
+  const [rates, setRates] = useState<EvmFeeRates | number | null>(null);
   const [loaded, setLoaded] = useState(false),
     [error, setError] = useState<'load' | 'input' | null>(null);
   useEffect(() => {
     active.current = true;
     let current = true;
     const request = new AbortController();
-    const load = async (): Promise<EvmFeeRates | string> =>
+    const load = async (): Promise<EvmFeeRates | number> =>
       props.load(request.signal);
     void load()
       .then((value) => {
@@ -86,14 +87,14 @@ export function NetworkFeeSheet(props: Props) {
         setRates(value);
         if (customFieldsPristine.current) {
           setPrice(
-            typeof value === 'string'
-              ? value
+            typeof value === 'number'
+              ? String(utxoFeeRateUnits(value))
               : formatBaseUnits(
                   value.type === 0 ? value.gasPrice : value.maxFeePerGas,
                   9
                 )
           );
-          if (typeof value !== 'string' && value.type === 2)
+          if (typeof value !== 'number' && value.type === 2)
             setTip(formatBaseUnits(value.maxPriorityFeePerGas, 9));
         }
       })
@@ -112,17 +113,14 @@ export function NetworkFeeSheet(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const custom = kind === 'custom';
+  const requestedRate = props.mode === 'utxo' && props.requestedFeeRate;
   const evm = typeof rates === 'object' ? rates : null;
   const priceLabel = (priority: FeePriority) => {
     if (!rates) return '—';
     try {
-      if (typeof rates === 'string') {
-        const selected = chooseUtxoFeeRate(Number(rates) / 1e8, {
-          kind: priority,
-        });
-        return `${
-          selected === undefined ? rates : utxoFeeRateUnits(selected)
-        } sat/vB`;
+      if (typeof rates === 'number') {
+        const selected = chooseUtxoFeeRate(rates, { kind: priority });
+        return `${utxoFeeRateUnits(selected ?? rates)} sat/vB`;
       }
       const selected = chooseEvmFees(rates, { kind: priority });
       return `${formatBaseUnits(
@@ -208,7 +206,7 @@ export function NetworkFeeSheet(props: Props) {
             <View style={s.heading}>
               <Icon name="settings" color={colors.blue} />
               <Text accessibilityRole="header" style={s.title}>
-                {t('send.networkFee')}
+                {t(requestedRate ? 'send.requestedFeeRate' : 'send.networkFee')}
               </Text>
               <IconButton
                 icon="close"
@@ -263,7 +261,9 @@ export function NetworkFeeSheet(props: Props) {
               {custom && (
                 <>
                   {field(
-                    props.mode === 'utxo'
+                    requestedRate
+                      ? `${t('send.requestedFeeRate')} (sat/vB)`
+                      : props.mode === 'utxo'
                       ? t('mobile.feeChoice.satPerVbyte')
                       : evm?.type === 0
                       ? t('mobile.feeChoice.gasPrice')

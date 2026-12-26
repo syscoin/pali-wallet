@@ -109,7 +109,11 @@ module.exports = merge(common, {
     }),
 
     new ZipPlugin({
-      filename: `pali-wallet-${environment}-${targetBrowser}-${version}`,
+      filename: `pali-wallet-${
+        process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1'
+          ? 'regtest'
+          : environment
+      }-${targetBrowser}-${version}`,
       path: path.join(__dirname, '../../build'),
       extension: `${
         targetBrowser === 'opera'

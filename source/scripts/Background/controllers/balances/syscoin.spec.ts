@@ -5,6 +5,8 @@ jest.mock('../utils/fetchBackendAccountWrapper', () => ({
     fetchBackendAccountCachedMock(...args),
 }));
 
+import { SENTRY_NETWORKS } from '../../../../shared/sentryNetworks';
+import { createCompactDiscovery } from '../../../../wallet/utxoCompactDiscovery';
 import { parseUnits } from 'utils/ethersV6Compat';
 
 import SyscoinBalanceController from './syscoin';
@@ -17,6 +19,71 @@ describe('native Syscoin available balance', () => {
 
   beforeEach(() => {
     fetchBackendAccountCachedMock.mockReset();
+  });
+
+  it('shares the first HD history page and still reads windows skipped by discovery', async () => {
+    const { genesisHash } = SENTRY_NETWORKS.testnet;
+    const xpub = `p2mrw1:${genesisHash}:0:0:${'1'.repeat(64)}:${'2'.repeat(
+      64
+    )}`;
+    const next = `p2mrw1:${genesisHash}:1:1:${'3'.repeat(64)}:${'4'.repeat(
+      64
+    )}`;
+    const hd = {
+      ...account,
+      xpub,
+      paymentWatchPages: [next],
+      paymentKeyDerivation: 'slip27-shrincs-v1',
+      paymentProfile: 'p2mr-hd-v1',
+    };
+    const check = jest.fn();
+    const empty = {
+      txs: 0,
+      unconfirmedTxs: 0,
+      balance: '0',
+      unconfirmedBalance: '0',
+    };
+    const history = jest.fn(async () => ({ ...empty, address: xpub }));
+    const compact = createCompactDiscovery(
+      genesisHash,
+      'tsys',
+      () => [xpub],
+      history,
+      check,
+      async () => ({ height: 2, hash: '2'.repeat(64) }),
+      'balance-window'
+    );
+    for (const balance of ['100', '200']) {
+      fetchBackendAccountCachedMock.mockImplementation(
+        async (_url, address) => ({ ...empty, address, txs: 1, balance })
+      );
+      const result = await SyscoinBalanceController().getSysBalanceForAccount(
+        hd,
+        networkUrl,
+        {
+          assertCurrent: check,
+          signal: new AbortController().signal,
+          utxoPaymentNetwork: 'testnet',
+          readCompactBalance: async (visit) => {
+            await compact.discoverCompactOutputs(
+              async () => undefined,
+              check,
+              visit
+            );
+            return compact.successorBalance();
+          },
+        }
+      );
+      expect(result).toBe(balance === '100' ? '0.000001' : '0.000002');
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(
+        fetchBackendAccountCachedMock.mock.calls.map(
+          ([, descriptor]) => descriptor
+        )
+      ).toEqual([next]);
+      history.mockClear();
+      fetchBackendAccountCachedMock.mockClear();
+    }
   });
 
   it.each([

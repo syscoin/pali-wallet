@@ -12,35 +12,42 @@ The Syscoin test dapp is hosted at:
 https://syscoin-test-dapp.vercel.app/
 ```
 
-It includes Pali smart-account flows, `wallet_prepareSmartAccount`, `wallet_sendCalls`, ERC-20 allowance batch generation, and common wallet requests.
-
 ## Local test dapp
 
-If you need to test unpublished changes:
+Use Yarn 1.22.22 with the Node.js version in each repository’s `.nvmrc`. These examples use nvm. The test dapp needs `yarn setup` to run its required install scripts.
 
 ```bash
 git clone https://github.com/syscoin/test-dapp.git
 cd test-dapp
-yarn install
+nvm use
+yarn setup
 yarn start
 ```
 
+Leave the server running and open `http://localhost:9011`.
+
 ## Local Pali extension
+
+In a separate terminal, run the following commands.
 
 ```bash
 git clone https://github.com/syscoin/pali-wallet.git
-cd pali_wallet
-yarn install
+cd pali-wallet
+nvm use
+yarn install --frozen-lockfile
 yarn dev:chrome
 ```
 
 Then load `build/chrome` through the browser extension developer page.
 
-## Smart-account testing checklist
+## EVM requests
 
-1. Connect Pali through the default provider selector.
-2. Create a smart account with `wallet_prepareSmartAccount` and wait for Pali to confirm deployment and validator setup.
-3. Fund the smart account or gas payer if required by your test.
-4. Build an ERC-20 approve plus `transferFrom` batch.
-5. Send the batch with `wallet_sendCalls`.
-6. Confirm the wallet shows decoded calldata and one smart-account authorization for the smart-account batch.
+Use an ordinary account on Ethereum (1) or NEVM (57 or 5700). To send from Ethereum Sepolia (11155111), add the bundled testnet first.
+
+Ordinary ECDSA accounts cannot send through dapps on either zkSYS network. Frame signing for sites is not publicly enabled. On 5757, configured sites can request standard signatures and transfers from eligible Frame accounts. On 57057 there is no site signer.
+
+Use `eth_sendTransaction` for one transaction, `personal_sign` for a message and `eth_signTypedData_v4` for typed data. A token approval and the bridge transfer each need your confirmation.
+
+In mobile tests, the NEVM (5700) receiver permission only lets you review and confirm the receiving address. It cannot spend funds or switch the selected source. Without that permission, enter and check the separate receiving address manually.
+
+[Frames and guardian alerts](../users/frames-and-guardians.md)

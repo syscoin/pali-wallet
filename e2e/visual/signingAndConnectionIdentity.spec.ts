@@ -8,7 +8,7 @@ import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
-import { PaliWallet } from '../harness/pali';
+import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import {
   approve,
   popupFor,
@@ -278,40 +278,30 @@ test('network typeahead preserves spaces in group-prefixed custom names', async 
   test.setTimeout(120000);
   await withWallet('qa120-network-typeahead', async (wallet, origin) => {
     const page = wallet.page;
-    // Configure only this disposable profile through the real controller. The
-    // custom network is not selected; keyboard navigation is the behavior under
-    // test, not RPC validation or network switching.
-    await page.evaluate(
-      (url) =>
-        new Promise<void>((resolve, reject) => {
-          chrome.runtime.sendMessage(
-            {
-              type: 'CONTROLLER_ACTION',
-              data: {
-                methods: ['wallet', 'addCustomRpc'],
-                params: [
-                  {
-                    kind: 'ethereum',
-                    chainId: 31337,
-                    slip44: 60,
-                    currency: 'TST',
-                    label: 'EVM Custom',
-                    url,
-                  },
-                ],
-              },
-            },
-            (response) => {
-              if (chrome.runtime.lastError || response?.error)
-                reject(new Error('Synthetic custom-network setup failed'));
-              else resolve();
-            }
-          );
-        }),
-      origin
-    );
+    await wallet.switchNetwork('Syscoin Testnet', 'UTXO');
+    await wallet.removeInactiveNetwork('Syscoin NEVM Testnet');
+    const trigger = page
+      .getByRole('button')
+      .filter({ hasText: /UTXO|EVM/ })
+      .first();
+    await trigger.click();
+    await page
+      .getByRole('menuitem', { name: en.networkMenu.customRpc, exact: true })
+      .click();
+    await page
+      .getByRole('combobox', { name: en.settings.label, exact: true })
+      .fill('EVM Custom');
+    await page.locator('#rpc_symbol').fill('TSYS');
+    await page.locator('#rpc_chainId').fill('5700');
+    await page.locator('#rpc_explorer').fill(`${origin}/explorer-5700`);
+    await page.locator('#rpc_url').fill(REGISTERED_RPC[5700]);
+    await page.locator('#rpc_url').press('Tab');
+    await page
+      .getByRole('button', { name: en.buttons.save, exact: true })
+      .click();
+    await expect(page).toHaveURL(/#\/home$/);
+    await wallet.ensureOnHome();
     await page.setViewportSize({ width: 320, height: 360 });
-    const trigger = page.locator('button[aria-haspopup="menu"]').first();
     await trigger.click();
     const menu = page.getByRole('menu');
     const group = menu.getByRole('menuitem', {
@@ -321,6 +311,9 @@ test('network typeahead preserves spaces in group-prefixed custom names', async 
     if ((await group.getAttribute('aria-expanded')) !== 'true')
       await group.click();
     await expect(group).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      menu.getByRole('menuitem', { name: 'Rollux', exact: true })
+    ).toHaveCount(0);
     const target = menu.getByRole('menuitem', {
       name: 'EVM Custom',
       exact: true,

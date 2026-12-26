@@ -1,4 +1,4 @@
-import { INetwork, INetworkType } from 'types/network';
+import { INetwork, INetworkType } from '../types/network';
 
 export const NETWORK_SWITCH_REVIEW_CHANGED =
   'PALI_NETWORK_SWITCH_REVIEW_CHANGED';

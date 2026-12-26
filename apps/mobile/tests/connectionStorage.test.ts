@@ -478,6 +478,53 @@ test('the connection-only capacity retains a full admitted request in the SDK du
   }
 });
 
+test('SDK write snapshots cannot change while waiting for native storage', { timeout: 5000 }, async () => {
+  const f = await fixture(), writing = latch();
+  try {
+    const repository = await openNativeConnectionRepository({
+      storage: f.storage.keyringStorage, walletBindingId: WALLET, assertOwner: current,
+    });
+    f.setBefore(async (kind, sql) => {
+      if (kind === 'run' && sql.includes('keyring_records')) { writing.enter(); await writing.gate; }
+    });
+    const first = repository.transport.setItem('occupied', true);
+    await writing.reached;
+    const row = { result: 'original' };
+    const second = repository.transport.setItem('queued', row);
+    row.result = 'later';
+    writing.release();
+    await Promise.all([first, second]);
+    assert.deepEqual(await repository.transport.getItem('queued'), { result: 'original' });
+    await repository.dispose();
+  } finally { writing.release(); await f.close(); }
+});
+
+test('outstanding SDK writes share the record byte limit while SQLite is busy', { timeout: 15_000 }, async () => {
+  const f = await fixture(), writing = latch();
+  const repository = await openNativeConnectionRepository({
+    storage: f.storage.keyringStorage, walletBindingId: WALLET, assertOwner: current,
+  });
+  const writes: Promise<unknown>[] = [];
+  try {
+    f.setBefore(async (kind, sql) => {
+      if (kind === 'run' && sql.includes('keyring_records')) { writing.enter(); await writing.gate; }
+    });
+    const value = 'x'.repeat(CONNECTION_RECORD_LIMITS.valueBytes / 2);
+    writes.push(repository.transport.setItem('history', value).catch(() => undefined));
+    await writing.reached;
+    let refused = false;
+    writes.push(repository.transport.setItem('history', value).catch(() => { refused = true; }));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert(refused);
+    assert.throws(() => repository.assertHealthy(), { code: 'CONNECTION_STORAGE_UNAVAILABLE' });
+  } finally {
+    writing.release();
+    await Promise.all(writes);
+    await repository.dispose();
+    await f.close();
+  }
+});
+
 test('the shared Bitcoin default chain zero retains its UTXO permission across reopen', async () => {
   const f = await fixture();
   try {

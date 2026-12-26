@@ -25,6 +25,9 @@ jest.mock('react-redux', () => ({
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+jest.mock('hooks/useP2MRPublication', () => ({
+  useP2MRAccountListPublication: () => ({ canShow: () => true }),
+}));
 jest.mock('hooks/useController', () => ({
   useController: () => ({ controllerEmitter: mockEmitter }),
 }));

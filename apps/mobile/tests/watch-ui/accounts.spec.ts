@@ -43,7 +43,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('Receive keeps the full address and its copy icon inside a narrow screen', async ({ page, context }) => {
+test('Legacy Ethereum Receive keeps the full address and copy icon inside a narrow screen', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
@@ -128,6 +128,8 @@ for (const change of ['select', 'create', 'shared-select', 'stale-create'] as co
       await page.getByRole('button', { name: 'Add account', exact: true }).click();
       await page.getByRole('button', { name: 'Create account', exact: true }).click();
       await page.getByRole('textbox', { name: 'Account name', exact: true }).fill('Savings');
+      await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeDisabled();
+      await page.getByRole('radio', { name: /Legacy ECDSA/ }).click();
       await page.getByRole('button', { name: 'Create account', exact: true }).click();
       await authenticateNativeOperation(page);
     }
@@ -171,6 +173,8 @@ test('backup-required public entry consumes the hint before backup completion an
   await page.getByRole('button', { name: 'Add account', exact: true }).click();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await page.getByRole('textbox', { name: 'Account name', exact: true }).fill('Savings');
+  await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeDisabled();
+  await page.getByRole('radio', { name: /Legacy ECDSA/ }).click();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await authenticateNativeOperation(page);
   await expect(page.getByRole('button', { name: 'Select Savings', exact: true })).toContainText('Selected');

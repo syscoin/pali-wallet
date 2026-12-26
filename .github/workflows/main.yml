@@ -12,9 +12,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install --frozen-lockfile
+      - name: Verify SHRINCS WASM vectors and isolated native signing bundle
+        run: |
+          node scripts/shrincs-dev/build-fresh-native.cjs --check
+          node scripts/shrincs-dev/check.mjs scripts/shrincs-dev/private-signer.wasm
+          node --test scripts/shrincs-dev/frame-opening-cache.test.mjs scripts/shrincs-dev/evm-frames-launch-policy.test.mjs
       - run: yarn type-check
       - run: yarn test-all
       - name: Validate CI helper admission
@@ -31,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
       - run: yarn install --frozen-lockfile
       - name: Install pinned local EVM toolchain
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
@@ -43,7 +48,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: 47aab836f81e74a2ddb019b523b026da2882c07c
+          ref: 793b0441872f6bc4f5b86679d69ca57df042516a
           path: .recovery-backend-fixture
           persist-credentials: false
       - name: Install backend fixture dependencies
@@ -79,7 +84,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install
       - name: Resolve Playwright browser version
@@ -135,6 +140,12 @@ jobs:
         run: yarn build:chrome
       - name: Verify installed Chromium sandbox helper
         run: bash .github/scripts/configure-chromium-sandbox.sh
+      - name: Resume restored SYS Send Max after a Chromium restart
+        if: matrix.shard == 1
+        run: node --test scripts/shrincs-dev/chrome-compact-recovery.test.mjs
+      - name: Verify fresh and restored native frame custody
+        if: matrix.shard == 1
+        run: node --import ./apps/mobile/scripts/register-shared-test-dependencies.mjs apps/mobile/tests/privateFreshHost.live.ts
       - name: Verify wallet HTTP identity on the wire
         if: matrix.shard == 1
         env:
@@ -147,8 +158,8 @@ jobs:
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
           unzip -q "build/pali-wallet-production-chrome-${PACKAGE_VERSION}.zip" -d "$PACKAGE_DIR"
           node scripts/check-bundle-size.js "$PACKAGE_DIR"
-      - name: Require smart-account hydration browser regression discovery
-        run: yarn e2e:visual --list smartAccountHydration.spec.ts
+      - name: Require account change signing regression discovery
+        run: yarn e2e:visual --list accountSigningSelection.spec.ts
       - name: Run visual baselines
         env:
           PALI_E2E_RUN_ID: pr-visual-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
@@ -197,7 +208,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install --frozen-lockfile
       - name: Resolve Playwright browser version
@@ -249,7 +260,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: syscoin/sysnode-backend
-          ref: 4312e660cfa9a06a03a398cecf40a87c904bb095
+          ref: 48d83de0aada29870b15bfda862c34f9271ece4f
           path: .sentry-backend-fixture
           persist-credentials: false
       - name: Install Sentry adapter fixture dependencies
@@ -331,7 +342,7 @@ jobs:
           PALI_LEGACY_EXTENSION_SHA256: d2330273ec05a73f655e870c442b3be587e74fd5600d0028ed32df879e925253
           PALI_CURRENT_EXTENSION_ZIP: ${{ steps.upgrade_artifacts.outputs.current_zip }}
           PALI_CURRENT_EXTENSION_SHA256: ${{ steps.upgrade_artifacts.outputs.current_sha256 }}
-        run: yarn e2e:harness test-dapp-conformance.journey.spec.ts provider-edge-cases.journey.spec.ts expanded-dapp-approval.journey.spec.ts provider-property-toggle.journey.spec.ts utxo-psbt.journey.spec.ts utxo-activity-replacement.journey.spec.ts native-send-preview.journey.spec.ts pending-native-max.journey.spec.ts delayed-indexer-native-max.journey.spec.ts offline-utxo-history.journey.spec.ts offline-spt-exact-history.journey.spec.ts offline-evm-exact-history.journey.spec.ts native-history-account-switch.journey.spec.ts spt-send-preview.journey.spec.ts spt-asset-matrix.journey.spec.ts sentry-operator.journey.spec.ts sentry-management-fees.journey.spec.ts sentry-wallet-authority.journey.spec.ts sentry-batch-import.journey.spec.ts sentry-governance-vote.journey.spec.ts offline-wallet-lifecycle.journey.spec.ts offline-cold-restart.journey.spec.ts offline-vault-isolation.journey.spec.ts offline-sustained-wallet-stress.journey.spec.ts offline-legacy-upgrade.journey.spec.ts smart-account-dapp-switch.journey.spec.ts
+        run: yarn e2e:harness test-dapp-conformance.journey.spec.ts provider-edge-cases.journey.spec.ts expanded-dapp-approval.journey.spec.ts provider-property-toggle.journey.spec.ts utxo-psbt.journey.spec.ts utxo-activity-replacement.journey.spec.ts native-send-preview.journey.spec.ts pending-native-max.journey.spec.ts delayed-indexer-native-max.journey.spec.ts offline-utxo-history.journey.spec.ts offline-spt-exact-history.journey.spec.ts offline-evm-exact-history.journey.spec.ts native-history-account-switch.journey.spec.ts spt-send-preview.journey.spec.ts spt-asset-matrix.journey.spec.ts sentry-operator.journey.spec.ts sentry-management-fees.journey.spec.ts sentry-wallet-authority.journey.spec.ts sentry-batch-import.journey.spec.ts sentry-governance-vote.journey.spec.ts offline-wallet-lifecycle.journey.spec.ts offline-cold-restart.journey.spec.ts offline-vault-isolation.journey.spec.ts offline-sustained-wallet-stress.journey.spec.ts offline-legacy-upgrade.journey.spec.ts account-dapp-switch.journey.spec.ts
       - name: Check RPC request budget and transfer receipts
         env:
           PALI_E2E_RUN_ID: rpc-budget-${{ github.run_id }}-${{ github.run_attempt }}
@@ -339,7 +350,6 @@ jobs:
           PALI_TEST_DAPP_EXTENSION_PATH: ${{ github.workspace }}/build/chrome
           PALI_RPC_EXTENDED: '1'
           PALI_RPC_ERC1155: '1'
-          PALI_RPC_CANCELLATION: '1'
         run: yarn e2e:harness rpc-request-budget.journey.spec.ts
       - name: Check RPC fallback budget and transfer receipts
         env:
@@ -351,13 +361,6 @@ jobs:
           PALI_RPC_NO_MULTICALL: '1'
           PALI_RPC_REJECT_BATCH: '1'
         run: yarn e2e:harness rpc-request-budget.journey.spec.ts
-      - name: Check gas-tank and deployment-prefund request budgets
-        env:
-          PALI_TEST_DAPP_EXTENSION_PATH: ${{ github.workspace }}/build/chrome
-          PALI_TEST_DAPP_REVISION: ${{ github.sha }}
-        run: |
-          PALI_E2E_RUN_ID=rpc-gas-tank-${{ github.run_id }}-${{ github.run_attempt }} PALI_RPC_GAS_TANK=1 yarn e2e:harness rpc-request-budget.journey.spec.ts
-          PALI_E2E_RUN_ID=rpc-prefund-${{ github.run_id }}-${{ github.run_attempt }} PALI_RPC_PREFUND=1 yarn e2e:harness rpc-request-budget.journey.spec.ts
       - name: Upload conformance evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -374,7 +377,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           check-latest: true
       - run: yarn install
       - run: |

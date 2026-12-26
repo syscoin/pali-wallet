@@ -1,5 +1,5 @@
 import { readFileSync } from 'fs';
-import { resolve as resolvePath } from 'path';
+import { dirname, resolve as resolvePath } from 'path';
 import { runInNewContext } from 'vm';
 
 import { PALI_HTTP_USER_AGENT } from '../../../../shared/paliHttpIdentity';
@@ -403,8 +403,10 @@ test.each(['MV2', 'MV3'])(
               return undefined;
             },
           };
+        if (name === 'path') return { dirname };
         if (name === 'fs')
           return {
+            mkdirSync: jest.fn(),
             writeFileSync(_path: string, value: string) {
               generated = JSON.parse(value);
             },

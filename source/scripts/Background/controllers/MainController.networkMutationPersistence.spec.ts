@@ -26,6 +26,7 @@ import { findUtxoCoinByRegistration } from '@sidhujag/sysweb3-network';
 import { webcrypto } from 'crypto';
 import { utils as syscoinUtils } from 'syscoinjs-lib';
 
+import { createExtensionEvmNetworks } from '../../../shared/evmNetworks';
 import { utxoSubmissionUrl } from '../../../wallet/utxoSignedBinding';
 import { loadState, walletPersistenceGate } from 'state/paliStorage';
 import * as walletStore from 'state/store';
@@ -59,7 +60,7 @@ const source: INetwork = {
   slip44: 60,
   label: 'Current synthetic network',
   currency: 'eth',
-  url: 'https://source-network.synthetic.invalid',
+  url: createExtensionEvmNetworks()[1].url,
 };
 const utxo = (slip44: number, currency: string, url: string): INetwork => ({
   chainId: slip44,
@@ -70,15 +71,19 @@ const utxo = (slip44: number, currency: string, url: string): INetwork => ({
   url,
   utxoBackendChain: 'main',
 });
-const ltc = utxo(2, 'ltc', 'https://new-network.synthetic.invalid');
-const dgb = utxo(20, 'dgb', 'https://queued-network.synthetic.invalid');
-const vtc = utxo(28, 'vtc', 'https://removed-network.synthetic.invalid');
+const sys = utxo(57, 'sys', 'https://new-network.synthetic.invalid');
+const btc = utxo(0, 'btc', 'https://queued-network.synthetic.invalid');
+const testnet: INetwork = {
+  ...utxo(1, 'tsys', 'https://removed-network.synthetic.invalid'),
+  chainId: 5700,
+  utxoBackendChain: 'test',
+};
 const fixtureEndpoints = new Map([
-  [ltc.url, ltc],
-  ['https://edited-network.synthetic.invalid', ltc],
-  ['https://refused-edit.synthetic.invalid', ltc],
-  [dgb.url, dgb],
-  [vtc.url, vtc],
+  [sys.url, sys],
+  ['https://edited-network.synthetic.invalid', sys],
+  ['https://refused-edit.synthetic.invalid', sys],
+  [btc.url, btc],
+  [testnet.url, testnet],
 ]);
 const clone = <T>(value: T): T => structuredClone(value);
 const resultOf = async (operation: Promise<unknown>) =>
@@ -92,15 +97,19 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
   (family) => {
     const target: INetwork =
       family === INetworkType.Syscoin
-        ? ltc
+        ? sys
         : {
-            chainId: 31337,
+            chainId: 5700,
             kind: family,
             slip44: 60,
             label: 'Added synthetic network',
             currency: 'test',
-            url: 'https://new-network.synthetic.invalid',
+            url: createExtensionEvmNetworks()[5700].url,
           };
+    const editedUrl =
+      family === INetworkType.Ethereum
+        ? target.url + '/'
+        : 'https://edited-network.synthetic.invalid';
     let wallet: any;
     let records: Record<string, any>;
     let refuseNextCommit: boolean;
@@ -217,7 +226,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
                 network: coin.coinShortcut,
                 decimals: coin.decimals,
               },
-              backend: { chain: 'main' },
+              backend: { chain: registration!.utxoBackendChain },
             });
           if (url.pathname === '/api/v2/block-index/0')
             return Response.json({ blockHash: coin.hashGenesisBlock });
@@ -239,13 +248,30 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
       global.chrome = originalChrome;
     });
 
+    if (family === INetworkType.Ethereum) {
+      it('keeps the registered RPC when an edit supplies an unsupported endpoint', async () => {
+        await wallet.addCustomRpc(target);
+        const original = clone(liveTarget());
+        writeCount = 0;
+        await expect(
+          wallet.editCustomRpc(
+            { ...target, url: 'https://unlisted.synthetic.invalid' },
+            networkRegistrationFingerprint(liveTarget())
+          )
+        ).rejects.toThrow('This network is unavailable for wallet activity.');
+        expect(writeCount).toBe(0);
+        expect(liveTarget()).toEqual(original);
+        expect(await savedTarget()).toEqual(original);
+      });
+    }
+
     it('durably adds and edits the registry without silently activating the edited RPC', async () => {
       await expect(wallet.addCustomRpc(target)).resolves.toMatchObject(target);
       expect(liveTarget()).toEqual(await savedTarget());
       const edited = {
         ...target,
         label: 'Edited synthetic network',
-        url: 'https://edited-network.synthetic.invalid',
+        url: editedUrl,
       };
       await expect(
         wallet.editCustomRpc(
@@ -284,7 +310,10 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
       const edited = {
         ...target,
         label: 'Refused synthetic edit',
-        url: 'https://refused-edit.synthetic.invalid',
+        url:
+          family === INetworkType.Ethereum
+            ? target.url + '/'
+            : 'https://refused-edit.synthetic.invalid',
       };
       writeCount = 0;
       refuseNextCommit = true;
@@ -334,7 +363,13 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
       expect(liveTarget()).toBeUndefined();
       expect(await savedTarget()).toBeUndefined();
       const other =
-        family === INetworkType.Syscoin ? dgb : { ...target, chainId: 31338 };
+        family === INetworkType.Syscoin
+          ? btc
+          : {
+              ...target,
+              chainId: 57,
+              url: createExtensionEvmNetworks()[57].url,
+            };
       const admitted = nextRegistryAdmission();
       const second = wallet.addCustomRpc(other);
       await admitted;
@@ -403,7 +438,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
         const reviewed = liveTarget();
         const replacement = {
           ...reviewed,
-          url: 'https://edited-network.synthetic.invalid',
+          url: editedUrl,
         };
         wallet.networkRequestGeneration = 0;
         wallet.stopAllRapidPolling = jest.fn();
@@ -445,7 +480,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
         const expected = networkRegistrationFingerprint(reviewed);
         const replacement = {
           ...reviewed,
-          url: 'https://edited-network.synthetic.invalid',
+          url: editedUrl,
         };
         const entered = Promise.withResolvers<void>();
         const acknowledge = Promise.withResolvers<void>();
@@ -530,7 +565,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
     });
 
     it('yields to actual concurrent network removal and permits a fresh retry', async () => {
-      const removable = vtc;
+      const removable = testnet;
       await wallet.addCustomRpc(removable);
       writeCount = 0;
       const held = holdNextWrite();
@@ -568,7 +603,10 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
         writeCount = 0;
         const held = holdNextWrite();
         const edit = wallet.editCustomRpc(
-          { ...target, url: 'https://edited-network.synthetic.invalid' },
+          {
+            ...target,
+            url: editedUrl,
+          },
           networkRegistrationFingerprint(liveTarget())
         );
         const rejection = expect(edit).rejects.toThrow(
@@ -588,7 +626,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
         await wallet.addCustomRpc(target);
         const edited = {
           ...target,
-          url: 'https://edited-network.synthetic.invalid',
+          url: editedUrl,
         };
         const started = Promise.withResolvers<void>();
         const acknowledge = Promise.withResolvers<void>();
@@ -712,7 +750,7 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
           await Promise.race([entered.promise, admission]);
           const edited = {
             ...target,
-            url: 'https://edited-network.synthetic.invalid',
+            url: editedUrl,
           };
           const expectedRegistration = networkRegistrationFingerprint(
             liveTarget()
@@ -783,7 +821,8 @@ describe.each([INetworkType.Ethereum, INetworkType.Syscoin])(
       );
       expect(await savedTarget()).toMatchObject({
         label: 'Edited label',
-        coingeckoId: metadata.coingeckoId,
+        coingeckoId:
+          family === INetworkType.Ethereum ? 'syscoin' : metadata.coingeckoId,
         coingeckoPlatformId: metadata.coingeckoPlatformId,
         default: false,
       });

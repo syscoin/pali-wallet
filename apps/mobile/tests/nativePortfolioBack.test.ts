@@ -61,12 +61,13 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     },
     useEffect(callback: () => void | (() => void), deps?: readonly unknown[]) { react.useLayoutEffect(callback, deps); },
   };
-  const network = getNativeNetwork('ethereum'), address = '0x' + '11'.repeat(20);
+  const network = getNativeNetwork('syscoin-nevm'), address = '0x' + '11'.repeat(20);
   let account = { address, network: network.id, revision: 1 };
+  let payment: { getP2MRPaymentActive(): Promise<boolean>; issueReceivingAddress(): Promise<string> } | undefined;
   let source = { getSnapshot: () => ({ phase: 'ready', backup: receiveEntry || unbacked ? 'unconfirmed' : 'confirmed', revision: account.revision, account }),
     getCatalogue: () => ({ active: { accountId: 'hd:60:0', networkId: account.network }, networks: [network] }), subscribe: () => () => {} };
   const choice = { networkName: network.name, symbol: network.symbol,
-    scope: { id: 'native:hd:60:0:ethereum', accountId: 'hd:60:0', accountAddress: address, network } };
+    scope: { id: 'native:hd:60:0:syscoin-nevm', accountId: 'hd:60:0', accountAddress: address, network } };
   const controller = { subscribe: () => () => {}, getSnapshot: () => ({ status: 'ready', filter: 'all', choices: [choice],
     rows: [{ choice, units: '1000000000000000000', decimals: 18, status: 'available', tokens: [], collectibles: [] }],
     knownValue: null, currency: null, partial: true, refreshing: false }), setCurrency() {}, connect: () => () => {}, cachedBalances: () => [], async refresh() { balanceRefreshes++; } };
@@ -93,7 +94,7 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     const module = { exports: {} as Record<string, any> };
     runInNewContext(ts.transpileModule(source, { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true,
-    } }).outputText, { module, exports: module.exports, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi;
+    } }).outputText, { module, exports: module.exports, AbortController, require(name: string) { const walletUi = walletUiFixture(name, imports); if (walletUi) return walletUi;
       assert(Object.hasOwn(imports, name), `Missing ${file} port: ${name}`); return imports[name];
     } });
     return module.exports;
@@ -109,29 +110,29 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
       react.createElement('Button', { title: 'Open token', onPress: () => { props.onNavigation?.(); setSelected(true); } }));
   }
   const { NativePortfolio } = load('NativePortfolio', { ...common,
-    'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } }, 'react-native-qrcode-svg': { default: 'QRCode' }, './CopyableAddress': { CopyableAddress: 'CopyableAddress' },
-    '../custody/testnetFaucet': { getTestnetFaucet: () => null }, '../core/utxoAddresses': {},
+    'expo-clipboard': { async setStringAsync(value: string) { copied.push(value); return true; } }, 'react-native-qrcode-svg': { __esModule: true, default: 'QRCode' }, './CopyableAddress': { CopyableAddress: 'CopyableAddress' },
+    '../custody/testnetFaucet': { getTestnetFaucet: () => null }, '../core/utxoAddresses': { canUseUtxoCustodyAddress: () => true },
     '../platformRpc': {}, '../platform/http': {}, '../portfolio/useNativeCoinQuote': { useNativeCoinQuote: () => ({ supported: false }) },
     '../portfolio/nativePortfolio': { NativePortfolioController: class {
       subscribe = () => () => {}; getSnapshot = () => ({ status: 'available', account, units: '1000000000000000000', updatedAt: 1 });
-      connect = () => () => {}; getUtxoNetwork = () => undefined; getNetworkRegistration = (id: string) => getNativeNetwork(id); isCurrent = () => currentAccount;
+      connect = () => () => {}; getUtxoNetwork = () => payment && { name: 'Syscoin', symbol: 'SYS', chainId: 57, decimals: 8 }; getNetworkRegistration = (id: string) => getNativeNetwork(id); isCurrent = () => currentAccount;
       async refresh() { balanceRefreshes++; }
     } }, './NativeTokens': { NativeTokens: TokenFixture }, './PortfolioQuote': { PortfolioQuote: 'PortfolioQuote' },
     '../portfolio/AssetMarketCard': { AssetMarketCard: 'AssetMarketCard' }, './TestnetFaucetCard': {},
-    '../../../../source/shared/sptInventory': {}, './NativeSptAssets': {},
+    '../../../../source/shared/sptInventory': { supportsSptUtxoChain: () => false }, './NativeSptAssets': {},
   });
   const { NativeAccountOverview, NativePortfolioRoute } = load('NativeAccountOverview', { ...common,
     '../portfolio/accountPortfolio': {}, '../../../../source/shared/erc20': {}, './NativePortfolio': { NativePortfolio },
     './NetworkSourceSheet': { NetworkSourceSheet: 'NetworkSourceSheet' }, './WalletBackupBadge': {},
   });
   const { useRealShell } = load('useRealShell', { react, 'react-native': native, '../navigation/tabDeparture': { TabDeparture } });
-  const scope = () => 'hd:60:0:ethereum', exit = () => { exits++; }, onSend = () => { sends++; };
+  const scope = () => 'hd:60:0:syscoin-nevm', exit = () => { exits++; }, onSend = () => { sends++; };
   const reader = {}, tokenView = {};
   let detail = receiveEntry === 'detail' ? { accountId: 'hd:60:0', networkId: network.id, receive: true } : undefined;
   let continuation = receiveEntry === 'continuation' ? { account, backupAcknowledged: receiveAcknowledged } : undefined;
   function Root() {
     shell = useRealShell(scope(), scope, exit, onNavigation);
-    const portfolio = { source, reader, tokenView, onReceiveWarningChange, accountLabel: 'Account 1', onExit: exit, onLock() {}, onViewRecovery() { backups++; },
+    const portfolio = { ...payment, source, reader, tokenView, onReceiveWarningChange, accountLabel: 'Account 1', onExit: exit, onLock() {}, onViewRecovery() { backups++; },
       onReceiveIntentConsumed() { consumed++; if (detail) detail = { ...detail, receive: false }; continuation = undefined; dirty = true; },
       initialReceive: continuation, onSend, navigation: shell.navigation, async onRefreshSmartAccount() { metadataRefreshes++; } };
     if (receiveEntry) return react.createElement(NativePortfolioRoute, { ...portfolio, overview: overview || receiveEntry === 'detail' ? controller : undefined,
@@ -172,9 +173,13 @@ function fixture(overview: boolean, receiveEntry?: 'detail' | 'continuation', un
     throw Error('Portfolio layout did not settle');
   };
   return { render, copied, warningChanges, retireAccount() { currentAccount = false; },
+    selectPayment(ports: NonNullable<typeof payment>) {
+      account = { address: 'sys1zroot', network: 'syscoin', revision: account.revision + 1 };
+      payment = ports;
+    },
     publishRevision() { account = { ...account, revision: account.revision + 1 }; },
     changeAccount() { account = { ...account, address: '0x' + '22'.repeat(20), revision: account.revision + 1 }; },
-    changeNetwork() { account = { ...account, network: 'syscoin-nevm', revision: account.revision + 1 }; },
+    changeNetwork() { account = { ...account, network: 'rollux', revision: account.revision + 1 }; },
     restoreAccount() { account = { ...account, address, network: network.id, revision: account.revision + 1 }; },
     replaceSource() { source = { ...source }; },
     get renderedOverview() { return renderedComponents.has(NativeAccountOverview); },
@@ -222,7 +227,7 @@ test('Android shell Back dismisses an immersive pane without discarding a queued
 test('native coin detail survives metadata revision publication while Back still closes it', () => {
   const f = fixture(false);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
     assert(asset); asset.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f.publishRevision();
@@ -237,7 +242,7 @@ test('native coin detail survives metadata revision publication while Back still
 for (const change of ['changeAccount', 'changeNetwork', 'replaceSource'] as const) test(`native coin detail closes on ${change}`, () => {
   const f = fixture(false);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
     assert(asset); asset.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f[change]();
@@ -246,6 +251,49 @@ for (const change of ['changeAccount', 'changeNetwork', 'replaceSource'] as cons
       f.restoreAccount();
       assert(!elements(f.render()).some(value => value.type === 'AssetMarketCard'), 'returning to the old account does not revive retired navigation');
     }
+  } finally { f.close(); }
+});
+
+test('SYS Receive holds a single address through publication checks and retires it on Back', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = fixture(false);
+  let active = true, reservations = 0;
+  f.selectPayment({
+    async getP2MRPaymentActive() { return active; },
+    async issueReceivingAddress() { return 'sys1zchild' + ++reservations; },
+  });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  const view = (id: string) => elements(f.render()).find(value => value.props.testID === id);
+  const qr = () => elements(f.render()).find(value => value.type === 'QRCode')?.props.value;
+  const open = async () => {
+    f.render(); await flush();
+    view('native-portfolio-receive')!.props.onPress();
+    f.render(); await flush(); f.render(); await flush();
+  };
+  try {
+    await open();
+    assert.equal(qr(), 'sys1zchild1');
+    for (const status of [true, false, true]) {
+      active = status;
+      t.mock.timers.tick(15_000);
+      assert.equal(view('native-receive-qr'), undefined);
+      assert.equal(view('native-receive-address'), undefined);
+      assert.equal(view('native-receive-copy')?.props.disabled, true);
+      await flush(); f.render(); await flush();
+      assert.equal(reservations, 1);
+      assert.equal(qr(), active ? 'sys1zchild1' : undefined);
+      assert.equal(view('native-receive-copy')?.props.disabled, !active);
+      assert.equal(view('native-receive-share')?.props.disabled, !active);
+    }
+    await view('native-receive-copy')!.props.onPress();
+    assert.deepEqual(f.copied, ['sys1zchild1']);
+    t.mock.timers.tick(15_000);
+    f.render(); f.back(); f.render(); await flush();
+    assert.equal(view('native-receive-qr'), undefined);
+    assert.equal(f.exits, 0);
+    await open();
+    assert.equal(qr(), 'sys1zchild2');
+    assert.equal(reservations, 2);
   } finally { f.close(); }
 });
 
@@ -264,9 +312,9 @@ test('a previous account detail Back callback cannot close the current account d
   const f = fixture(false);
   try {
     const open = () => {
-      const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
+      const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
       assert(asset); asset.props.onPress();
-      const header = elements(f.render()).find(value => value.type === 'Header' && value.props.title === 'Ethereum');
+      const header = elements(f.render()).find(value => value.type === 'Header' && value.props.title === 'Syscoin NEVM');
       assert(header); return header;
     };
     const previous = open();
@@ -282,16 +330,16 @@ test('a previous account detail Back callback cannot close the current account d
 for (const nativeFirst of [false, true]) test(`overview market detail returns through both Back levels (${nativeFirst ? 'native' : 'shell'} first)`, async () => {
   const f = fixture(true);
   try {
-    const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('ETH, Ethereum'));
+    const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM'));
     assert(row); row.props.onPress(); await Promise.resolve(); await Promise.resolve();
-    const native = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
+    const native = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
     assert(native); native.props.onPress();
     assert(elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     f.back(nativeFirst);
     assert(!elements(f.render()).some(value => value.type === 'AssetMarketCard'));
     assert.equal(f.exits, 0);
     f.back(nativeFirst);
-    assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('ETH, Ethereum')));
+    assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM')));
     assert.equal(f.exits, 0);
   } finally { f.close(); }
 });
@@ -301,7 +349,7 @@ for (const overview of [false, true]) for (const nativeFirst of [false, true]) t
   const button = (title: string) => { const found = elements(f.render()).find(value => value.type === 'Button' && value.props.title === title); assert(found, title); return found; };
   try {
     if (overview) {
-      const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('ETH, Ethereum'));
+      const row = elements(f.render()).find(value => value.type === 'IdlePressable' && value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM'));
       assert(row); row.props.onPress(); await Promise.resolve(); await Promise.resolve();
     }
     button('Send').props.onPress(); assert.equal(f.sends, 1); assert.equal(f.exits, 0);
@@ -317,7 +365,7 @@ for (const overview of [false, true]) for (const nativeFirst of [false, true]) t
     assert.equal(f.exits, 0);
     f.back(nativeFirst);
     assert.equal(f.exits, overview ? 0 : 1);
-    if (overview) assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('ETH, Ethereum')));
+    if (overview) assert(elements(f.render()).some(value => value.props.accessibilityLabel?.startsWith('SYS, Syscoin NEVM')));
   } finally { f.close(); }
 });
 
@@ -368,7 +416,7 @@ test('cancelled Receive warning stays cancelled across remount and stale acknowl
 test('unbacked asset address copies without entering Receive or acknowledging backup', async () => {
   const f = fixture(false, undefined, true);
   try {
-    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'ETH');
+    const asset = elements(f.render()).find(value => value.type === 'Row' && value.props.title === 'SYS');
     assert(asset); asset.props.onPress();
     const copy = elements(f.render()).find(value => value.type === 'CopyableAddress');
     assert(copy); copy.props.onCopy(); await Promise.resolve(); await Promise.resolve();
@@ -406,9 +454,9 @@ for (const overview of [false, true]) test(`unacknowledged Receive continuation 
 });
 
 for (const target of ['receive', 'filter', 'asset', 'token'] as const) test(`late permission grant cannot replace a newly opened ${target} view`, async () => {
-  const network = getNativeNetwork('ethereum');
-  const scope = { id: 'native:hd:60:0:ethereum', accountId: 'hd:60:0', accountType: 'HDAccount', accountAddress: '0x' + '11'.repeat(20), network };
-  const context = { owner: {}, identity: 'hd:60:0:ethereum', scopes: [scope] };
+  const network = getNativeNetwork('syscoin-nevm');
+  const scope = { id: 'native:hd:60:0:syscoin-nevm', accountId: 'hd:60:0', accountType: 'HDAccount', accountAddress: '0x' + '11'.repeat(20), network };
+  const context = { owner: {}, identity: 'hd:60:0:syscoin-nevm', scopes: [scope] };
   const pending = Promise.withResolvers<NotificationPermissionResult>();
   const returns = new NotificationPermissionReturn(() => {});
   const f = fixture(target === 'filter', undefined, false, true, returns.discard);
@@ -417,7 +465,7 @@ for (const target of ['receive', 'filter', 'asset', 'token'] as const) test(`lat
     returns.capture(context, scope, pending.promise); returns.pause(context); returns.resume(context);
     const action = target === 'receive' ? before.find(value => value.type === 'Button' && value.props.title === 'Receive')
       : target === 'filter' ? before.find(value => value.type === 'IdlePressable' && value.props.accessibilityRole === 'button')
-      : target === 'asset' ? before.find(value => value.type === 'Row' && value.props.title === 'ETH')
+      : target === 'asset' ? before.find(value => value.type === 'Row' && value.props.title === 'SYS')
       : before.find(value => value.type === 'Button' && value.props.title === 'Open token');
     assert(action, target); action.props.onPress();
     pending.resolve('granted'); await Promise.resolve();

@@ -16,8 +16,6 @@ import { useUtils } from 'hooks/useUtils';
 import { RootState } from 'state/store';
 import { getWalletNavigationScope, navigateBack } from 'utils/navigationState';
 
-import { SmartAccountInfrastructure } from './SmartAccountInfrastructure';
-
 const Advanced = () => {
   const { advancedSettings } = useSelector(
     (state: RootState) => state.vaultGlobal
@@ -247,11 +245,21 @@ const Advanced = () => {
 
   return (
     <>
+      {process.env.EXPO_PUBLIC_PALI_SHRINCS_REGTEST === '1' && (
+        <button
+          type="button"
+          onClick={() =>
+            void chrome.tabs.create({
+              url: chrome.runtime.getURL('private-zksys.html'),
+            })
+          }
+        >
+          zkSYS Frames ({t('privatePayment.preview')})
+        </button>
+      )}
       <p className="mb-8 text-center text-white text-sm">
         {t('settings.hereYouCanEnable')}
       </p>
-
-      <SmartAccountInfrastructure />
 
       <DefaultModal
         show={confirmed}

@@ -8,7 +8,7 @@ import {
   createIsolatedVaultFixture,
   installIsolatedVaultRoutes,
 } from '../harness/isolatedVaultFixture';
-import { PaliWallet } from '../harness/pali';
+import { PaliWallet, REGISTERED_RPC } from '../harness/pali';
 import {
   approve,
   extensionEvidence,
@@ -43,7 +43,8 @@ for (const width of [400, 320]) {
         rpcUrl: server.url,
       });
       const oldUrl = 'https://old-rpc-overlap.synthetic.invalid/';
-      const newUrl = 'https://new-rpc-overlap.synthetic.invalid/';
+      const mainnet = REGISTERED_RPC[57] + '/';
+      const newUrl = REGISTERED_RPC[5700] + '/';
       const reads: Array<{ method: string; replied?: boolean; url: string }> =
         [];
       const writes: string[] = [];
@@ -71,7 +72,11 @@ for (const width of [400, 320]) {
           server.url
         );
         await wallet.context.route(
-          /^https:\/\/(old|new)-(rpc|api)-overlap\.synthetic\.invalid\/(?:api)?(?:\?.*)?$/,
+          (url) =>
+            url.href === mainnet ||
+            url.href === newUrl ||
+            url.origin + url.pathname === oldUrl ||
+            [oldApi, newApi].includes(url.origin + url.pathname),
           async (route) => {
             if (route.request().method() === 'GET') {
               const parsed = new URL(route.request().url());
@@ -118,6 +123,7 @@ for (const width of [400, 320]) {
                     'eth_chainId',
                     'eth_blockNumber',
                     'eth_getBalance',
+                    'eth_getTransactionCount',
                     'eth_getCode',
                     'eth_getBlockByNumber',
                   ].includes(call.method)
@@ -142,14 +148,18 @@ for (const width of [400, 320]) {
               }
             }
             const wrong = isApi ? false : old ? oldWrong : !oldWrong;
+            const chain =
+              route.request().url() === mainnet
+                ? '0x39'
+                : wrong
+                ? '0x3442'
+                : '0x1644';
             const replies = calls.map((call) => ({
               jsonrpc: '2.0',
               id: call.id,
               result:
                 call.method === 'eth_chainId'
-                  ? wrong
-                    ? '0x3442'
-                    : '0x3441'
+                  ? chain
                   : call.method === 'eth_blockNumber'
                   ? '0x10'
                   : call.method === 'eth_getCode'
@@ -187,7 +197,8 @@ for (const width of [400, 320]) {
           'ordinary wallet import and provider connection',
           async () => {
             await wallet!.importSeedAndCreatePassword();
-            await wallet!.switchNetwork('Syscoin NEVM Testnet', 'EVM');
+            await wallet!.removeInactiveNetwork('Syscoin NEVM Testnet');
+            await wallet!.switchNetwork('Syscoin NEVM', 'EVM');
             await wallet!.ensureOnHome();
             dapp = await wallet!.context.newPage();
             await dapp.goto(server.url);
@@ -204,7 +215,7 @@ for (const width of [400, 320]) {
         );
         const id = await startRequest(dapp, 'wallet_addEthereumChain', [
           {
-            chainId: '0x3441',
+            chainId: '0x1644',
             chainName: 'Public RPC overlap',
             rpcUrls: [
               isApi ? newUrl : 'https://initial-rpc-overlap.synthetic.invalid/',
@@ -212,7 +223,11 @@ for (const width of [400, 320]) {
             ...(isApi
               ? { apiUrl: 'https://initial-api-overlap.synthetic.invalid/api' }
               : {}),
-            nativeCurrency: { name: 'Synthetic', symbol: 'SYN', decimals: 18 },
+            nativeCurrency: {
+              name: 'Test Syscoin',
+              symbol: 'TSYS',
+              decimals: 18,
+            },
           },
         ]);
         const popup = await popupFor(wallet.context, dapp, id);
@@ -410,11 +425,15 @@ for (const width of [400, 320]) {
                   return {
                     activeChainId: state.vault.activeNetwork.chainId,
                     proposedRegistered: Boolean(
-                      state.vaultGlobal.networks.ethereum[13377]
+                      state.vaultGlobal.networks.ethereum[5700]
                     ),
                   };
                 });
               const beforeNetwork = await publicNetworkState();
+              expect(beforeNetwork).toEqual({
+                activeChainId: 57,
+                proposedRegistered: false,
+              });
               const currentReads = () =>
                 reads.filter(
                   (r) =>
@@ -439,7 +458,7 @@ for (const width of [400, 320]) {
                 expect(
                   (await settle(dapp, await startRequest(dapp, 'eth_chainId')))
                     .result
-                ).toBe('0x3441');
+                ).toBe('0x1644');
                 observations.addResult = 'current healthy URL accepted';
               } else {
                 await expect(add).toBeEnabled();
@@ -450,7 +469,6 @@ for (const width of [400, 320]) {
                 expect((await rpcObservation(dapp, id)).settled).not.toBe(true);
                 observations.addResult = 'current mismatch rejected';
                 expect(await publicNetworkState()).toEqual(beforeNetwork);
-                expect(beforeNetwork.proposedRegistered).toBe(false);
                 await shot('current-mismatch-after-explicit-add');
                 await capture(popup);
                 const rejected = await dismissRejectedApproval({

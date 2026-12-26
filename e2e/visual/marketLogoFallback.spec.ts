@@ -257,10 +257,9 @@ for (const family of ['SPT', 'EVM'] as const) {
             `${width}px ${mode} enter SPT through normal import and preview`,
             async () => {
               await wallet!.importSeedAndCreatePassword();
-              await wallet!.switchNetwork(
-                family === 'SPT' ? 'Syscoin Testnet' : 'Ethereum Mainnet',
-                family === 'SPT' ? 'UTXO' : 'EVM'
-              );
+              if (family === 'SPT')
+                await wallet!.restoreLegacyTestnet(fixture.utxo.userAddress);
+              else await wallet!.switchNetwork('Ethereum Mainnet', 'EVM');
               await wallet!.ensureOnHome();
               await page.locator('#assets-btn').click();
               await page
