@@ -44,6 +44,36 @@
   white-space: nowrap;
 }
 
+.footer__link-item {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Keep each recovery policy and its two permissions visible together. */
+.guardian-matrix table {
+  display: table;
+  table-layout: fixed;
+}
+
+.guardian-matrix table th:first-child {
+  width: 39%;
+}
+
+.guardian-matrix table th,
+.guardian-matrix table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+@media (max-width: 600px) {
+  .guardian-matrix table th,
+  .guardian-matrix table td {
+    font-size: 0.9rem;
+    padding: 0.6rem 0.38rem;
+  }
+}
+
 .pali-callout {
   border: 1px solid var(--ifm-color-emphasis-200);
   border-radius: 14px;
@@ -218,6 +248,50 @@
   font-size: 0.9rem;
   margin-top: 0.65rem;
   text-align: center;
+}
+
+/* Keep each receipt beside the action it confirms on wide screens. */
+.theme-doc-markdown .payment-receipts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: center;
+  gap: 0.8rem 1.5rem;
+  margin: 1.2rem 0 0;
+}
+
+.theme-doc-markdown .payment-receipts figcaption {
+  margin: 0;
+  text-align: start;
+  font-size: 1rem;
+  color: inherit;
+}
+
+.payment-receipts strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.theme-doc-markdown .payment-receipts img {
+  height: auto;
+  max-width: 410px;
+  border-radius: 0.65rem;
+  box-shadow: none;
+}
+
+.theme-doc-markdown .payment-receipts + p {
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--ifm-color-emphasis-300);
+}
+
+.payment-receipts + p span[lang="en"] {
+  font-weight: 600;
+}
+
+@media (min-width: 19rem) {
+  .payment-receipts + p span[lang="en"] {
+    white-space: nowrap;
+  }
 }
 
 .theme-doc-markdown .pali-video-card {
