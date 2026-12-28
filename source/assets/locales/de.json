@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "Fügen Sie Ihre Wallet-Seed-Phrase ein"
   },
   "receive": {
+    "getBaseEth": "ETH auf Base über Bitpont erhalten",
+    "externalFunding": "Externer Dienst. Bitpont kann Gebühren erhalten. Prüfe vor dem Signieren den Empfänger und die Kosten.",
+    "swapBaseUsdc": "USDC auf Base tauschen (ETH für Gas erforderlich)",
+    "bridgePolygonUsdc": "USDC von Polygon übertragen",
     "receiveTitle": "EMPFANGEN",
     "smartAccount": "Smart Account",
     "hdAccount": "HD-Konto",

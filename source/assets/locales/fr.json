@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "Collez votre phrase de récupération"
   },
   "receive": {
+    "getBaseEth": "Obtenir des ETH sur Base avec Bitpont",
+    "externalFunding": "Service externe. Bitpont peut percevoir des frais. Vérifiez le destinataire et les frais avant de signer.",
+    "swapBaseUsdc": "Échanger des USDC sur Base (ETH requis pour les frais réseau)",
+    "bridgePolygonUsdc": "Transférer des USDC depuis Polygon",
     "receiveTitle": "RECEVOIR",
     "smartAccount": "Compte intelligent",
     "hdAccount": "Compte HD",

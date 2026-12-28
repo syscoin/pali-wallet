@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "ウォレットのシードフレーズを貼り付けてください"
   },
   "receive": {
+    "getBaseEth": "Bitpont で Base の ETH を入手",
+    "externalFunding": "外部サービスです。Bitpont が手数料を受け取る場合があります。署名前に送付先と費用を確認してください。",
+    "swapBaseUsdc": "Base で USDC を交換（ガス代に ETH が必要）",
+    "bridgePolygonUsdc": "Polygon から USDC をブリッジ",
     "receiveTitle": "受信",
     "smartAccount": "スマートアカウント",
     "hdAccount": "HDアカウント",

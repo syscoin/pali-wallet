@@ -180,6 +180,43 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('offers private ETH routes only for the built-in Base endpoint', async () => {
+  const base = {
+    ...network(8453, 'Base'),
+    default: true,
+    url: 'https://mainnet.base.org',
+  };
+  mockState.vault.activeNetwork = base;
+  mockState.vaultGlobal.networks.ethereum[8453] = base;
+  const view = mount();
+  const summary = screen.getByText(en.receive.getBaseEth);
+  expect(summary.parentElement).not.toHaveAttribute('open');
+  await userEvent
+    .setup({ advanceTimers: jest.advanceTimersByTime })
+    .click(summary);
+  expect(screen.getByText(en.receive.externalFunding)).toBeVisible();
+  const links = screen.getAllByRole('link');
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    'https://www.bitpont.com/swap/base/usdc/eth/#swap-workspace',
+    'https://www.bitpont.com/bridge/polygon/usdc/base/eth/#bridgeTicket',
+  ]);
+  for (const link of links) {
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).toHaveAttribute('target', '_blank');
+  }
+  assertPublicAddressAndPrivacy();
+  for (const change of [
+    { url: 'https://custom.invalid' },
+    { default: false },
+    { chainId: 84532 },
+    { currency: 'sys' },
+  ]) {
+    mockState.vault.activeNetwork = { ...base, ...change };
+    redraw(view);
+    expect(screen.queryByText(en.receive.getBaseEth)).not.toBeInTheDocument();
+  }
+});
+
 it('preserves the unique-label pill without an extra chain row', () => {
   mockState.vaultGlobal.networks.ethereum[11155111] = network(
     11155111,

@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "Вставьте сид-фразу вашего кошелька"
   },
   "receive": {
+    "getBaseEth": "Получить ETH в сети Base через Bitpont",
+    "externalFunding": "Сторонний сервис. Bitpont может получать комиссию. Перед подписанием проверьте получателя и расходы.",
+    "swapBaseUsdc": "Обменять USDC в сети Base (нужен ETH для оплаты газа)",
+    "bridgePolygonUsdc": "Перевести USDC из сети Polygon",
     "receiveTitle": "ПОЛУЧИТЬ",
     "smartAccount": "Смарт-аккаунт",
     "hdAccount": "HD-аккаунт",

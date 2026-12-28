@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "지갑 시드 구문을 붙여넣으세요"
   },
   "receive": {
+    "getBaseEth": "Bitpont로 Base에서 ETH 받기",
+    "externalFunding": "외부 서비스입니다. Bitpont가 수수료를 받을 수 있습니다. 서명 전에 수신자와 비용을 확인하세요.",
+    "swapBaseUsdc": "Base에서 USDC 교환 (가스비로 ETH 필요)",
+    "bridgePolygonUsdc": "Polygon에서 USDC 브리지",
     "receiveTitle": "받기",
     "smartAccount": "스마트 계정",
     "hdAccount": "HD 계정",

@@ -408,6 +408,10 @@
     "pasteYourWalletSeed": "Escribe tu frase semilla"
   },
   "receive": {
+    "getBaseEth": "Obtener ETH en Base con Bitpont",
+    "externalFunding": "Servicio externo. Bitpont puede cobrar comisiones. Comprueba el destinatario y los costes antes de firmar.",
+    "swapBaseUsdc": "Cambiar USDC en Base (requiere ETH para el gas)",
+    "bridgePolygonUsdc": "Transferir USDC desde Polygon",
     "receiveTitle": "RECIBIR",
     "smartAccount": "Cuenta inteligente",
     "hdAccount": "Cuenta HD",

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 
+import { findRegisteredEvmNetwork } from '../../shared/evmNetworks';
 import { p2mrAddressChain } from '../../shared/p2mrPublication';
 import { Button } from 'components/index';
 import { useUtils } from 'hooks/index';
@@ -74,6 +75,16 @@ export const Receive = () => {
     ? activeAccount.address
     : '';
   const isEthereum = activeNetwork.kind === INetworkType.Ethereum;
+  const showBaseFunding =
+    isEthereum &&
+    activeAccountMeta.type === KeyringAccountType.HDAccount &&
+    activeNetwork.default === true &&
+    activeNetwork.currency === 'eth' &&
+    findRegisteredEvmNetwork({
+      id: 'base',
+      chainId: String(activeNetwork.chainId),
+      rpcUrl: activeNetwork.url,
+    })?.id === 'base';
   const canRetryValidation =
     activeNetwork.kind === INetworkType.Syscoin && Boolean(address || hdScope);
   const isAddressReady = isEthereum
@@ -242,6 +253,30 @@ export const Receive = () => {
               <span className="text-xs">{t('buttons.copy')}</span>
             </Button>
           </div>
+          {showBaseFunding && (
+            <details className="w-[96%] mt-4 text-xs text-brand-gray200">
+              <summary className="cursor-pointer text-white">
+                {t('receive.getBaseEth')}
+              </summary>
+              <p className="my-2">{t('receive.externalFunding')}</p>
+              <a
+                className="block py-2 text-white underline"
+                href="https://www.bitpont.com/swap/base/usdc/eth/#swap-workspace"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('receive.swapBaseUsdc')}
+              </a>
+              <a
+                className="block py-2 text-white underline"
+                href="https://www.bitpont.com/bridge/polygon/usdc/base/eth/#bridgeTicket"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('receive.bridgePolygonUsdc')}
+              </a>
+            </details>
+          )}
         </div>
       ) : isAddressReady || timedOutScope === walletScope ? (
         <div className="flex flex-col items-center justify-center h-80 gap-4 px-6">
