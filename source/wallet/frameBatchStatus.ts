@@ -513,17 +513,20 @@ async function reconcileReplacement(
         r.created === saved.created
     );
     if (!row || !observation) return row;
-    if (observation === 'original') {
-      if (!row.replacement) return row;
-      delete row.replacement;
-    } else if (row.replacement) {
+    if (row.replacement) {
+      // A pre-reorg receipt may arrive after another poll finalized a bid.
+      // Only a poll that started with this evidence can supersede it.
+      const expected =
+        observation === 'original' ? saved.replacement : observation;
       verify(
-        row.replacement.hash === observation.hash &&
-          row.replacement.blockNumber === observation.blockNumber &&
-          row.replacement.blockHash === observation.blockHash
+        expected?.hash === row.replacement.hash &&
+          expected.blockNumber === row.replacement.blockNumber &&
+          expected.blockHash === row.replacement.blockHash
       );
-      return row;
+      if (observation !== 'original') return row;
+      delete row.replacement;
     } else {
+      if (observation === 'original') return row;
       verify(row.alternatives?.includes(observation.hash));
       row.replacement = observation;
     }
@@ -657,8 +660,11 @@ export async function getFrameBatchStatus(
   // Both RPCs derive the summary from frame results, including on zkSYS
   // where the outer VM invocation succeeds even if the application failed.
   verify(receipt.status === status);
-  if (saved.alternatives?.length)
-    await reconcileReplacement(journal, saved, 'original');
+  if (
+    saved.nonceKey &&
+    !(await reconcileReplacement(journal, saved, 'original'))
+  )
+    return;
   return {
     ...common,
     status: failed ? 500 : 200,

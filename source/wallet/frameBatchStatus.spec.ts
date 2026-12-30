@@ -807,6 +807,57 @@ it.each([true, false])(
   }
 );
 
+it.each([57, 5700, 5757] as const)(
+  'a delayed original receipt cannot erase a newer finalized replacement on %i',
+  async (chain) => {
+    const { query, read, data, state } = await replacedBatch(chain);
+    if (chain === 5700) {
+      // This poll even predates the first signature for a competing bid.
+      const [row] = JSON.parse(
+        [...data.values()].find((s) => s.startsWith('['))!
+      );
+      delete row.alternatives;
+      query.journal.read.mockResolvedValueOnce(JSON.stringify([row]));
+    }
+    const original = setup(chain, chain !== 5700);
+    original.receipt.blockHash = original.rpc.block.hash = id('before-reorg');
+    let delayed = true;
+    const fetch = async (url: string, init: RequestInit) => {
+      const response = await original.fetch(url, init);
+      const wire = JSON.parse(init.body as string);
+      const requests = Array.isArray(wire) ? wire : [wire];
+      // Hold the pre-reorg block response while another poll confirms a
+      // same-nonce replacement and the provider loses its receipt.
+      if (
+        delayed &&
+        requests.some(
+          (r) => r.method === 'eth_getBlockByNumber' && r.params[0] === '0x3'
+        )
+      ) {
+        delayed = false;
+        await expect(read()).resolves.toMatchObject({ status: 400 });
+        state.found = null;
+        await expect(read()).resolves.toMatchObject({ status: 400 });
+      }
+      return response;
+    };
+    await expect(getFrameBatchStatus({ ...query, fetch })).rejects.toThrow(
+      'verify'
+    );
+    expect(delayed).toBe(false);
+    const copy = setup(chain);
+    for (const [key, value] of data)
+      if (value.startsWith('[')) copy.data.set(key, value);
+    const restarted = { ...query, journal: copy.record.journal };
+    await expect(getFrameBatchStatus(restarted)).resolves.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      getFrameBatchStatus({ ...restarted, fetch: original.fetch })
+    ).resolves.toMatchObject({ status: 200 });
+  }
+);
+
 it('preserves competing bids and other batches added during a poll', async () => {
   const { query, record, replacement, save, data, hash } = await replacedBatch(
     57
