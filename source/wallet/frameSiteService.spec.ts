@@ -959,6 +959,99 @@ it.each([57, 5700, 5757] as const)(
 );
 
 it.each([57, 5700, 5757] as const)(
+  'reviews the exact assets before the deployed Frame sends them out on %s',
+  async (chain) => {
+    const { sender, review, owner, broadcasts, rotate, jobs, journal, state } =
+      await setup(chain);
+    await rotate();
+    Object.assign(state.block, { gasLimit: toQuantity(100000000) });
+    const recipient = getAddress('0x' + 'da'.repeat(20));
+    const multi = getAddress('0x' + 'be'.repeat(20));
+    const transfer = (name: string, types: string[], args: unknown[]) => {
+      const inputs = ['address', 'address', ...types, 'bytes'];
+      const signature = name + '(' + inputs.join(',') + ')';
+      return concat([
+        id(signature).slice(0, 10),
+        AbiCoder.defaultAbiCoder().encode(inputs, [
+          sender,
+          recipient,
+          ...args,
+          '0x1626ba7e',
+        ]),
+      ]);
+    };
+    const nft = transfer('safeTransferFrom', ['uint256'], [55]);
+    const single = await review({ data: nft, value: '0x0' });
+    expect(single.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Token contract', value: to },
+        { label: 'Token sender', value: sender },
+        { label: 'Recipient', value: recipient },
+        { label: 'Token ID', value: '55' },
+        { label: 'Call data', value: nft },
+      ])
+    );
+    single.close();
+    const group = transfer(
+      'safeBatchTransferFrom',
+      ['uint256[]', 'uint256[]'],
+      [
+        [101, 202],
+        [2, 4],
+      ]
+    );
+    const site = await openFrameSite({
+      ...owner,
+      transaction: {
+        sender,
+        journal,
+        method: 'wallet_sendCalls',
+        params: [
+          {
+            version: '2.0.0',
+            chainId: toQuantity(chain),
+            atomicRequired: true,
+            calls: [
+              { to, data: nft },
+              { to: multi, data: group },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(site.view.rows).toEqual(
+      expect.arrayContaining([
+        { label: '1. Token ID', value: '55' },
+        { label: '2. Token contract', value: multi },
+        { label: '2. Recipient', value: recipient },
+        { label: '2. Token ID 1', value: '101' },
+        { label: '2. Amount 1', value: '2' },
+        { label: '2. Token ID 2', value: '202' },
+        { label: '2. Amount 2', value: '4' },
+        { label: '2. Call data', value: group },
+      ])
+    );
+    expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+    await site.confirm();
+    expect(jobs.filter((job) => job.startsWith('sign'))).toEqual([
+      'signRegtestShrincsPayment',
+    ]);
+    expect(broadcasts).toHaveLength(1);
+    const tx = decodeFrameTransaction(broadcasts[0]);
+    expect(getAddress(tx.sender)).toBe(sender);
+    expect(tx.frames).toMatchObject([
+      { mode: 3 },
+      { mode: 1 },
+      { mode: 2, flags: 0, target: null },
+      { mode: 2, flags: 4, target: to.toLowerCase(), data: nft },
+      { mode: 2, flags: 0, target: multi.toLowerCase(), data: group },
+    ]);
+  },
+  40000
+);
+
+it.each([57, 5700, 5757] as const)(
   'links a signed ordinary replacement to the submitted batch on %i',
   async (chain) => {
     const { prepare, review, broadcasts, slots } = await batchSite(chain);
