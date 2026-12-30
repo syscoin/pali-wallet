@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ async function sendBatch(account, calls, id) {
 ## ステータス
 
 新しい 16 進数の ID を指定し、送信前に保存してください。バージョン 2 では `{ id }` が返されます。同じオリジン、アカウント、ネットワークから `wallet_getCallsStatus` に `params: [id]` を指定して定期的に呼び出します。ステータス `100` は処理中、`200` はブロックに取り込まれて実行成功、`500` はアプリケーションの呼び出し全体がリバートしたことを示します。確定前はブロックへの取り込み状況が変わることがあります。応答が届かなかった場合や ID 重複エラー `5720` が表示された場合は、再度署名を依頼する前に状態を確認してください。状態の照会によってトランザクションが再送信されることはありません。
+
+Frame では、要求した呼び出しがすべてロールバックされた場合に `500` を返します。[ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) が例外として挙げるのはガス代のみです。これらのネットワークでは、呼び出し前に nonce が増加し、所有者の鍵が更新されます。初回のアカウントのデプロイも維持されます。鍵の更新により、未使用の ERC-1271 署名は無効になります。既存の利用許可は別途確認してください。
 
 [Frame とガーディアン通知](../users/frames-and-guardians.md)

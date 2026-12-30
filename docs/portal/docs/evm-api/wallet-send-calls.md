@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ Both grants must match the exact input. No permit signature is needed. Pali acce
 ## Status
 
 Supply a fresh hex ID and save it before submission. Version 2 returns `{ id }`. Poll `wallet_getCallsStatus` with `params: [id]` from the same origin, account and network. Status `100` means pending, `200` means included successfully and `500` means the application group reverted. Inclusion can change before finality. If the reply is lost or you see duplicate ID error `5720`, check status before requesting any further signature. Polling never rebroadcasts a transaction.
+
+Frame reports `500` when all requested calls roll back. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) lists only gas charges as an exception. Here the nonce advances and the owner key rotates before the calls. First-use account deployment also persists. Rotation invalidates outstanding ERC-1271 signatures. Check existing allowances separately.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)

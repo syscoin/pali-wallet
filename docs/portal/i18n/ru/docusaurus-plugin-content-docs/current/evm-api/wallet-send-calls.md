@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ async function sendBatch(account, calls, id) {
 ## Статус
 
 Укажите новый шестнадцатеричный идентификатор и сохраните его до отправки. Версия 2 возвращает `{ id }`. Периодически вызывайте `wallet_getCallsStatus`, передавая `params: [id]`. Используйте тот же источник запроса (origin), тот же аккаунт и ту же сеть. Статус `100` означает ожидание, `200` — успешное включение транзакции в блок, а `500` — откат группы вызовов приложения. До финализации статус включения может измениться. Если ответ потерян или ошибка `5720` сообщает о повторном использовании идентификатора, проверьте статус, прежде чем запрашивать новую подпись. Проверка статуса никогда не отправляет транзакцию повторно.
+
+Frame возвращает `500`, если все запрошенные вызовы отменены. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) указывает в качестве исключения только плату за газ. В этих сетях до выполнения вызовов увеличивается nonce и меняется ключ владельца. Первичное развёртывание аккаунта также сохраняется. Смена ключа делает неиспользованные подписи ERC-1271 недействительными. Отдельно проверьте действующие разрешения на расходование токенов.
 
 [Frames и уведомления о восстановлении](../users/frames-and-guardians.md)

@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ Les deux autorisations doivent correspondre au montant exact en entrée. Aucune 
 ## Statut
 
 Fournissez un nouvel identifiant hexadécimal et enregistrez-le avant l’envoi. La version 2 renvoie `{ id }`. Interrogez régulièrement `wallet_getCallsStatus` avec `params: [id]` en utilisant la même origine, le même compte et le même réseau. Le statut `100` indique que le lot est en attente, `200` que la transaction a été incluse avec succès et `500` que l’exécution du groupe d’appels a été annulée. L’inclusion peut changer avant la finalité. Si la réponse est perdue ou si l’erreur `5720` signale un identifiant déjà utilisé, vérifiez l’état du lot avant de demander une autre signature. La consultation de l’état ne rediffuse jamais la transaction.
+
+Frame renvoie `500` lorsque tous les appels demandés ont été annulés. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) ne cite que les frais de gas comme exception. Sur ces réseaux, le nonce augmente et la clé du propriétaire change avant les appels. Le déploiement initial du compte est également conservé. La rotation invalide les signatures ERC-1271 en attente. Vérifiez séparément les autorisations existantes.
 
 [Frames et alertes des gardiens](../users/frames-and-guardians.md)

@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ Ambos permisos deben coincidir con el importe exacto de entrada. No hace falta f
 ## Estado
 
 Proporciona un ID hexadecimal nuevo y guárdalo antes del envío. La versión 2 devuelve `{ id }`. Consulta periódicamente `wallet_getCallsStatus` con `params: [id]` desde el mismo origen, cuenta y red. El estado `100` indica que el lote está pendiente, `200` que se incluyó correctamente en un bloque y `500` que se revirtió el grupo de llamadas de la aplicación. La inclusión puede cambiar antes de que el bloque sea definitivo. Si se pierde la respuesta o aparece el error `5720` de ID duplicado, comprueba el estado antes de pedir otra firma. Consultar el estado nunca vuelve a enviar la transacción.
+
+Frame devuelve `500` si se revierten todas las llamadas solicitadas. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) solo menciona los cargos de gas como excepción. En estas redes, el nonce avanza y la clave del propietario rota antes de las llamadas. También se conserva el despliegue inicial de la cuenta. La rotación invalida las firmas ERC-1271 pendientes. Comprueba los permisos existentes por separado.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)

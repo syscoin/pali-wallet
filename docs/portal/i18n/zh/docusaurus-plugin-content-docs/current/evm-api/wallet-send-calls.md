@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ async function sendBatch(account, calls, id) {
 ## 状态
 
 请提供新的十六进制 ID，并在提交前保存。版本 2 返回 `{ id }`。请使用相同的来源、账户和网络，以 `wallet_getCallsStatus` 轮询状态，参数为 `params: [id]`。状态 `100` 表示等待处理，`200` 表示已被区块收录并执行成功，`500` 表示整组应用调用已回滚。最终确认前，区块收录情况可能发生变化。若未收到响应或遇到 ID 重复错误 `5720`，请先查询状态，再请求新的签名。轮询不会重新广播交易。
+
+Frame 返回 `500` 表示所有请求的调用均已回滚。[ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) 只将燃料费列为例外。在这些网络上，调用前 nonce 会递增，账户所有者的密钥也会轮换。首次部署的账户同样会保留。密钥轮换会使尚未使用的 ERC-1271 签名失效。请另行检查已有的代币授权。
 
 [Frame 与守护人提醒](../users/frames-and-guardians.md)

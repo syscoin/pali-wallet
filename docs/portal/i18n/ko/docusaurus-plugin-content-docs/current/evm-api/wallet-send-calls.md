@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ async function sendBatch(account, calls, id) {
 ## 상태
 
 새 16진수 ID를 지정하고 제출 전에 저장하세요. 버전 2는 `{ id }`를 반환합니다. 동일한 출처, 계정, 네트워크에서 `wallet_getCallsStatus`를 `params: [id]`로 주기적으로 호출하세요. 상태 `100`은 대기 중, `200`은 블록에 포함되어 실행 성공, `500`은 애플리케이션 호출 그룹 전체가 되돌려졌음을 뜻합니다. 최종 확정 전에는 블록 포함 여부가 달라질 수 있습니다. 응답을 받지 못했거나 ID 중복 오류 `5720`이 발생하면 추가 서명을 요청하기 전에 상태를 확인하세요. 상태 조회 시 트랜잭션이 다시 전파되지 않습니다.
+
+Frame은 요청한 호출이 모두 롤백되면 `500`을 반환합니다. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792)는 가스 요금만 예외로 명시합니다. 이 네트워크에서는 호출 전에 논스가 증가하고 소유자 키가 교체됩니다. 계정의 최초 배포도 유지됩니다. 키가 교체되면 미사용 ERC-1271 서명은 무효가 됩니다. 기존 토큰 사용 승인은 별도로 확인하세요.
 
 [Frame과 가디언 알림](../users/frames-and-guardians.md)

@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ Ambas as autorizações devem corresponder ao valor exato de entrada. Não é pr
 ## Status
 
 Forneça um novo ID hexadecimal e salve-o antes do envio. A versão 2 retorna `{ id }`. Consulte periodicamente `wallet_getCallsStatus` com `params: [id]` usando a mesma origem, conta e rede. O status `100` indica que o lote está pendente, `200` que foi incluído com sucesso em um bloco e `500` que o grupo de chamadas do aplicativo foi revertido. A inclusão pode mudar até a finalização do bloco. Se a resposta se perder ou se ocorrer o erro `5720` de ID duplicado, verifique o status antes de solicitar outra assinatura. Consultar o status nunca retransmite a transação.
+
+O Frame retorna `500` quando todas as chamadas solicitadas são revertidas. A [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) prevê como exceção apenas a cobrança de gás. Nessas redes, o nonce avança e a chave do proprietário muda antes das chamadas. A implantação inicial da conta também é mantida. A rotação invalida as assinaturas ERC-1271 pendentes. Verifique as autorizações existentes separadamente.
 
 [Frames e alertas de guardiões](../users/frames-and-guardians.md)

@@ -9,9 +9,8 @@ async function sendBatch(account, calls, id) {
   const rpc = (method, params) => window.ethereum.request({ method, params });
   const chainId = await rpc('eth_chainId', []);
   const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
-  if (!caps[chainId]?.paliFrame?.supported ||
-      caps[chainId]?.atomic?.status !== 'supported') {
-    throw new Error('Atomic Frame calls unavailable');
+  if (caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic calls unavailable');
   }
   return rpc('wallet_sendCalls', [{
     version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
@@ -41,5 +40,7 @@ Beide Freigaben müssen dem exakten Eingabebetrag entsprechen. Eine Permit-Signa
 ## Status
 
 Gib eine neue hexadezimale ID an und speichere sie vor dem Senden. Version 2 gibt `{ id }` zurück. Frage `wallet_getCallsStatus` mit `params: [id]` vom selben Ursprung, Konto und Netzwerk ab. Status `100` bedeutet ausstehend, `200` erfolgreich in einen Block aufgenommen und `500`, dass die Anwendungsaufrufe rückgängig gemacht wurden. Bis zur Finalität kann sich die Aufnahme noch ändern. Geht die Antwort verloren oder meldet Fehler `5720` eine doppelte ID, prüfe den Status, bevor du eine weitere Signatur anforderst. Eine Statusabfrage sendet die Transaktion nie erneut.
+
+Frame meldet `500`, wenn alle angeforderten Aufrufe rückgängig gemacht wurden. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) nennt nur Gasgebühren als Ausnahme. In diesen Netzwerken wird vor den Aufrufen die Nonce erhöht und der Inhaberschlüssel gewechselt. Auch eine erstmalige Kontobereitstellung bleibt bestehen. Der Schlüsselwechsel macht ausstehende ERC-1271-Signaturen ungültig. Prüfen Sie bestehende Freigaben separat.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)
