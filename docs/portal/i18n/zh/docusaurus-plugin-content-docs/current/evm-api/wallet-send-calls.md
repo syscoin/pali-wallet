@@ -22,7 +22,7 @@ async function sendBatch(account, calls, id) {
 
 ## 调用返回值
 
-请向 Pali 发送原始代币调用。对于以下原生币 `value` 为零的调用，Pali 会在内部使用 Frame 账户的 `executeChecked(address,bytes)`。代币合约的调用者仍是该账户。
+请向 Pali 发送原始代币调用。对于以下原生币 `value` 为零的调用，Pali 会在内部使用 Frame 账户的 `executeChecked`。代币合约的调用者仍是该账户。
 
 - `transfer(address,uint256)`，以及在代币合约上授予或撤销 Permit2 权限的 `approve`。
 - 对同一种代币连续执行 `approve(spender, n)` → 调用 `spender` → `approve(spender, 0)` 时，首尾两次授权调用的返回值，其中 `n > 0`。

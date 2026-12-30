@@ -22,7 +22,7 @@ async function sendBatch(account, calls, id) {
 
 ## 呼び出しの戻り値
 
-元のトークン呼び出しを Pali に送信します。ネイティブ通貨の `value` がゼロの次の呼び出しでは、Pali は Frame アカウントの `executeChecked(address,bytes)` を内部で使用します。トークンコントラクトの呼び出し元は引き続きそのアカウントです。
+元のトークン呼び出しを Pali に送信します。ネイティブ通貨の `value` がゼロの次の呼び出しでは、Pali は Frame アカウントの `executeChecked` を内部で使用します。トークンコントラクトの呼び出し元は引き続きそのアカウントです。
 
 - `transfer(address,uint256)` と、Permit2 への利用許可を設定または取り消すトークンの `approve`。
 - 同じトークンで `approve(spender, n)` → `spender` の呼び出し → `approve(spender, 0)` と連続する場合の両端の承認処理（`n > 0`）。

@@ -1,7 +1,6 @@
 import { webcrypto } from 'crypto';
 import {
   AbiCoder,
-  Interface,
   ZeroAddress,
   concat,
   getAddress,
@@ -895,10 +894,9 @@ it.each([57, 5700, 5757] as const)(
       spender.to.toLowerCase(),
       null,
     ]);
-    const abi = new Interface(['function executeChecked(address,bytes)']);
     for (const i of [0, 2]) {
       expect(group[i].data).toBe(
-        abi.encodeFunctionData('executeChecked', [calls[i].to, calls[i].data])
+        concat(['0x4e9b1d08', calls[i].to, calls[i].data])
       );
     }
     expect(group[1].data).toBe(spender.data);

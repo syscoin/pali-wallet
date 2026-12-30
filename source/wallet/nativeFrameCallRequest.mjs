@@ -1,4 +1,4 @@
-import { Interface, ZeroAddress, dataSlice, getAddress } from 'ethers';
+import { ZeroAddress, concat, dataSlice, getAddress, id } from 'ethers';
 
 export const MAX_FRAME_BATCH_CALLS = 8;
 export const MAX_FRAME_BATCH_DATA_BYTES = 24 * 1024;
@@ -30,7 +30,13 @@ export function requiresTrue(calls, index) {
   );
 }
 
-const account = new Interface(['function executeChecked(address,bytes)']);
+// Packed account dispatch uses the rest of the frame as the payload.
+const checkedTag = dataSlice(
+  id('PaliFrameAccount.executeChecked.packed.v1'),
+  0,
+  4
+);
+const checkedHeaderBytes = 4 + 20;
 
 // Only the wallet can introduce a self call, after validating the original
 // external requests. The account keeps msg.sender when it calls the token.
@@ -40,10 +46,7 @@ export function encodeBatchCall(calls, index) {
   return {
     target: null,
     value: 0n,
-    data: account.encodeFunctionData('executeChecked', [
-      call.target,
-      call.data,
-    ]),
+    data: concat([checkedTag, call.target, call.data]),
   };
 }
 
@@ -55,16 +58,19 @@ export function decodeBatchCalls(frames, sender) {
     if (mode !== 2 || flags !== (index + 1 < frames.length ? 4 : 0))
       throw Error('Invalid atomic Frame group.');
     if (target !== null) return { kind: 'execute', target, value, data };
-    // Our only checked payloads are 68 bytes. Bound the input and use
-    // fixed positions rather than following untrusted ABI offsets. The
-    // complete re-encoding below checks the selector, offsets and padding.
-    if (value !== 0n || typeof data !== 'string' || data.length !== 394)
+    if (
+      value !== 0n ||
+      typeof data !== 'string' ||
+      data.length < 2 + 2 * checkedHeaderBytes ||
+      data.length > 2 + 2 * (checkedHeaderBytes + MAX_FRAME_BATCH_DATA_BYTES) ||
+      dataSlice(data, 0, 4) !== checkedTag
+    )
       throw Error('Invalid checked token call.');
     return {
       kind: 'execute',
-      target: dataSlice(data, 16, 36),
+      target: dataSlice(data, 4, checkedHeaderBytes),
       value,
-      data: dataSlice(data, 100, 168),
+      data: dataSlice(data, checkedHeaderBytes),
     };
   });
   const { calls } = reviewNativeFrameBatch(actions, sender);

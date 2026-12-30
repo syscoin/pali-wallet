@@ -21,6 +21,7 @@ import {
   maxFrameGas,
 } from '../../source/wallet/eip8141Frame.mjs';
 import {
+  MAX_FRAME_BATCH_DATA_BYTES,
   decodeBatchCalls,
   encodeBatchCall,
   normalizeNativeFrameCall,
@@ -243,9 +244,9 @@ test('only the wallet introduces executeChecked for selected token calls', () =>
   ]);
   const transfer = abi.encodeFunctionData('transfer', [receiver, 10]);
   const approval = abi.encodeFunctionData('approve', [receiver, 10]);
-  const wrap = (target, data) =>
-    abi.encodeFunctionData('executeChecked', [target, data]);
+  const wrap = (target, data) => concat(['0x4e9b1d08', target, data]);
   const checked = wrap(token, transfer);
+  assert.equal(getBytes(checked).length, 4 + 20 + 68);
   const request = { from: sender, to: token, data: transfer };
   const call = normalizeNativeFrameCall(request, sender);
   assert.equal(call.data, transfer);
@@ -271,7 +272,10 @@ test('only the wallet introduces executeChecked for selected token calls', () =>
     wrap(token, approval),
     wrap(token, '0x12345678' + transfer.slice(10)),
     wrap(token, checked),
-    checked.slice(0, -2) + '01',
+    abi.encodeFunctionData('executeChecked', [token, transfer]),
+    checked.slice(0, -2),
+    checked + '00',
+    wrap(token, '0x' + '00'.repeat(MAX_FRAME_BATCH_DATA_BYTES + 1)),
   ])
     assert.throws(() => decodeBatchCalls([{ ...frame, data }], sender));
 

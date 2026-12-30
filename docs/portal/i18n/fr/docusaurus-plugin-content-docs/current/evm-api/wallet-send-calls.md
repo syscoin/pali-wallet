@@ -22,7 +22,7 @@ Fournissez entre un et huit appels avec des adresses de destination explicites e
 
 ## Résultats des appels
 
-Envoyez les appels d’origine à Pali. Pour les appels suivants dont le champ `value` en monnaie native vaut zéro, Pali utilise en interne `executeChecked(address,bytes)` du compte Frame. Le compte reste l’appelant du contrat du jeton.
+Envoyez les appels d’origine à Pali. Pour les appels suivants dont le champ `value` en monnaie native vaut zéro, Pali utilise en interne `executeChecked` du compte Frame. Le compte reste l’appelant du contrat du jeton.
 
 - `transfer(address,uint256)` et les appels à `approve` du jeton qui accordent ou retirent une autorisation à Permit2.
 - Les deux appels à `approve` pour le même jeton dans la séquence consécutive `approve(spender, n)` → appel à `spender` → `approve(spender, 0)` avec `n > 0`.

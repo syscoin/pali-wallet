@@ -22,7 +22,7 @@ Incluye de una a ocho llamadas con direcciones de destino explícitas y un máxi
 
 ## Resultados de las llamadas
 
-Envía a Pali las llamadas originales al token. Para las siguientes llamadas con `value` nativo igual a cero, Pali usa internamente `executeChecked(address,bytes)` de la cuenta Frame. La cuenta sigue siendo quien llama al contrato del token.
+Envía a Pali las llamadas originales al token. Para las siguientes llamadas con `value` nativo igual a cero, Pali usa internamente `executeChecked` de la cuenta Frame. La cuenta sigue siendo quien llama al contrato del token.
 
 - `transfer(address,uint256)` y las llamadas a `approve` del token que conceden o retiran el permiso a Permit2.
 - Ambas llamadas a `approve` para el mismo token en la secuencia consecutiva `approve(spender, n)` → llamada a `spender` → `approve(spender, 0)` con `n > 0`.

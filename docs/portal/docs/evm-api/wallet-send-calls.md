@@ -22,7 +22,7 @@ Supply one to eight calls with explicit destination addresses and up to 24 KiB o
 
 ## Call results
 
-Send the original token calls to Pali. For the following calls with zero native `value`, Pali uses the Frame account’s `executeChecked(address,bytes)` internally. The account remains the caller of the token contract.
+Send the original token calls to Pali. For the following calls with zero native `value`, Pali uses the Frame account’s `executeChecked` internally. The account remains the caller of the token contract.
 
 - `transfer(address,uint256)` and token `approve` calls granting or clearing Permit2 access.
 - Both approvals in the consecutive sequence `approve(spender, n)` → call the spender → `approve(spender, 0)` for the same token and `n > 0`.

@@ -22,7 +22,7 @@ Gib ein bis acht Aufrufe mit expliziten Zieladressen und insgesamt höchstens 24
 
 ## Rückgabewerte
 
-Senden Sie die ursprünglichen Token-Aufrufe an Pali. Für die folgenden Aufrufe mit einem nativen `value` von null verwendet Pali intern die Funktion `executeChecked(address,bytes)` des Frame-Kontos. Das Konto selbst ruft weiterhin den Token-Vertrag auf.
+Senden Sie die ursprünglichen Token-Aufrufe an Pali. Für die folgenden Aufrufe mit einem nativen `value` von null verwendet Pali intern die Funktion `executeChecked` des Frame-Kontos. Das Konto selbst ruft weiterhin den Token-Vertrag auf.
 
 - `transfer(address,uint256)` und `approve` am Token-Vertrag, um Permit2 eine Freigabe zu erteilen oder sie zu widerrufen.
 - Beide Freigabeaufrufe für denselben Token in der direkten Folge `approve(spender, n)` → Aufruf von `spender` → `approve(spender, 0)` mit `n > 0`.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { id, Interface, keccak256, ZeroAddress, toBeHex, toQuantity } from 'ethers';
+import { concat, id, Interface, keccak256, ZeroAddress, toBeHex, toQuantity } from 'ethers';
 
 import type { CallsBundleStatus } from '../../../source/wallet/dappCallsBundles.ts';
 import type { DappGrant } from '../../../source/shared/dappTypes.ts';
@@ -314,8 +314,7 @@ for (const [selectedNetwork, chain] of [
     assert.equal((decoded.frames[0]!.data.length - 2) / 2, 64 + 48 + 5777);
     assert.deepEqual(decoded.frames.slice(-4).map(frame => frame.flags), [0, 4, 4, 0]);
     assert.deepEqual(decoded.frames.slice(-3).map(frame => frame.target), [calls[0]!.to, calls[1]!.to, null]);
-    assert.equal(decoded.frames.at(-1)!.data, new Interface(['function executeChecked(address,bytes)'])
-      .encodeFunctionData('executeChecked', [calls[2]!.to, calls[2]!.data]));
+    assert.equal(decoded.frames.at(-1)!.data, concat(['0x4e9b1d08', calls[2]!.to, calls[2]!.data!]));
     assert.deepEqual(decoded.frames.slice(-3).map(frame => frame.value), [2n, 3n, 0n]);
     const lookup = { ...scope, id: batchId };
     assert.equal((await frame.readBatchStatus!(lookup))?.status, 100);

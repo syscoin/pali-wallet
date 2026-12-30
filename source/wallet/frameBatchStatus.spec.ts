@@ -18,14 +18,12 @@ import { localPaymentLock } from './privateReceiptJournal';
 const sender = '0x' + 'ab'.repeat(20);
 const token = '0x' + '12'.repeat(20);
 const spender = '0x' + '34'.repeat(20);
-const checked = new Interface([
-  'function executeChecked(address,bytes)',
-  'function approve(address,uint256)',
-]);
-const approve = (value: number) =>
-  checked.encodeFunctionData('executeChecked', [
-    token,
-    checked.encodeFunctionData('approve', [spender, value]),
+const erc20 = new Interface(['function approve(address,uint256)']);
+const approve = (value: number, target = token) =>
+  concat([
+    '0x4e9b1d08',
+    target,
+    erc20.encodeFunctionData('approve', [spender, value]),
   ]);
 const blockHash = id('block');
 const log = { address: token, topics: [id('Paid')], data: '0x42' };
@@ -391,11 +389,11 @@ it.each([
   { data: approve(42) + '00' },
   { data: approve(42).slice(0, -2) },
   { data: '0xffffffff' + approve(42).slice(10) },
-  { data: approve(42).slice(0, 10) + 'ff' + approve(42).slice(12) },
-  { data: approve(42).slice(0, 74) + 'ff' + approve(42).slice(76) },
-  { data: approve(42).slice(0, 138) + 'ff' + approve(42).slice(140) },
-  { data: approve(42).slice(0, 202) + '0badcafe' + approve(42).slice(210) },
-  { data: approve(42).slice(0, -2) + '01' },
+  { data: approve(42).slice(0, 48) },
+  { data: approve(42, sender) },
+  { data: approve(42, spender) },
+  { data: approve(42).slice(0, 50) + '0badcafe' + approve(42).slice(58) },
+  { data: approve(42).slice(0, 58) + '01' + approve(42).slice(60) },
   { data: approve(0) },
   { flags: 0 },
 ])(
