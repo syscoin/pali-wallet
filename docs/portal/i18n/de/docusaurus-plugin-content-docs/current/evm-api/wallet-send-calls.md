@@ -43,6 +43,8 @@ Gib eine neue hexadezimale ID an und speichere sie vor dem Senden. Version 2 gib
 
 Nach dem Entfernen eines Status bleibt die ID für dieselbe Website und denselben Absender auf dieser Installation gesperrt. Bei `400` hat eine andere lokal signierte Frame-Transaktion dieselbe Nonce verbraucht. Pali prüft über den RPC-Anbieter bis zu acht Alternativen und die Finalität. Bei unklaren Daten oder einer Ersetzung auf einem anderen Gerät kann der Status bei `100` bleiben. Prüfe vor einer erneuten Signatur den Kontoverlauf.
 
+Fehlt später der Beleg der Ersatztransaktion, bleibt der Status bei `400`, solange der kanonische Block die Aufnahme bestätigt. Fehlt dieser Block oder widerspricht er dem gespeicherten Nachweis, schlägt die Statusprüfung fehl.
+
 Frame meldet `500`, wenn alle angeforderten Aufrufe rückgängig gemacht wurden. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) nennt nur Gasgebühren als Ausnahme. In diesen Netzwerken wird vor den Aufrufen die Nonce erhöht und der Inhaberschlüssel gewechselt. Auch eine erstmalige Kontobereitstellung bleibt bestehen. Der Schlüsselwechsel macht ausstehende ERC-1271-Signaturen ungültig. Prüfen Sie bestehende Freigaben separat.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

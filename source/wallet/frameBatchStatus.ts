@@ -41,6 +41,7 @@ type Scope = {
   sender: string;
 };
 type Submission = Scope & { id?: string; lockHeld?: boolean };
+type Replacement = { blockHash: string; blockNumber: string; hash: string };
 type Batch = {
   alternatives?: string[];
   appCount: number;
@@ -50,6 +51,7 @@ type Batch = {
   hash: string;
   key: string;
   nonceKey?: string;
+  replacement?: Replacement;
 };
 
 // Index by a digest to avoid storing origin and client ID in plaintext.
@@ -60,7 +62,8 @@ const limit = 256;
 // earliest hashes even if another fee bid is signed but never submitted.
 const maxAlternatives = 8;
 const maxUint64 = BigInt('0xffffffffffffffff');
-const maxHistorySize = limit * 1024;
+// A full row may contain eight candidates and the finalized block reference.
+const maxHistorySize = limit * 1280;
 function nonceKey(genesis: string, sender: string, nonce: bigint) {
   if (nonce < BigInt(0) || nonce >= maxUint64)
     throw Error('Invalid Frame nonce.');
@@ -85,6 +88,13 @@ function validBatch(entry: Batch) {
         entry.alternatives.every(
           (h) => isHexString(h, 32) && h !== ZeroHash && h !== entry.hash
         ))) &&
+    (entry.replacement === undefined ||
+      (entry.replacement !== null &&
+        entry.alternatives?.includes(entry.replacement.hash) &&
+        isHexString(entry.replacement.blockHash, 32) &&
+        entry.replacement.blockHash !== ZeroHash &&
+        typeof entry.replacement.blockNumber === 'string' &&
+        /^0x[1-9a-f][0-9a-f]{0,15}$/.test(entry.replacement.blockNumber))) &&
     typeof entry.deployed === 'boolean' &&
     Number.isSafeInteger(entry.appCount) &&
     entry.appCount > 0 &&
@@ -197,12 +207,16 @@ export async function rememberFrameAlternative(
   )
     throw Error('Invalid Frame replacement.');
   for (const row of affected) (row.alternatives ??= []).push(attempt.id);
+  await saveHistory(journal, rows);
+}
+
+async function saveHistory(journal: NevmHistoryJournal, rows: Batch[]) {
   const encoded = JSON.stringify(rows);
   if (encoded.length > maxHistorySize)
     throw Error('Invalid Frame batch history.');
   await journal.write(slot, encoded);
   if ((await journal.read(slot)) !== encoded)
-    throw Error('Could not save Frame alternatives.');
+    throw Error('Could not save Frame batch history.');
 }
 
 function identity(scope: Scope, id: string) {
@@ -400,13 +414,13 @@ async function includedFrame(
 
 // A missing receipt or a higher account nonce can also mean an RPC history
 // gap. Only a locally signed competitor in the finalized chain retires a batch.
-async function replaced(
+async function finalizedReplacement(
   request: Request,
   saved: Batch,
   sender: string,
   chainId: bigint
 ) {
-  if (!saved.nonceKey || !saved.alternatives?.length) return false;
+  if (!saved.nonceKey || !saved.alternatives?.length) return;
   try {
     const receipts = await Promise.all(
       saved.alternatives.map(async (hash) => ({
@@ -415,7 +429,7 @@ async function replaced(
       }))
     );
     const found = receipts.filter((candidate) => candidate.receipt !== null);
-    if (found.length !== 1) return false;
+    if (found.length !== 1) return;
     const { hash, receipt } = found[0]!;
     rpcObject(receipt);
     const anchor = await request('eth_getBlockByNumber', ['finalized', false]);
@@ -453,27 +467,69 @@ async function replaced(
     const finalHeight = quantity(final.number);
     const finalHash = word(final.hash);
     const nonce = quantity(count);
-    return (
+    verify(
       original === null &&
-      block.number === receipt.blockNumber &&
-      word(block.hash) === word(receipt.blockHash) &&
-      Array.isArray(block.transactions) &&
-      word(block.transactions[Number(quantity(receipt.transactionIndex))]) ===
-        hash &&
-      !block.transactions.some((id) => word(id) === saved.hash) &&
-      nonce > tx.nonce &&
-      nonce <= maxUint64 &&
-      header.number === anchor.number &&
-      word(header.hash) === anchorHash &&
-      (height !== mined || word(receipt.blockHash) === anchorHash) &&
-      finalHeight >= height &&
-      finalHeight <= maxUint64 &&
-      finalHash !== ZeroHash &&
-      (finalHeight !== height || finalHash === anchorHash)
+        block.number === receipt.blockNumber &&
+        word(block.hash) === word(receipt.blockHash) &&
+        Array.isArray(block.transactions) &&
+        word(block.transactions[Number(quantity(receipt.transactionIndex))]) ===
+          hash &&
+        !block.transactions.some((id) => word(id) === saved.hash) &&
+        nonce > tx.nonce &&
+        nonce <= maxUint64 &&
+        header.number === anchor.number &&
+        word(header.hash) === anchorHash &&
+        (height !== mined || word(receipt.blockHash) === anchorHash) &&
+        finalHeight >= height &&
+        finalHeight <= maxUint64 &&
+        finalHash !== ZeroHash &&
+        (finalHeight !== height || finalHash === anchorHash)
     );
+    return {
+      hash,
+      blockHash: word(receipt.blockHash),
+      blockNumber: toQuantity(mined),
+    };
   } catch {
-    return false;
+    return;
   }
+}
+
+// RPC runs outside the persistence lock. Re-read the row so a delayed poll
+// cannot restore a cleared wallet or lose a newer bid or finality observation.
+async function reconcileReplacement(
+  journal: NevmHistoryJournal,
+  saved: Batch,
+  observation: Replacement | 'original' | undefined
+) {
+  return journal.lock(slot, async () => {
+    const rows = await entries(journal);
+    const row = rows.find(
+      (r) =>
+        r.key === saved.key &&
+        r.genesis === saved.genesis &&
+        r.hash === saved.hash &&
+        r.nonceKey === saved.nonceKey &&
+        r.created === saved.created
+    );
+    if (!row || !observation) return row;
+    if (observation === 'original') {
+      if (!row.replacement) return row;
+      delete row.replacement;
+    } else if (row.replacement) {
+      verify(
+        row.replacement.hash === observation.hash &&
+          row.replacement.blockNumber === observation.blockNumber &&
+          row.replacement.blockHash === observation.blockHash
+      );
+      return row;
+    } else {
+      verify(row.alternatives?.includes(observation.hash));
+      row.replacement = observation;
+    }
+    await saveHistory(journal, rows);
+    return row;
+  });
 }
 
 export async function getFrameBatchStatus(
@@ -501,13 +557,38 @@ export async function getFrameBatchStatus(
   const common = { id, version: '2.0.0' as const, atomic: true, chainId };
   const { hash, deployed, appCount } = saved;
   const receipt = await request('eth_getTransactionReceipt', [hash]);
-  if (receipt === null)
-    return {
-      ...common,
-      status: (await replaced(request, saved, sender, BigInt(target.chainId)))
-        ? 400
-        : 100,
-    };
+  if (receipt === null) {
+    if (!saved.nonceKey) return { ...common, status: 100 };
+    const confirmed = saved.replacement
+      ? undefined
+      : await finalizedReplacement(
+          request,
+          saved,
+          sender,
+          BigInt(target.chainId)
+        );
+    const current = await reconcileReplacement(journal, saved, confirmed);
+    if (!current) return;
+    if (!current.replacement) return { ...common, status: 100 };
+    if (!confirmed) {
+      // Receipts can be pruned independently of blocks. Never use retained
+      // finality against conflicting canonical inclusion or a different chain.
+      const replacement = current.replacement;
+      const block = await request('eth_getBlockByNumber', [
+        replacement.blockNumber,
+        false,
+      ]);
+      rpcObject(block);
+      verify(
+        block.number === replacement.blockNumber &&
+          word(block.hash) === replacement.blockHash &&
+          Array.isArray(block.transactions) &&
+          block.transactions.some((txId) => word(txId) === replacement.hash) &&
+          !block.transactions.some((txId) => word(txId) === hash)
+      );
+    }
+    return { ...common, status: 400 };
+  }
   rpcObject(receipt);
   const { tx, blockNumber, gasUsed } = await includedFrame(
     request,
@@ -576,6 +657,8 @@ export async function getFrameBatchStatus(
   // Both RPCs derive the summary from frame results, including on zkSYS
   // where the outer VM invocation succeeds even if the application failed.
   verify(receipt.status === status);
+  if (saved.alternatives?.length)
+    await reconcileReplacement(journal, saved, 'original');
   return {
     ...common,
     status: failed ? 500 : 200,

@@ -45,7 +45,9 @@ Pali keeps up to 256 status records for at least 24 hours each. Once a record ex
 
 Status `400` means another locally signed Frame consumed this sender’s nonce and Pali will not retry the batch. Pali checks the replacement’s signed bytes, receipt, canonical block and finalized account nonce through the configured RPC. It returns no replacement details to the site. RPC consistency checks cannot independently prove finality against a dishonest provider.
 
-A missing receipt or higher nonce alone keeps the batch at `100`. Pali checks up to eight locally recorded alternatives per batch. A transaction from another device, missing historical data or uncertain finality can leave the status pending. Check account history before signing again.
+After confirming a replacement, Pali retains its transaction hash and block reference with the batch. If the replacement receipt disappears, the status stays at `400` while the canonical block still confirms inclusion. If that block is missing or conflicts with the record, the status request fails verification. A verified receipt for the original transaction takes precedence.
+
+Before confirmation, a missing receipt or higher nonce alone keeps the batch at `100`. Pali checks up to eight locally recorded alternatives per batch. A transaction from another device, missing historical data or uncertain finality can leave the status pending. Check account history before signing again.
 
 Frame reports `500` when all requested calls roll back. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) lists only gas charges as an exception. Here the nonce advances and the owner key rotates before the calls. First-use account deployment also persists. Rotation invalidates outstanding ERC-1271 signatures. Check existing allowances separately.
 

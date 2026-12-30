@@ -43,6 +43,8 @@ Fournissez un nouvel identifiant hexadécimal et enregistrez-le avant l’envoi.
 
 Même après la suppression du statut, le même site et le même expéditeur ne peuvent pas réutiliser cet identifiant sur cette installation. `400` indique qu’une autre transaction Frame signée localement a consommé le même nonce. Pali examine jusqu’à huit transactions et leur finalité via le fournisseur RPC. Si les données sont incomplètes ou si le remplacement a été signé sur un autre appareil, le statut peut rester à `100`. Consultez l’historique du compte avant de signer à nouveau.
 
+Si le reçu de la transaction de remplacement disparaît, le statut reste à `400` tant que le bloc canonique confirme son inclusion. Si ce bloc est absent ou contredit les données enregistrées, la vérification échoue.
+
 Frame renvoie `500` lorsque tous les appels demandés ont été annulés. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) ne cite que les frais de gas comme exception. Sur ces réseaux, le nonce augmente et la clé du propriétaire change avant les appels. Le déploiement initial du compte est également conservé. La rotation invalide les signatures ERC-1271 en attente. Vérifiez séparément les autorisations existantes.
 
 [Frames et alertes des gardiens](../users/frames-and-guardians.md)

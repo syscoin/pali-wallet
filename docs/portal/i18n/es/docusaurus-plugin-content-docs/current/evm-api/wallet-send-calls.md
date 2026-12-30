@@ -43,6 +43,8 @@ Proporciona un ID hexadecimal nuevo y guárdalo antes del envío. La versión 2 
 
 Aunque se elimine el estado, el mismo sitio y remitente no pueden reutilizar el ID en esta instalación. `400` indica que otra transacción Frame firmada localmente consumió el mismo nonce. Pali revisa hasta ocho alternativas y su finalidad mediante el proveedor RPC. Si faltan datos o el reemplazo se firmó en otro dispositivo, el estado puede seguir en `100`. Revisa el historial antes de volver a firmar.
 
+Si después desaparece el recibo del reemplazo, el estado sigue en `400` mientras el bloque canónico confirme su inclusión. Si el bloque falta o contradice los datos guardados, la consulta falla.
+
 Frame devuelve `500` si se revierten todas las llamadas solicitadas. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) solo menciona los cargos de gas como excepción. En estas redes, el nonce avanza y la clave del propietario rota antes de las llamadas. También se conserva el despliegue inicial de la cuenta. La rotación invalida las firmas ERC-1271 pendientes. Comprueba los permisos existentes por separado.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)

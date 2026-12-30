@@ -639,6 +639,7 @@ async function replacedBatch(chain: 57 | 5700 | 5757, legacy = false) {
           if (params[0] === '0x3') return state.block;
           return state.canonical;
         case 'eth_getRawTransactionByHash':
+          if (params[0] === record.hash) return rpc.raw;
           return params[0] === state.found?.transactionHash ? state.raw : null;
         case 'eth_getTransactionReceipt':
           if (params[0] === record.hash)
@@ -672,6 +673,7 @@ async function replacedBatch(chain: 57 | 5700 | 5757, legacy = false) {
   };
   return {
     read: () => getFrameBatchStatus({ ...query, fetch }),
+    query: { ...query, fetch },
     reads,
     state,
     tx,
@@ -686,26 +688,38 @@ async function replacedBatch(chain: 57 | 5700 | 5757, legacy = false) {
 }
 
 it.each([57, 5700, 5757] as const)(
-  'retires only an absent batch with a canonical finalized local replacement on %i',
+  'keeps finalized replacements after receipt loss and restart on %i',
   async (chain) => {
-    const { read, state, save, replacement, data, reads, other } =
+    const { read, state, save, replacement, data, reads, query, hash } =
       await replacedBatch(chain);
-    // Later bids may never make it to the network.
     await save({ ...replacement, maxFee: replacement.maxFee + BigInt(1) });
-    const before = [...data];
-    await expect(read()).resolves.toEqual({
+    const included = state.found;
+    state.found = null;
+    await expect(read()).resolves.toMatchObject({ status: 100 });
+    state.found = included;
+    const anchor = state.first;
+    state.first = state.second = { ...anchor, number: '0x2' };
+    await expect(read()).resolves.toMatchObject({ status: 100 });
+    state.first = state.second = anchor;
+    const result = {
       status: 400,
       id: '0xaBcd',
       chainId: toQuantity(chain),
       atomic: true,
       version: '2.0.0',
-    });
-    other.status = '0x0';
-    other.frameReceipts[other.frameReceipts.length - 1].status = '0x0';
-    await expect(read()).resolves.toMatchObject({ status: 400 });
+    };
+    await expect(read()).resolves.toEqual(result);
     state.found = null;
-    await expect(read()).resolves.toMatchObject({ status: 100 });
-    expect([...data]).toEqual(before);
+    await expect(read()).resolves.toEqual(result);
+    const copy = setup(chain);
+    for (const [key, value] of data)
+      if (value.startsWith('[')) copy.data.set(key, value);
+    await expect(
+      getFrameBatchStatus({ ...query, journal: copy.record.journal })
+    ).resolves.toEqual(result);
+    expect(copy.record.journal.write).not.toHaveBeenCalled();
+    const [row] = JSON.parse([...copy.data.values()][0]);
+    expect(row.replacement).toEqual({ hash, blockHash, blockNumber: '0x3' });
     expect(
       reads.every(
         (method) => method.startsWith('eth_get') || method === 'eth_chainId'
@@ -713,6 +727,124 @@ it.each([57, 5700, 5757] as const)(
     ).toBe(true);
   }
 );
+
+it('a reverted replacement also consumes the nonce', async () => {
+  const { read, other, state } = await replacedBatch(57);
+  other.status = '0x0';
+  other.frameReceipts[other.frameReceipts.length - 1].status = '0x0';
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+  state.found = null;
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+});
+
+it('checks the retained block and gives a verified original receipt precedence', async () => {
+  const { read, state, receipt, hash } = await replacedBatch(5757);
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+  state.found = null;
+  state.block.hash = id('different block');
+  await expect(read()).rejects.toThrow('verify');
+  state.block.hash = blockHash;
+  state.block.transactions = [];
+  await expect(read()).rejects.toThrow('verify');
+  state.block.transactions = [hash, receipt.transactionHash];
+  await expect(read()).rejects.toThrow('verify');
+  state.block.transactions = [hash];
+  state.original = receipt;
+  await expect(read()).rejects.toThrow('verify');
+  state.original = null;
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+  state.block.transactions = [receipt.transactionHash];
+  state.original = receipt;
+  await expect(read()).resolves.toMatchObject({ status: 200 });
+  state.original = null;
+  await expect(read()).resolves.toMatchObject({ status: 100 });
+});
+
+it('does not report a durable replacement when persistence loses the write', async () => {
+  const { read, record, state } = await replacedBatch(57);
+  record.journal.write.mockImplementationOnce(async () => undefined);
+  await expect(read()).rejects.toThrow('save');
+  state.found = null;
+  await expect(read()).resolves.toMatchObject({ status: 100 });
+});
+
+it('does not restore a wallet cleared while the finality check was in flight', async () => {
+  const { query, data } = await replacedBatch(5700);
+  const fetch = async (url: string, init: RequestInit) => {
+    data.clear();
+    return query.fetch(url, init);
+  };
+  await expect(
+    getFrameBatchStatus({ ...query, fetch })
+  ).resolves.toBeUndefined();
+  expect(data.size).toBe(0);
+});
+
+it.each([true, false])(
+  'an earlier poll observes concurrent finality with a previously known bid (%s)',
+  async (known) => {
+    const { query, read, state, data } = await replacedBatch(57);
+    if (!known) {
+      // The first poll took its snapshot before the competing bid was signed.
+      const [row] = JSON.parse(
+        [...data.values()].find((s) => s.startsWith('['))!
+      );
+      delete row.alternatives;
+      query.journal.read.mockResolvedValueOnce(JSON.stringify([row]));
+    }
+    let delayed = true;
+    const fetch = async (url: string, init: RequestInit) => {
+      if (delayed) {
+        delayed = false;
+        await expect(read()).resolves.toMatchObject({ status: 400 });
+        state.found = null;
+      }
+      return query.fetch(url, init);
+    };
+    await expect(
+      getFrameBatchStatus({ ...query, fetch })
+    ).resolves.toMatchObject({ status: 400 });
+  }
+);
+
+it('preserves competing bids and other batches added during a poll', async () => {
+  const { query, record, replacement, save, data, hash } = await replacedBatch(
+    57
+  );
+  let bid: string | undefined;
+  const fetch = async (url: string, init: RequestInit) => {
+    if (!bid) {
+      const later = await save({
+        ...replacement,
+        maxFee: replacement.maxFee + BigInt(1),
+      });
+      bid = later.id;
+      await recordFrameBatch({ ...record, id: '0xfeed' });
+    }
+    return query.fetch(url, init);
+  };
+  await expect(getFrameBatchStatus({ ...query, fetch })).resolves.toMatchObject(
+    { status: 400 }
+  );
+  const [later, original] = JSON.parse(
+    [...data.values()].find((s) => s.startsWith('['))!
+  );
+  expect(later.replacement).toBeUndefined();
+  expect(original.alternatives).toEqual([hash, bid]);
+  expect(original.replacement.hash).toBe(hash);
+});
+
+it('rejects retained evidence outside the signed alternatives', async () => {
+  const { read, data } = await replacedBatch(57);
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+  for (const [key, value] of data) {
+    if (!value.startsWith('[')) continue;
+    const rows = JSON.parse(value);
+    rows[0].replacement.hash = id('unrecorded');
+    data.set(key, JSON.stringify(rows));
+  }
+  await expect(read()).rejects.toThrow('history');
+});
 
 it.each([
   'missing',
