@@ -957,3 +957,25 @@ it.each([57, 5700, 5757] as const)(
     expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
   }
 );
+
+it.each([57, 5700, 5757] as const)(
+  'links a signed ordinary replacement to the submitted batch on %i',
+  async (chain) => {
+    const { prepare, review, broadcasts, slots } = await batchSite(chain);
+    await (await prepare('0xab')).confirm();
+    const ordinary = await review();
+    expect(ordinary.view.button).toBe('Replace');
+    const replacement = await ordinary.confirm();
+    expect(broadcasts).toHaveLength(2);
+    const [batch, next] = broadcasts.map((raw) => decodeFrameTransaction(raw));
+    expect(next.nonce).toBe(batch.nonce);
+    expect(next.sender).toBe(batch.sender);
+    expect(frameTransactionId(next)).toBe(replacement);
+    const history = [...slots.values()].find((row) =>
+      row.includes(frameTransactionId(batch))
+    );
+    expect(JSON.parse(history!)[0].alternatives).toEqual([replacement]);
+    expect(history).not.toContain(broadcasts[1]);
+  },
+  40000
+);

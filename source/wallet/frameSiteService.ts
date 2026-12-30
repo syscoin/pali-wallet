@@ -411,6 +411,8 @@ export async function openFrameSite(
             id: call.id,
             lockHeld: true,
             appCount: call.requests.length,
+            nonce: review.nonce,
+            priorHash: previous?.id,
             deployed: review.factory === null,
           }
         : undefined;

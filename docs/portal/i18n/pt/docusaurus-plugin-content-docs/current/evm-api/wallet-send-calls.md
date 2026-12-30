@@ -41,6 +41,8 @@ Ambas as autorizações devem corresponder ao valor exato de entrada. Não é pr
 
 Forneça um novo ID hexadecimal e salve-o antes do envio. A versão 2 retorna `{ id }`. Consulte periodicamente `wallet_getCallsStatus` com `params: [id]` usando a mesma origem, conta e rede. O status `100` indica que o lote está pendente, `200` que foi incluído com sucesso em um bloco e `500` que o grupo de chamadas do aplicativo foi revertido. A inclusão pode mudar até a finalização do bloco. Se a resposta se perder ou se ocorrer o erro `5720` de ID duplicado, verifique o status antes de solicitar outra assinatura. Consultar o status nunca retransmite a transação.
 
+Mesmo depois da remoção do estado, o mesmo site e remetente não podem reutilizar o ID nesta instalação. `400` indica que outra transação Frame assinada localmente consumiu o mesmo nonce. A Pali examina até oito alternativas e verifica a finalidade pelo provedor RPC. Se faltarem dados ou a substituição tiver sido assinada em outro dispositivo, o estado poderá permanecer em `100`. Confira o histórico da conta antes de assinar novamente.
+
 O Frame retorna `500` quando todas as chamadas solicitadas são revertidas. A [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) prevê como exceção apenas a cobrança de gás. Nessas redes, o nonce avança e a chave do proprietário muda antes das chamadas. A implantação inicial da conta também é mantida. A rotação invalida as assinaturas ERC-1271 pendentes. Verifique as autorizações existentes separadamente.
 
 [Frames e alertas de guardiões](../users/frames-and-guardians.md)

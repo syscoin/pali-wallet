@@ -104,7 +104,7 @@ export function NativeCallsStatus({
       {
         100: t('mobile.connections.pending'),
         200: t('mobile.connections.confirmed'),
-        400: t('mobile.connections.notSubmitted'),
+        400: view.frameSender ? t('transactions.replaced') : t('mobile.connections.notSubmitted'),
         500: appReverted ? t('send.frameApplicationReverted') : t('mobile.connections.reverted'),
         600: t('mobile.connections.partiallyReverted'),
       } as Record<number, string>

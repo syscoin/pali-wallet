@@ -41,6 +41,8 @@ Beide Freigaben müssen dem exakten Eingabebetrag entsprechen. Eine Permit-Signa
 
 Gib eine neue hexadezimale ID an und speichere sie vor dem Senden. Version 2 gibt `{ id }` zurück. Frage `wallet_getCallsStatus` mit `params: [id]` vom selben Ursprung, Konto und Netzwerk ab. Status `100` bedeutet ausstehend, `200` erfolgreich in einen Block aufgenommen und `500`, dass die Anwendungsaufrufe rückgängig gemacht wurden. Bis zur Finalität kann sich die Aufnahme noch ändern. Geht die Antwort verloren oder meldet Fehler `5720` eine doppelte ID, prüfe den Status, bevor du eine weitere Signatur anforderst. Eine Statusabfrage sendet die Transaktion nie erneut.
 
+Nach dem Entfernen eines Status bleibt die ID für dieselbe Website und denselben Absender auf dieser Installation gesperrt. Bei `400` hat eine andere lokal signierte Frame-Transaktion dieselbe Nonce verbraucht. Pali prüft über den RPC-Anbieter bis zu acht Alternativen und die Finalität. Bei unklaren Daten oder einer Ersetzung auf einem anderen Gerät kann der Status bei `100` bleiben. Prüfe vor einer erneuten Signatur den Kontoverlauf.
+
 Frame meldet `500`, wenn alle angeforderten Aufrufe rückgängig gemacht wurden. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) nennt nur Gasgebühren als Ausnahme. In diesen Netzwerken wird vor den Aufrufen die Nonce erhöht und der Inhaberschlüssel gewechselt. Auch eine erstmalige Kontobereitstellung bleibt bestehen. Der Schlüsselwechsel macht ausstehende ERC-1271-Signaturen ungültig. Prüfen Sie bestehende Freigaben separat.
 
 [Frames und Warnungen zur Wiederherstellung](../users/frames-and-guardians.md)

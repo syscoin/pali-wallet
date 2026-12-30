@@ -41,6 +41,12 @@ Both grants must match the exact input. No permit signature is needed. Pali acce
 
 Supply a fresh hex ID and save it before submission. Version 2 returns `{ id }`. Poll `wallet_getCallsStatus` with `params: [id]` from the same origin, account and network. Status `100` means pending, `200` means included successfully and `500` means the application group reverted. Inclusion can change before finality. If the reply is lost or you see duplicate ID error `5720`, check status before requesting any further signature. Polling never rebroadcasts a transaction.
 
+Pali keeps up to 256 status records for at least 24 hours each. Once a record expires, the same origin and sender still cannot reuse its ID on this installation, even on another network.
+
+Status `400` means another locally signed Frame consumed this sender’s nonce and Pali will not retry the batch. Pali checks the replacement’s signed bytes, receipt, canonical block and finalized account nonce through the configured RPC. It returns no replacement details to the site. RPC consistency checks cannot independently prove finality against a dishonest provider.
+
+A missing receipt or higher nonce alone keeps the batch at `100`. Pali checks up to eight locally recorded alternatives per batch. A transaction from another device, missing historical data or uncertain finality can leave the status pending. Check account history before signing again.
+
 Frame reports `500` when all requested calls roll back. [ERC-5792](https://eips.ethereum.org/EIPS/eip-5792) lists only gas charges as an exception. Here the nonce advances and the owner key rotates before the calls. First-use account deployment also persists. Rotation invalidates outstanding ERC-1271 signatures. Check existing allowances separately.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)

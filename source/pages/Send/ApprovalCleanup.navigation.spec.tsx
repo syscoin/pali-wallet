@@ -632,3 +632,21 @@ it.each([true, false])(
     expect(mockClose).toHaveBeenCalled();
   }
 );
+
+it('identifies a finalized Frame replacement without showing another transaction', () => {
+  mockQuery = {
+    host: 'https://dapp.example',
+    eventName: 'wallet_showCallsStatus',
+    frameBatch: true,
+    callsStatus: {
+      id: '0x1234',
+      status: 400,
+      atomic: true,
+      chainId: '0x167d',
+      version: '2.0.0',
+    },
+  };
+  render(<CallsStatus />);
+  expect(screen.getByText('transactions.replaced (400)')).toBeDefined();
+  expect(screen.queryByText('send.frameRotationPersisted')).toBeNull();
+});

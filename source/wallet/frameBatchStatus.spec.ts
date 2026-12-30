@@ -4,12 +4,17 @@ import {
   ZeroHash,
   concat,
   encodeBase64,
+  getAddress,
   getBytes,
   id,
   toQuantity,
 } from 'ethers';
 
-import { encodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
+import {
+  encodeFrameTransaction,
+  frameTransactionId,
+  frameSigningHash,
+} from './eip8141Frame.mjs';
 import {
   NATIVE_ACCOUNT_FACTORY,
   PRIVATE_SHRINCS_VERIFIER,
@@ -21,6 +26,7 @@ import {
   reserveFrameBatch,
 } from './frameBatchStatus';
 import { fixture, network, origin } from './frameRpc.fixture';
+import { frameSiteJournal } from './frameSiteJournal';
 import { localPaymentLock } from './privateReceiptJournal';
 
 const sender = '0x' + 'ab'.repeat(20);
@@ -556,3 +562,272 @@ it.each([
     await expect(getFrameBatchStatus(query)).rejects.toThrow();
   }
 );
+
+// Exercise the shared journal used by both ordinary sends and batches.
+// Fixture bytes model the signed envelope already accepted by the signer.
+async function replacedBatch(chain: 57 | 5700 | 5757, legacy = false) {
+  const { query, record, tx, rpc, receipt, data } = setup(
+    chain,
+    chain !== 5700
+  );
+  const save = async (candidate: typeof tx) => {
+    const journal = frameSiteJournal(
+      record.journal,
+      new Uint8Array(32),
+      rpc.genesis.hash,
+      {
+        chainId: candidate.chainId,
+        sender: getAddress(sender),
+        nonce: candidate.nonce,
+        signingHash: frameSigningHash(candidate),
+      },
+      () => undefined
+    );
+    const signed = {
+      id: frameTransactionId(candidate),
+      raw: encodeFrameTransaction(candidate),
+    };
+    await journal((_, persist) => persist(signed));
+    return signed;
+  };
+  await save(tx);
+  await recordFrameBatch({
+    ...record,
+    nonce: legacy ? undefined : tx.nonce,
+    id: query.id,
+  });
+  const replacement = {
+    ...tx,
+    frames: [
+      ...tx.frames.slice(0, -3),
+      { ...tx.frames[tx.frames.length - 2], flags: 0 },
+    ],
+    maxFee: tx.maxFee + BigInt(1),
+  };
+  const { id: hash, raw } = await save(replacement);
+  const other = {
+    ...receipt,
+    transactionHash: hash,
+    frameReceipts: receipt.frameReceipts.slice(0, -2),
+    logs: [],
+  };
+  const finalized = { number: '0x7', hash: id('anchor') };
+  const state = {
+    raw,
+    count: toQuantity(tx.nonce + BigInt(1)),
+    first: finalized,
+    second: finalized,
+    canonical: finalized,
+    block: { ...rpc.block, transactions: [hash] },
+    found: other as typeof other | null,
+    original: null as typeof receipt | null,
+  };
+  let finals = 0,
+    originalRequests = 0;
+  const reads: string[] = [];
+  const fetch = async (_: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    function result(method: string, params: string[]) {
+      reads.push(method);
+      switch (method) {
+        case 'eth_chainId':
+          return rpc.chainId;
+        case 'eth_getBlockByNumber':
+          if (params[0] === '0x0') return rpc.genesis;
+          if (params[0] === 'finalized')
+            return finals++ % 2 ? state.second : state.first;
+          if (params[0] === '0x3') return state.block;
+          return state.canonical;
+        case 'eth_getRawTransactionByHash':
+          return params[0] === state.found?.transactionHash ? state.raw : null;
+        case 'eth_getTransactionReceipt':
+          if (params[0] === record.hash)
+            return originalRequests++ ? state.original : null;
+          return params[0] === state.found?.transactionHash
+            ? state.found
+            : null;
+        case 'eth_getTransactionCount':
+          if (
+            JSON.stringify(params[1]) !==
+            JSON.stringify({
+              blockHash: finalized.hash,
+              requireCanonical: true,
+            })
+          )
+            throw Error('unpinned nonce');
+          return state.count;
+        default:
+          throw Error(method);
+      }
+    }
+    const reply = (wire: any) => ({
+      jsonrpc: '2.0',
+      id: wire.id,
+      result: result(wire.method, wire.params),
+    });
+    return new Response(
+      JSON.stringify(Array.isArray(body) ? body.map(reply) : reply(body)),
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+  return {
+    read: () => getFrameBatchStatus({ ...query, fetch }),
+    reads,
+    state,
+    tx,
+    replacement,
+    save,
+    data,
+    hash,
+    other,
+    receipt,
+    record,
+  };
+}
+
+it.each([57, 5700, 5757] as const)(
+  'retires only an absent batch with a canonical finalized local replacement on %i',
+  async (chain) => {
+    const { read, state, save, replacement, data, reads, other } =
+      await replacedBatch(chain);
+    // Later bids may never make it to the network.
+    await save({ ...replacement, maxFee: replacement.maxFee + BigInt(1) });
+    const before = [...data];
+    await expect(read()).resolves.toEqual({
+      status: 400,
+      id: '0xaBcd',
+      chainId: toQuantity(chain),
+      atomic: true,
+      version: '2.0.0',
+    });
+    other.status = '0x0';
+    other.frameReceipts[other.frameReceipts.length - 1].status = '0x0';
+    await expect(read()).resolves.toMatchObject({ status: 400 });
+    state.found = null;
+    await expect(read()).resolves.toMatchObject({ status: 100 });
+    expect([...data]).toEqual(before);
+    expect(
+      reads.every(
+        (method) => method.startsWith('eth_get') || method === 'eth_chainId'
+      )
+    ).toBe(true);
+  }
+);
+
+it.each([
+  'missing',
+  'older',
+  'reorg',
+  'regression',
+  'different-final',
+  'index',
+  'wrong-receipt',
+  'wrong-raw',
+  'nonce',
+  'bad-count',
+  'unavailable',
+  'original',
+  'wrong-chain',
+  'sender',
+  'wrong-block',
+  'both-in-block',
+  'missing-frames',
+  'wrong-summary',
+  'wrong-nonce',
+])(
+  'keeps missing batches pending with uncertain replacement evidence (%s)',
+  async (change) => {
+    const { read, state, tx, hash, other, receipt, data } = await replacedBatch(
+      57
+    );
+    switch (change) {
+      case 'missing':
+        state.found = null;
+        break;
+      case 'older':
+        state.first = { ...state.first, number: '0x2' };
+        break;
+      case 'reorg':
+        state.canonical = { ...state.first, hash: id('fork') };
+        break;
+      case 'regression':
+        state.second = { ...state.first, number: '0x6' };
+        break;
+      case 'different-final':
+        state.second = { ...state.first, hash: id('fork') };
+        break;
+      case 'index':
+        other.transactionIndex = '0x1';
+        break;
+      case 'wrong-receipt':
+        other.transactionHash = receipt.transactionHash;
+        break;
+      case 'wrong-raw':
+        state.raw = encodeFrameTransaction(tx);
+        break;
+      case 'nonce':
+        state.count = toQuantity(tx.nonce);
+        break;
+      case 'bad-count':
+        state.count = '0x00';
+        break;
+      case 'unavailable':
+        state.first = null as any;
+        break;
+      case 'original':
+        state.original = receipt;
+        break;
+      case 'sender':
+        other.from = spender;
+        break;
+      case 'missing-frames':
+        other.frameReceipts.pop();
+        break;
+      case 'both-in-block':
+        state.block.transactions.push(receipt.transactionHash);
+        break;
+      case 'wrong-summary':
+        other.status = '0x0';
+        break;
+      case 'wrong-block':
+        state.block.transactions = [receipt.transactionHash];
+        break;
+      case 'wrong-chain':
+      case 'wrong-nonce': {
+        const forged =
+          change === 'wrong-chain'
+            ? { ...tx, chainId: BigInt(5757) }
+            : { ...tx, nonce: tx.nonce - BigInt(1) };
+        // Model inconsistent local metadata and a peer that agrees with it.
+        const bad = frameTransactionId(forged);
+        for (const [slot, value] of data)
+          if (value.startsWith('[')) data.set(slot, value.replace(hash, bad));
+        state.raw = encodeFrameTransaction(forged);
+        other.transactionHash = bad;
+        state.block.transactions = [bad];
+        break;
+      }
+    }
+    await expect(read()).resolves.toMatchObject({ status: 100 });
+  }
+);
+
+it('keeps earlier metadata pending without probing for unknown replacements', async () => {
+  const { read, reads } = await replacedBatch(5757, true);
+  await expect(read()).resolves.toMatchObject({ status: 100 });
+  expect(reads).toEqual([
+    'eth_chainId',
+    'eth_getBlockByNumber',
+    'eth_getTransactionReceipt',
+  ]);
+});
+
+it('bounds the number of contenders while preserving the first signed replacement', async () => {
+  const { read, reads, replacement, save } = await replacedBatch(57);
+  for (let i = 1; i < 12; ++i)
+    await save({ ...replacement, maxFee: replacement.maxFee + BigInt(i) });
+  await expect(read()).resolves.toMatchObject({ status: 400 });
+  expect(
+    reads.filter((method) => method === 'eth_getTransactionReceipt')
+  ).toHaveLength(10);
+});

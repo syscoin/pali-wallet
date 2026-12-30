@@ -7,6 +7,7 @@ import { dispatchBackgroundEvent } from 'utils/browser';
 import { ellipsis } from 'utils/format';
 import {
   CALLS_STATUS_CONFIRMED,
+  CALLS_STATUS_OFFCHAIN_FAILURE,
   CALLS_STATUS_PARTIALLY_REVERTED,
   CALLS_STATUS_PENDING,
   CALLS_STATUS_REVERTED,
@@ -60,6 +61,11 @@ export const CallsStatus: React.FC = () => {
     callsStatus.receipts?.length === 1 &&
     callsStatus.receipts[0].status === '0x0';
   const statusLabel = (() => {
+    if (
+      frameBatch === true &&
+      callsStatus?.status === CALLS_STATUS_OFFCHAIN_FAILURE
+    )
+      return t('transactions.replaced');
     switch (callsStatus?.status) {
       case CALLS_STATUS_PENDING:
         return t('send.pending');
