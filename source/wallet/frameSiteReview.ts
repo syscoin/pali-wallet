@@ -387,7 +387,7 @@ function describeBatch(
       rows.push(row(prefix + label, value));
     dataRows.push(row(prefix + 'Call data', call.data));
   }
-  return [...rows, ...dataRows];
+  return { details: rows, dataRows };
 }
 
 export type FrameSiteSummary = {
@@ -421,9 +421,13 @@ export function frameSiteReview(
   const fee = (n: bigint) =>
     formatEther(n) + (chainId === 5757 ? ' SYS or zkSYS' : ' ' + symbol);
   const batch = 'calls' in action;
-  const details = batch
+  const { details, dataRows } = batch
     ? describeBatch(action, chainId, sender, amount)
-    : describe(action, chainId, sender);
+    : {
+        details: describe(action, chainId, sender),
+        dataRows:
+          action.data === '0x' ? [] : [row('Call data', hexlify(action.data))],
+      };
   const heading =
     details[0]?.label === 'Request' && !prior
       ? details.shift()?.value
@@ -476,9 +480,7 @@ export function frameSiteReview(
           ? '0 (original key)'
           : String(review.rotation)
       ),
-      ...(batch || action.data === '0x'
-        ? []
-        : [row('Call data', hexlify(action.data))]),
+      ...dataRows,
     ],
   };
 }

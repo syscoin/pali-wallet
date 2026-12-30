@@ -137,6 +137,24 @@ it('shows the ordered token, Permit2, swap and revoke instructions without trust
     '5. If ERC-20': expect.stringMatching(/Revoke.*NFT/),
   });
 });
+it('puts fees and sender before the complete raw payload even on replacement', () => {
+  const calls = [
+    call(token, '0x' + 'ab'.repeat(16 * 1024)),
+    call(other, '0x1234'),
+  ];
+  for (const prior of [undefined, { id: ZeroHash, maxFee: BigInt(17) }]) {
+    const { rows } = review(calls, prior);
+    const firstData = rows.length - calls.length;
+    expect(rows.slice(firstData).map((r) => r.value)).toEqual(
+      calls.map((c) => c.data)
+    );
+    const labels = rows.slice(0, firstData).map((r) => r.label);
+    expect(labels).toContain('Maximum fee');
+    expect(labels).toContain('From');
+    if (prior) expect(labels).toContain('Earlier maximum fee');
+  }
+});
+
 it('leaves ambiguous NFT approvals and mismatched grant pairs unchecked', () => {
   const approve = (spender: string, n: number) =>
     call(token, erc.encodeFunctionData('approve', [spender, n]));
