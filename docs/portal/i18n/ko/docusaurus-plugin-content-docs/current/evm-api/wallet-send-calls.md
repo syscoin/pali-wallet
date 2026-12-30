@@ -22,12 +22,12 @@ async function sendBatch(account, calls, id) {
 
 ## 호출 반환값
 
-업데이트된 Syscoin 프로필만 서명에 포함되는 `RequireTrue` 플래그(`0x08`)를 지원합니다. 사이트의 RPC 요청은 그대로 유지됩니다. 네이티브 통화의 `value`가 0인 표준 토큰 호출 중 다음 호출의 반환값을 Pali가 자동으로 확인합니다.
+원래 토큰 호출을 Pali에 보내세요. 네이티브 통화의 `value`가 0인 다음 호출에 대해 Pali는 Frame 계정의 `executeChecked(address,bytes)`를 내부적으로 사용합니다. 토큰 계약을 호출하는 주체는 여전히 해당 계정입니다.
 
 - `transfer(address,uint256)` 및 Permit2에 권한을 부여하거나 취소하는 토큰의 `approve` 호출
 - 같은 토큰에서 `approve(spender, n)` → `spender` 호출 → `approve(spender, 0)`이 연속으로 실행될 때 양쪽의 승인 호출(`n > 0`)
 
-그 외의 단독 승인과 `transferFrom`은 ERC-721과 선택자가 같아서 자동으로 확인하지 않습니다. 플래그가 설정된 호출은 ABI 형식의 `true`를 정확히 32바이트로 반환해야 합니다. 호출이 리버트되거나 플래그가 설정된 호출이 `false`, 빈 값 또는 잘못된 형식의 데이터를 반환하면 앱의 모든 호출이 취소되고 이전 승인 한도가 복원됩니다. 수수료 부과와 키 교체는 유지될 수 있습니다.
+그 외의 단독 승인과 `transferFrom`은 ERC-721과 선택자가 같아서 자동으로 확인하지 않습니다. 검사 대상 호출은 ABI 형식의 `true`를 정확히 32바이트로 반환해야 합니다. 호출이 리버트되거나 검사 대상 호출이 `false`, 빈 값 또는 잘못된 형식의 데이터를 반환하면 앱의 모든 호출이 취소되고 이전 승인 한도가 복원됩니다. 수수료 부과와 키 교체는 유지될 수 있습니다.
 
 ## Permit2와 Universal Router
 

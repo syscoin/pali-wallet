@@ -22,12 +22,12 @@ Fournissez entre un et huit appels avec des adresses de destination explicites e
 
 ## Résultats des appels
 
-Seuls les profils Syscoin mis à jour prennent en charge le drapeau signé `RequireTrue` (`0x08`). La requête RPC du site reste identique. Pour les appels standard au contrat du jeton dont le champ `value` en monnaie native vaut zéro, Pali vérifie automatiquement les retours suivants.
+Envoyez les appels d’origine à Pali. Pour les appels suivants dont le champ `value` en monnaie native vaut zéro, Pali utilise en interne `executeChecked(address,bytes)` du compte Frame. Le compte reste l’appelant du contrat du jeton.
 
 - `transfer(address,uint256)` et les appels à `approve` du jeton qui accordent ou retirent une autorisation à Permit2.
 - Les deux appels à `approve` pour le même jeton dans la séquence consécutive `approve(spender, n)` → appel à `spender` → `approve(spender, 0)` avec `n > 0`.
 
-Les autres autorisations isolées et `transferFrom` partagent leurs sélecteurs avec ERC-721 et ne sont pas vérifiés automatiquement. Les appels marqués doivent renvoyer exactement 32 octets encodant `true` selon l’ABI. Si un appel échoue par revert ou qu’un appel marqué renvoie `false`, une réponse vide ou mal formée, tous les appels de l’application sont annulés et les autorisations antérieures rétablies. Les frais et la rotation des clés peuvent rester en vigueur.
+Les autres autorisations isolées et `transferFrom` partagent leurs sélecteurs avec ERC-721 et ne sont pas vérifiés automatiquement. Les appels vérifiés doivent renvoyer exactement 32 octets encodant `true` selon l’ABI. Si un appel échoue par revert ou qu’un appel vérifié renvoie `false`, une réponse vide ou mal formée, tous les appels de l’application sont annulés et les autorisations antérieures rétablies. Les frais et la rotation des clés peuvent rester en vigueur.
 
 ## Permit2 et Universal Router
 

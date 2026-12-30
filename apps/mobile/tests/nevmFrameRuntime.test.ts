@@ -312,8 +312,10 @@ for (const [selectedNetwork, chain] of [
     assert.notEqual(sentHash, batchId);
     assert.equal(decoded.frames.length, 7);
     assert.equal((decoded.frames[0]!.data.length - 2) / 2, 64 + 48 + 5777);
-    assert.deepEqual(decoded.frames.slice(-4).map(frame => frame.flags), [0, 4, 4, 8]);
-    assert.deepEqual(decoded.frames.slice(-3).map(frame => frame.target), calls.map(call => call.to));
+    assert.deepEqual(decoded.frames.slice(-4).map(frame => frame.flags), [0, 4, 4, 0]);
+    assert.deepEqual(decoded.frames.slice(-3).map(frame => frame.target), [calls[0]!.to, calls[1]!.to, null]);
+    assert.equal(decoded.frames.at(-1)!.data, new Interface(['function executeChecked(address,bytes)'])
+      .encodeFunctionData('executeChecked', [calls[2]!.to, calls[2]!.data]));
     assert.deepEqual(decoded.frames.slice(-3).map(frame => frame.value), [2n, 3n, 0n]);
     const lookup = { ...scope, id: batchId };
     assert.equal((await frame.readBatchStatus!(lookup))?.status, 100);

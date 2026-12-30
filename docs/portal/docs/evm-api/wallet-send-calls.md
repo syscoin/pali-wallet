@@ -22,12 +22,12 @@ Supply one to eight calls with explicit destination addresses and up to 24 KiB o
 
 ## Call results
 
-On upgraded Syscoin profiles only, Pali signs the `RequireTrue` flag (`0x08`) without changing the site’s RPC request. For standard token calls with zero native `value`, Pali checks these returns automatically.
+Send the original token calls to Pali. For the following calls with zero native `value`, Pali uses the Frame account’s `executeChecked(address,bytes)` internally. The account remains the caller of the token contract.
 
 - `transfer(address,uint256)` and token `approve` calls granting or clearing Permit2 access.
 - Both approvals in the consecutive sequence `approve(spender, n)` → call the spender → `approve(spender, 0)` for the same token and `n > 0`.
 
-Other standalone approvals and `transferFrom` share selectors with ERC-721 and get no automatic check. Flagged calls must return exactly 32 bytes encoding ABI `true`. If any call reverts or a flagged call returns `false`, empty data or malformed data, all application calls roll back and prior allowances are restored. Fees and owner key rotation can persist.
+Other standalone approvals and `transferFrom` share selectors with ERC-721 and get no automatic check. Checked calls must return exactly 32 bytes encoding ABI `true`. If any call reverts or a checked call returns `false`, empty data or malformed data, all application calls roll back and prior allowances are restored. Fees and owner key rotation can persist.
 
 ## Permit2 and Universal Router
 

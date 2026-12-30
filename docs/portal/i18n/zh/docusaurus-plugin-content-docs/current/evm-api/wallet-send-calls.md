@@ -22,12 +22,12 @@ async function sendBatch(account, calls, id) {
 
 ## 调用返回值
 
-只有已升级的 Syscoin 配置支持纳入签名的 `RequireTrue` 标志（`0x08`）。网站的 RPC 请求无需修改。对于原生币 `value` 为零的标准代币调用，Pali 会自动检查以下返回值。
+请向 Pali 发送原始代币调用。对于以下原生币 `value` 为零的调用，Pali 会在内部使用 Frame 账户的 `executeChecked(address,bytes)`。代币合约的调用者仍是该账户。
 
 - `transfer(address,uint256)`，以及在代币合约上授予或撤销 Permit2 权限的 `approve`。
 - 对同一种代币连续执行 `approve(spender, n)` → 调用 `spender` → `approve(spender, 0)` 时，首尾两次授权调用的返回值，其中 `n > 0`。
 
-其他单独的授权和 `transferFrom` 与 ERC-721 共用函数选择器，因此不会自动检查。带标志的调用必须返回恰好 32 字节的 ABI 编码值 `true`。任何调用回滚，或带标志的调用返回 `false`、空数据或格式错误的数据，都会撤销整组应用调用，恢复原有授权额度。手续费和密钥轮换仍可能生效。
+其他单独的授权和 `transferFrom` 与 ERC-721 共用函数选择器，因此不会自动检查。受检查的调用必须返回恰好 32 字节的 ABI 编码值 `true`。任何调用回滚，或受检查的调用返回 `false`、空数据或格式错误的数据，都会撤销整组应用调用，恢复原有授权额度。手续费和密钥轮换仍可能生效。
 
 ## Permit2 和 Universal Router
 

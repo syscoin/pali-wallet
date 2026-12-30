@@ -13,7 +13,6 @@ import { NEVM_HISTORY_PREFIX } from '../shared/nevmHistoryKey.ts';
 
 import type { CallsBundleStatus } from './dappCallsBundles.ts';
 import {
-  FRAME_REQUIRE_TRUE,
   decodeFrameTransaction,
   frameTransactionId,
   maxFrameGas,
@@ -23,7 +22,10 @@ import {
   PRIVATE_SHRINCS_VERIFIER,
 } from './eip8141NativeAccount.mjs';
 import { frameNetworkTransport } from './guardianNetwork.ts';
-import { MAX_FRAME_BATCH_CALLS } from './nativeFrameCallRequest.mjs';
+import {
+  MAX_FRAME_BATCH_CALLS,
+  decodeBatchCalls,
+} from './nativeFrameCallRequest.mjs';
 import { batchFrameStatus } from './nativeFrameIntent.mjs';
 import { quantity, word } from './nevmFrameProfile.mjs';
 import type { NevmHistoryJournal } from './nevmPaymentHistory.ts';
@@ -281,6 +283,7 @@ export async function getFrameBatchStatus(
       quantity(receipt.gasUsed) > BigInt(0) &&
       quantity(receipt.gasUsed) <= maxFrameGas(tx)
   );
+  decodeBatchCalls(frames.slice(start), sender);
   // Only application logs belong to the caller. An atomic group failure
   // discards even logs from the completed portion and skips all later calls.
   const logs: ReturnType<typeof readLog>[] = [];
@@ -290,18 +293,10 @@ export async function getFrameBatchStatus(
   verify(status === '0x1' || status === '0x0');
   const failed = status === '0x0';
   let logIndex = 0;
-  for (const [i, frame] of frames.entries()) {
+  for (const i of frames.keys()) {
     const result = receipt.frameReceipts[i];
     const app = i >= start;
-    if (app) {
-      verify(
-        frame.mode === 2 &&
-          frame.target !== null &&
-          getAddress(frame.target) !== sender &&
-          (frame.flags & ~FRAME_REQUIRE_TRUE) ===
-            (i === frames.length - 1 ? 0 : 4)
-      );
-    } else verify(result?.status === '0x1');
+    if (!app) verify(result?.status === '0x1');
     verify(Array.isArray(result.logs));
     for (const item of result.logs) {
       const log = readLog(item);

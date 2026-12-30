@@ -22,12 +22,12 @@ Incluye de una a ocho llamadas con direcciones de destino explícitas y un máxi
 
 ## Resultados de las llamadas
 
-Solo los perfiles actualizados de Syscoin admiten la marca firmada `RequireTrue` (`0x08`). La solicitud RPC del sitio no cambia. En llamadas estándar a tokens con `value` nativo igual a cero, Pali comprueba automáticamente el resultado en estos casos.
+Envía a Pali las llamadas originales al token. Para las siguientes llamadas con `value` nativo igual a cero, Pali usa internamente `executeChecked(address,bytes)` de la cuenta Frame. La cuenta sigue siendo quien llama al contrato del token.
 
 - `transfer(address,uint256)` y las llamadas a `approve` del token que conceden o retiran el permiso a Permit2.
 - Ambas llamadas a `approve` para el mismo token en la secuencia consecutiva `approve(spender, n)` → llamada a `spender` → `approve(spender, 0)` con `n > 0`.
 
-Las demás aprobaciones aisladas y `transferFrom` comparten selectores con ERC-721 y no se comprueban automáticamente. Las llamadas marcadas deben devolver exactamente 32 bytes que codifiquen `true` según la ABI. Si una llamada revierte o una llamada marcada devuelve `false`, datos vacíos o mal formados, se deshace todo el lote y se restauran las autorizaciones anteriores. Las comisiones y la rotación de claves pueden mantenerse.
+Las demás aprobaciones aisladas y `transferFrom` comparten selectores con ERC-721 y no se comprueban automáticamente. Las llamadas verificadas deben devolver exactamente 32 bytes que codifiquen `true` según la ABI. Si una llamada revierte o una llamada verificada devuelve `false`, datos vacíos o mal formados, se deshace todo el lote y se restauran las autorizaciones anteriores. Las comisiones y la rotación de claves pueden mantenerse.
 
 ## Permit2 y Universal Router
 

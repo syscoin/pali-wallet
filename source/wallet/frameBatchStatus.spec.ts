@@ -1,5 +1,5 @@
 import { webcrypto } from 'crypto';
-import { ZeroHash, concat, id, toQuantity } from 'ethers';
+import { Interface, ZeroHash, concat, id, toQuantity } from 'ethers';
 
 import { encodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import {
@@ -17,6 +17,16 @@ import { localPaymentLock } from './privateReceiptJournal';
 
 const sender = '0x' + 'ab'.repeat(20);
 const token = '0x' + '12'.repeat(20);
+const spender = '0x' + '34'.repeat(20);
+const checked = new Interface([
+  'function executeChecked(address,bytes)',
+  'function approve(address,uint256)',
+]);
+const approve = (value: number) =>
+  checked.encodeFunctionData('executeChecked', [
+    token,
+    checked.encodeFunctionData('approve', [spender, value]),
+  ]);
 const blockHash = id('block');
 const log = { address: token, topics: [id('Paid')], data: '0x42' };
 
@@ -68,9 +78,9 @@ function setup(chain: 57 | 5700 | 5757, deployed = true) {
         null,
         concat([id('rotateCommitment(bytes32)').slice(0, 10), next])
       ),
-      f(2, 12, token, '0xa1'),
-      f(2, 4, token, '0xa2'),
-      f(2, 8, token, '0xa3'),
+      f(2, 4, null, approve(42)),
+      f(2, 4, spender, '0xa2'),
+      f(2, 0, null, approve(0)),
     ],
   };
   const hash = frameTransactionId(tx);
@@ -127,7 +137,17 @@ function setup(chain: 57 | 5700 | 5757, deployed = true) {
   const options = { journal, origin, sender, network: network(chain) };
   const record = { ...options, hash, appCount: 3, deployed };
   const query = { ...options, id: '0xaBcd', fetch };
-  return { rpc, query, record, fetch, data, receipt, frameReceipts, chainId };
+  return {
+    rpc,
+    query,
+    record,
+    fetch,
+    data,
+    receipt,
+    frameReceipts,
+    chainId,
+    tx,
+  };
 }
 
 afterEach(() => {
@@ -363,3 +383,31 @@ it('retains recent IDs when full, then evicts only the oldest record after a day
   expect(JSON.parse(data.get(key)!)).toHaveLength(256);
   await expect(getFrameBatchStatus(query)).resolves.toBeUndefined();
 });
+
+it.each([
+  { target: sender },
+  { target: token },
+  { value: BigInt(1) },
+  { data: approve(42) + '00' },
+  { data: approve(42).slice(0, -2) },
+  { data: '0xffffffff' + approve(42).slice(10) },
+  { data: approve(42).slice(0, 10) + 'ff' + approve(42).slice(12) },
+  { data: approve(42).slice(0, 74) + 'ff' + approve(42).slice(76) },
+  { data: approve(42).slice(0, 138) + 'ff' + approve(42).slice(140) },
+  { data: approve(42).slice(0, 202) + '0badcafe' + approve(42).slice(210) },
+  { data: approve(42).slice(0, -2) + '01' },
+  { data: approve(0) },
+  { flags: 0 },
+])(
+  'rejects a noncanonical checked call in a matching transaction %o',
+  async (change) => {
+    const { tx, rpc, query, record, receipt } = setup(57);
+    Object.assign(tx.frames[3], change);
+    const hash = frameTransactionId(tx);
+    rpc.raw = encodeFrameTransaction(tx);
+    receipt.transactionHash = hash;
+    rpc.block.transactions = [hash];
+    await recordFrameBatch({ ...record, hash, id: query.id });
+    await expect(getFrameBatchStatus(query)).rejects.toThrow();
+  }
+);

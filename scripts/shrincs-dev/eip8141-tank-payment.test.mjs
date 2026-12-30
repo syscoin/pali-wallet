@@ -161,9 +161,18 @@ test('5757 batches total native and token spends, sign once and verify partial f
   const tx = decodeFrameTransaction(signed.raw);
   assert.deepEqual(
     tx.frames.map((f) => f.flags),
-    [0, 0, 3, 0, 12, 12, 0]
+    [0, 0, 3, 0, 4, 4, 0]
   );
-  assert.equal(tx.frames[5].data, transfer(47n).data);
+  assert.equal(tx.frames[5].target, null);
+  assert.equal(
+    tx.frames[5].data,
+    new Interface([
+      'function executeChecked(address,bytes)',
+    ]).encodeFunctionData('executeChecked', [token, transfer(47n).data])
+  );
+  assert.equal(prepared.review.intent.actions[1].data, transfer(47n).data);
+  assert.equal(prepared.review.intent.actions[1].to, token);
+  assert.equal(prepared.review.intent.actions[1].requireTrue, true);
   Object.assign(state, {
     raw: signed.raw,
     accepted: signed.id,
@@ -273,12 +282,12 @@ test('5757 defaults reproduce both signed payments at 1000 native per gas', asyn
       verify: (digest, proof) => key.verifyProof(getBytes(digest), getBytes(proof)),
     });
     // The Guardian implementation pin fixes the CREATE2 sender for both payments.
-    assert.equal(decodeFrameTransaction(signed.raw).sender, '0x4b0de3d15729148ba2d090f4514f3d2b47aa5ae6');
+    assert.equal(decodeFrameTransaction(signed.raw).sender, '0x9ce5eb86db90a1fc5990326d27d67514dcba270d');
     assert.equal(signed.id, id);
     return prepared.review.nextOwner;
   };
   const commitment = await sign(signer, 1455705n,
-    '0x0f6ad25c5adf485694c7d39e70a2f61769b4a69900615428e69889fc90e330e1');
+    '0x9fa98d86dd6002d9d01863d33f265c53788347bffe3bfd1d64c84d1e9352824c');
   Object.assign(state, { deployed: true, code: proxy, nonce: '0x2', rotation: 1n, commitment });
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
@@ -289,7 +298,7 @@ test('5757 defaults reproduce both signed payments at 1000 native per gas', asyn
   await assert.rejects(client.prepare(review), /fee cap does not fit/);
   review.fees.maxFee = reviewedFeeCap;
   await sign(successor, 959624n,
-    '0xd65a713ccee5f98844ba7fe839ff759590135f54fb374d8aaf75c3df52c61769');
+    '0x4058a9aacf7a94d2ca1a718cbd8351372654433fcd2e7d6ec150102e943147f1');
 });
 
 test('5757 rejects explicit proof gas below the selected signature cost', async () => {

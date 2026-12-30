@@ -93,8 +93,8 @@ for (const chainId of genesis.keys()) {
     const standard = prepareNativeAccountDeployment(ordinary, opts.userSalt, opts.initialOwner, profile.chainId);
     // Both profiles must match the reviewed CREATE2 vectors, even if their addresses remain distinct.
     assert.deepEqual([standard.sender, selected.sender], chainId === 57
-      ? ['0xbBB485228790309291f166927E6b958DbEE9aE2a', '0xD730EE04CEEA77C1765115E5612f22a633009165']
-      : ['0x7117a925b91F5395B5f5fEC1428941AfF09d4Ce9', '0xDd9b7188C2E1DEE84313DBb2A35309F7be6518c5']);
+      ? ['0xCA4149bE3C4f60b3b390B873B4cF0Ec8C2D13577', '0x63383bFF5BDe65f2C0b4C423AF12916d856B63DE']
+      : ['0x30A62301E792B1F29B2133b9F9A8e52a37Fe6F4b', '0x46fA5Fd1A893B3A220F158fBF2eadcA4e5EE4B08']);
     assert.throws(() => prepareNativeAccountAction({
       ...opts, profile: { ...profile },
     }, profile.chainId), /Unsupported native account chain/);

@@ -1,4 +1,4 @@
-import { ZeroAddress, getAddress } from 'ethers';
+import { Interface, ZeroAddress, dataSlice, getAddress } from 'ethers';
 
 export const MAX_FRAME_BATCH_CALLS = 8;
 export const MAX_FRAME_BATCH_DATA_BYTES = 24 * 1024;
@@ -10,7 +10,6 @@ const zeroAmount = '0'.repeat(64);
 // cannot tell us whether the caller expects a boolean or no return data.
 export function requiresTrue(calls, index) {
   const call = calls[index];
-  if (call.requireTrue === true) return true;
   if (call.value !== 0n || call.data.length !== 138) return false;
   if (/^0xa9059cbb0{24}/.test(call.data)) return true;
   if (!/^0x095ea7b30{24}/.test(call.data)) return false;
@@ -31,6 +30,56 @@ export function requiresTrue(calls, index) {
   );
 }
 
+const account = new Interface(['function executeChecked(address,bytes)']);
+
+// Only the wallet can introduce a self call, after validating the original
+// external requests. The account keeps msg.sender when it calls the token.
+export function encodeBatchCall(calls, index) {
+  const call = calls[index];
+  if (!requiresTrue(calls, index)) return call;
+  return {
+    target: null,
+    value: 0n,
+    data: account.encodeFunctionData('executeChecked', [
+      call.target,
+      call.data,
+    ]),
+  };
+}
+
+// Reconstruct the original requests before applying the same sequence policy
+// as signing. A selector match alone cannot establish that a wrapper belongs
+// here, e.g. a lone ERC-721 approval has the same selector as an ERC-20 grant.
+export function decodeBatchCalls(frames, sender) {
+  const actions = frames.map(({ mode, flags, target, value, data }, index) => {
+    if (mode !== 2 || flags !== (index + 1 < frames.length ? 4 : 0))
+      throw Error('Invalid atomic Frame group.');
+    if (target !== null) return { kind: 'execute', target, value, data };
+    // Our only checked payloads are 68 bytes. Bound the input and use
+    // fixed positions rather than following untrusted ABI offsets. The
+    // complete re-encoding below checks the selector, offsets and padding.
+    if (value !== 0n || typeof data !== 'string' || data.length !== 394)
+      throw Error('Invalid checked token call.');
+    return {
+      kind: 'execute',
+      target: dataSlice(data, 16, 36),
+      value,
+      data: dataSlice(data, 100, 168),
+    };
+  });
+  const { calls } = reviewNativeFrameBatch(actions, sender);
+  for (const [index, frame] of frames.entries()) {
+    const expected = encodeBatchCall(calls, index);
+    if (
+      expected.target !==
+        (frame.target === null ? null : getAddress(frame.target)) ||
+      expected.data !== frame.data.toLowerCase()
+    )
+      throw Error('Unexpected checked token call.');
+  }
+  return calls;
+}
+
 // Freeze the ordered calls before quoting or consulting another RPC.
 // The aggregate value is derived here, never taken from the site.
 export function reviewNativeFrameBatch(calls, sender) {
@@ -49,7 +98,7 @@ export function reviewNativeFrameBatch(calls, sender) {
     const to = getAddress(target);
     if (
       kind !== 'execute' ||
-      (requireTrue !== undefined && requireTrue !== true) ||
+      requireTrue !== undefined ||
       to === ZeroAddress ||
       to === getAddress(sender) ||
       typeof value !== 'bigint' ||
@@ -70,7 +119,6 @@ export function reviewNativeFrameBatch(calls, sender) {
         target: to,
         value,
         data: data.toLowerCase(),
-        ...(requireTrue && { requireTrue: true }),
       })
     );
   }

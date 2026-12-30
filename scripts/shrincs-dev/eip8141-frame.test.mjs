@@ -1,4 +1,5 @@
 import {
+  Interface,
   concat,
   dataSlice,
   decodeRlp,
@@ -12,7 +13,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  FRAME_REQUIRE_TRUE,
   decodeFrameTransaction,
   encodeFrameTransaction,
   frameSigningHash,
@@ -20,6 +20,12 @@ import {
   frameTransactionId,
   maxFrameGas,
 } from '../../source/wallet/eip8141Frame.mjs';
+import {
+  decodeBatchCalls,
+  encodeBatchCall,
+  normalizeNativeFrameCall,
+  reviewNativeFrameBatch,
+} from '../../source/wallet/nativeFrameCallRequest.mjs';
 
 // ethereum/EIPs d44d2fd4d748a6b5620529e377349d865e9fc7f0,
 // assets/eip-8141/transaction-hash-vectors.json
@@ -116,41 +122,37 @@ function withSenderFrames(source, chainId, flags) {
 }
 
 for (const chainId of [57n, 5700n, 5757n]) {
-  test(
-    'RequireTrue is signed for standalone and atomic calls on ' + chainId,
-    () => {
-      assert.equal(FRAME_REQUIRE_TRUE, 8);
-      for (const flags of [[8], [12, 0], [4, 8], [12, 12, 8]]) {
-        const raw = withSenderFrames(mixed.rawTransaction, chainId, flags);
-        const preimage = withSenderFrames(
-          mixed.partial.signingPreimage,
-          chainId,
-          flags
-        );
-        const digest = keccak256(preimage);
-        const id = keccak256(typed([digest, mixed.witnessHash]));
-        const tx = fromVector(raw);
-        assert.deepEqual(decodeFrameTransaction(raw), tx);
-        assert.equal(encodeFrameTransaction(tx), raw);
-        assert.equal(frameSigningPreimage(tx), preimage);
-        assert.equal(frameSigningPreimage(reserveWitnesses(tx)), preimage);
-        assert.equal(frameSigningHash(tx), digest);
-        assert.equal(frameTransactionId(tx), id);
-        const originalGas = maxFrameGas(tx);
-        for (const frame of tx.frames) {
-          if (!(frame.flags & FRAME_REQUIRE_TRUE)) continue;
-          frame.flags ^= FRAME_REQUIRE_TRUE;
-          assert.notEqual(frameSigningHash(tx), digest);
-          assert.notEqual(frameTransactionId(tx), id);
-          assert.equal(maxFrameGas(tx), originalGas);
-          frame.flags ^= FRAME_REQUIRE_TRUE;
-        }
+  test('Frame batch links are signed on ' + chainId, () => {
+    for (const flags of [[0], [4, 0], [4, 4, 0]]) {
+      const raw = withSenderFrames(mixed.rawTransaction, chainId, flags);
+      const preimage = withSenderFrames(
+        mixed.partial.signingPreimage,
+        chainId,
+        flags
+      );
+      const digest = keccak256(preimage);
+      const id = keccak256(typed([digest, mixed.witnessHash]));
+      const tx = fromVector(raw);
+      assert.deepEqual(decodeFrameTransaction(raw), tx);
+      assert.equal(encodeFrameTransaction(tx), raw);
+      assert.equal(frameSigningPreimage(tx), preimage);
+      assert.equal(frameSigningPreimage(reserveWitnesses(tx)), preimage);
+      assert.equal(frameSigningHash(tx), digest);
+      assert.equal(frameTransactionId(tx), id);
+      const originalGas = maxFrameGas(tx);
+      for (const frame of tx.frames) {
+        if (frame.flags !== 4) continue;
+        frame.flags ^= 4;
+        assert.notEqual(frameSigningHash(tx), digest);
+        assert.notEqual(frameTransactionId(tx), id);
+        assert.equal(maxFrameGas(tx), originalGas);
+        frame.flags ^= 4;
       }
     }
-  );
+  });
 }
 
-test('RequireTrue requires an explicit external SENDER and forbids approval bits', () => {
+test('reserved flag bits are rejected for all targets and frame modes', () => {
   const sender = '0x' + 'ab'.repeat(20);
   const reject = (index, patch, expected = /Invalid frame flags/) => {
     const fields = decodeRlp(dataSlice(mixed.rawTransaction, 1));
@@ -172,12 +174,13 @@ test('RequireTrue requires an explicit external SENDER and forbids approval bits
     reject(0, { 1: flags }); // PROOF
     reject(2, { 1: flags, 2: '0x' + 'cd'.repeat(20) }); // VERIFY
     reject(3, { 0: '0x', 1: flags }); // DEFAULT
+    reject(3, { 1: flags }); // external token call
     reject(3, { 1: flags, 2: '0x' }); // implicit self, including rotation
     reject(3, { 1: flags, 2: sender }); // explicit self
   }
   for (const flags of [9, 10, 11, 13, 14, 15, 16, 255, 2 ** 32 + 8])
     reject(3, { 1: toBeHex(flags) });
-  reject(4, { 1: '0x0c' }, /following non-VERIFY/);
+  reject(4, { 1: '0x04' }, /following non-VERIFY/);
   const tx = fromVector(mixed.rawTransaction);
   tx.sender = sender;
   for (const target of [getBytes(sender), '0x' + 'AB'.repeat(20)]) {
@@ -186,11 +189,11 @@ test('RequireTrue requires an explicit external SENDER and forbids approval bits
   }
 });
 
-test('RequireTrue preserves canonical integer and atomic group checks', () => {
+test('canonical integer and atomic group checks', () => {
   const fields = decodeRlp(dataSlice(mixed.rawTransaction, 1));
-  fields[4][3][1] = '0x0008';
+  fields[4][3][1] = '0x00';
   assert.throws(() => decodeFrameTransaction(typed(fields)), /Noncanonical/);
-  const tx = fromVector(withSenderFrames(mixed.rawTransaction, 57n, [12, 0]));
+  const tx = fromVector(withSenderFrames(mixed.rawTransaction, 57n, [4, 0]));
   tx.frames[4].mode = 1;
   tx.frames[4].value = 0n;
   assert.throws(() => frameSigningHash(tx), /following non-VERIFY/);
@@ -227,4 +230,62 @@ test('reject invalid wire fields before hashing', () => {
       }),
     /Execution approval target/
   );
+});
+
+test('only the wallet introduces executeChecked for selected token calls', () => {
+  const sender = '0x' + '11'.repeat(20);
+  const token = '0x' + '22'.repeat(20);
+  const receiver = '0x' + '33'.repeat(20);
+  const abi = new Interface([
+    'function executeChecked(address,bytes)',
+    'function transfer(address,uint256)',
+    'function approve(address,uint256)',
+  ]);
+  const transfer = abi.encodeFunctionData('transfer', [receiver, 10]);
+  const approval = abi.encodeFunctionData('approve', [receiver, 10]);
+  const wrap = (target, data) =>
+    abi.encodeFunctionData('executeChecked', [target, data]);
+  const checked = wrap(token, transfer);
+  const request = { from: sender, to: token, data: transfer };
+  const call = normalizeNativeFrameCall(request, sender);
+  assert.equal(call.data, transfer);
+  assert.throws(() =>
+    normalizeNativeFrameCall({ ...request, to: sender, data: checked }, sender)
+  );
+  assert.throws(() =>
+    reviewNativeFrameBatch([{ ...call, target: sender, data: checked }], sender)
+  );
+  assert.throws(() =>
+    reviewNativeFrameBatch([{ ...call, requireTrue: false }], sender)
+  );
+
+  const { calls } = reviewNativeFrameBatch([call], sender);
+  const encoded = encodeBatchCall(calls, 0);
+  assert.deepEqual(encoded, { target: null, value: 0n, data: checked });
+  const frame = { ...encoded, flags: 0, mode: 2 };
+  assert.deepEqual(decodeBatchCalls([frame], sender), calls);
+  const direct = { ...frame, data: transfer, target: token };
+  assert.throws(() => decodeBatchCalls([direct], sender));
+  for (const data of [
+    wrap(sender, transfer),
+    wrap(token, approval),
+    wrap(token, '0x12345678' + transfer.slice(10)),
+    wrap(token, checked),
+    checked.slice(0, -2) + '01',
+  ])
+    assert.throws(() => decodeBatchCalls([{ ...frame, data }], sender));
+
+  for (const unchecked of [
+    { ...call, data: approval },
+    { ...call, value: 1n },
+    { ...call, data: '0xa9059cbb' },
+    { ...call, data: '0xdeadbeef' },
+  ]) {
+    const batch = reviewNativeFrameBatch([unchecked], sender);
+    assert.deepEqual(encodeBatchCall(batch.calls, 0), unchecked);
+    assert.deepEqual(
+      decodeBatchCalls([{ ...frame, ...unchecked }], sender),
+      batch.calls
+    );
+  }
 });

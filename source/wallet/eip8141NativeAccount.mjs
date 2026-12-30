@@ -16,7 +16,6 @@ import {
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import {
-  FRAME_REQUIRE_TRUE,
   encodeFrameTransaction,
   frameSigningHash,
   frameTransactionId,
@@ -33,7 +32,7 @@ import {
 } from './guardianFrame.mjs';
 import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
 import {
-  requiresTrue,
+  encodeBatchCall,
   reviewNativeFrameBatch,
 } from './nativeFrameCallRequest.mjs';
 import {
@@ -504,12 +503,11 @@ function prepare(options, chainId, preview) {
   const apps = batch ? reviewedAction.calls : [reviewedAction];
   if (batch) assertSwapWindow(apps, sender, state.timestamp);
   const send = { ...limits.send };
-  for (const [index, call] of apps.entries()) {
-    // Only application frames join the atomic group. A failed call rolls
-    // back application effects but never restores the payment key.
-    const flags =
-      (index + 1 < apps.length ? 4 : 0) |
-      (batch && requiresTrue(apps, index) ? FRAME_REQUIRE_TRUE : 0);
+  for (const [index, request] of apps.entries()) {
+    // Only the application calls share rollback. Size the real self-call
+    // calldata before deriving the fee cap and signing hash.
+    const flags = index + 1 < apps.length ? 4 : 0;
+    const call = batch ? encodeBatchCall(apps, index) : request;
     frames.push(frame(2, flags, call.target, send, call.value, call.data));
   }
   const tx = Object.freeze({
@@ -562,7 +560,13 @@ function prepare(options, chainId, preview) {
   if (
     batch &&
     (review.intent.kind !== 'native-frame' ||
-      review.intent.actions.length !== apps.length)
+      review.intent.actions.length !== apps.length ||
+      review.intent.actions.some(
+        (projected, i) =>
+          projected.to !== apps[i].target ||
+          projected.data !== apps[i].data ||
+          projected.value !== apps[i].value.toString()
+      ))
   )
     throw new Error('Unsupported native batch intent');
   if (

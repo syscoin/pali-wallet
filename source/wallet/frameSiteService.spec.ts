@@ -1,6 +1,7 @@
 import { webcrypto } from 'crypto';
 import {
   AbiCoder,
+  Interface,
   ZeroAddress,
   concat,
   getAddress,
@@ -15,6 +16,7 @@ import { frameSiteCall, frameSiteNetwork } from '../shared/frameSite';
 import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import { fixture, network } from './frameRpc.fixture';
 import { openFrameSite } from './frameSiteService';
+import { decodeBatchCalls } from './nativeFrameCallRequest.mjs';
 import { localPaymentLock } from './privateReceiptJournal';
 
 const to = getAddress('0x' + 'ab'.repeat(20));
@@ -838,12 +840,13 @@ it.each([57, 5700, 5757] as const)(
       3, 0, 1, 2, 2, 2, 2, 2, 2,
     ]);
     expect(tx.frames.slice(3).map((frame) => frame.flags)).toEqual([
-      0, 12, 4, 4, 4, 8,
+      0, 4, 4, 4, 4, 0,
     ]);
     expect(
-      tx.frames
-        .slice(4)
-        .map((frame) => ({ to: getAddress(frame.target!), data: frame.data }))
+      decodeBatchCalls(tx.frames.slice(4), tx.sender).map((call) => ({
+        to: call.target,
+        data: call.data,
+      }))
     ).toEqual(
       reviewed.map(({ to: target, data }) => ({ to: getAddress(target), data }))
     );
@@ -884,11 +887,21 @@ it.each([57, 5700, 5757] as const)(
         .map(({ label }) => label)
     ).toEqual(['1. Return check', '3. Return check']);
     await session.confirm();
-    expect(
-      decodeFrameTransaction(broadcasts[0])
-        .frames.slice(-3)
-        .map(({ flags }) => flags)
-    ).toEqual([0x0c, 0x04, 0x08]);
+    const tx = decodeFrameTransaction(broadcasts[0]);
+    const group = tx.frames.slice(-3);
+    expect(group.map(({ flags }) => flags)).toEqual([4, 4, 0]);
+    expect(group.map(({ target }) => target)).toEqual([
+      null,
+      spender.to.toLowerCase(),
+      null,
+    ]);
+    const abi = new Interface(['function executeChecked(address,bytes)']);
+    for (const i of [0, 2]) {
+      expect(group[i].data).toBe(
+        abi.encodeFunctionData('executeChecked', [calls[i].to, calls[i].data])
+      );
+    }
+    expect(group[1].data).toBe(spender.data);
   },
   40000
 );

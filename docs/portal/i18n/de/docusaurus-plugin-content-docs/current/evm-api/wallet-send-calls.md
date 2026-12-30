@@ -22,12 +22,12 @@ Gib ein bis acht Aufrufe mit expliziten Zieladressen und insgesamt höchstens 24
 
 ## Rückgabewerte
 
-Nur aktualisierte Syscoin-Profile unterstützen das signierte Flag `RequireTrue` (`0x08`). Die RPC-Anfrage der Website bleibt gleich. Bei standardkonformen Token-Aufrufen mit einem nativen `value` von null prüft Pali die Rückgabewerte automatisch in folgenden Fällen.
+Senden Sie die ursprünglichen Token-Aufrufe an Pali. Für die folgenden Aufrufe mit einem nativen `value` von null verwendet Pali intern die Funktion `executeChecked(address,bytes)` des Frame-Kontos. Das Konto selbst ruft weiterhin den Token-Vertrag auf.
 
 - `transfer(address,uint256)` und `approve` am Token-Vertrag, um Permit2 eine Freigabe zu erteilen oder sie zu widerrufen.
 - Beide Freigabeaufrufe für denselben Token in der direkten Folge `approve(spender, n)` → Aufruf von `spender` → `approve(spender, 0)` mit `n > 0`.
 
-Andere einzelne Freigaben und `transferFrom` haben dieselben Selektoren wie ERC-721 und werden nicht automatisch geprüft. Markierte Aufrufe müssen genau 32 Byte mit dem ABI-Wert `true` zurückgeben. Ein Revert oder eine markierte Rückgabe von `false`, leeren oder fehlerhaften Daten macht alle Anwendungsaufrufe rückgängig und stellt frühere Freigaben wieder her. Gebühren und Schlüsselrotation können bestehen bleiben.
+Andere einzelne Freigaben und `transferFrom` haben dieselben Selektoren wie ERC-721 und werden nicht automatisch geprüft. Geprüfte Aufrufe müssen genau 32 Byte mit dem ABI-Wert `true` zurückgeben. Ein Revert oder eine geprüfte Rückgabe von `false`, leeren oder fehlerhaften Daten macht alle Anwendungsaufrufe rückgängig und stellt frühere Freigaben wieder her. Gebühren und Schlüsselrotation können bestehen bleiben.
 
 ## Permit2 und Universal Router
 

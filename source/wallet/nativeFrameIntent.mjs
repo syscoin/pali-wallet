@@ -8,10 +8,10 @@ import {
   sha256,
 } from 'ethers';
 
-import { FRAME_REQUIRE_TRUE, frameTransactionId } from './eip8141Frame.mjs';
+import { frameTransactionId } from './eip8141Frame.mjs';
 import {
   MAX_FRAME_BATCH_CALLS,
-  reviewNativeFrameBatch,
+  decodeBatchCalls,
 } from './nativeFrameCallRequest.mjs';
 import { guardianAccount, guardianCall } from './guardianFrame.mjs';
 import { nevmGuardianDeployment, NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
@@ -116,24 +116,15 @@ export function projectNativeFrameIntent({
     const dual = count === 2;
     const deployment = !dual && frames[1]?.mode === 0;
     const verifyIndex = deployment ? 2 : count;
-    const [verify, rotation, ...apps] = frames.slice(verifyIndex);
-    const app = apps[0];
-    const batch = apps.length > 1 || !!(app?.flags & FRAME_REQUIRE_TRUE);
+    const [verify, rotation, ...applications] = frames.slice(verifyIndex);
+    const batch = applications.length > 1 || applications[0]?.target === null;
     if (
       (deployment && !isDeployment(frames[1], sender, profile)) ||
       !isFrame(verify, 1, 3, null) ||
       verify.data.length !== 2 + 224 * count ||
       !isFrame(rotation, 2, 0, null) ||
       rotation.value !== 0n ||
-      !apps.length ||
-      apps.some(
-        (call, i) =>
-          !isFrame(
-            call,
-            2,
-            (i === apps.length - 1 ? 0 : 4) | (call?.flags & FRAME_REQUIRE_TRUE)
-          ) || call.target === null
-      )
+      (!batch && !isFrame(applications[0], 2, 0))
     )
       return unknown;
 
@@ -149,16 +140,9 @@ export function projectNativeFrameIntent({
           : frames[0].data.length !== 2 + 2 * (64 + 5825))
       )
         return unknown;
-      reviewNativeFrameBatch(
-        apps.map(({ target, value, data }) => ({
-          kind: 'execute',
-          target,
-          value,
-          data,
-        })),
-        sender
-      );
     }
+    const apps = batch ? decodeBatchCalls(applications, sender) : applications;
+    const app = apps[0];
     const keys = new Set(),
       salts = new Set();
     for (let i = 0; i < count; i++) {
@@ -296,7 +280,7 @@ export function projectNativeFrameIntent({
             : call.data === '0x' && call.value > 0n
             ? 'native-transfer'
             : 'contract-call',
-        ...(call.flags & FRAME_REQUIRE_TRUE ? { requireTrue: true } : {}),
+        ...(applications[i].target === null ? { requireTrue: true } : {}),
         ...(operation && { operation }),
         ...(dual && { authorization: 'dual' }),
         ...(operation === 'decideRecovery' && { approve }),
