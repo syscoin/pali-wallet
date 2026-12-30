@@ -469,7 +469,7 @@ const tankCode = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.
 
 test('5757 matches the reviewed Frame bootstrap CREATE2 address', () => {
   // Keep this independent of the imported deployment pins so a profile change requires review.
-  assert.equal(sender, '0xdF868314AC6a3d1db51caAe7645Ab50895cAa2F9');
+  assert.equal(sender, '0x42167fDfC4c5867D3f6b2eE95D03362FBfC4b633');
 });
 
 function rpcFixture() {
