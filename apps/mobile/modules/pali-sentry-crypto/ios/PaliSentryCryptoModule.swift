@@ -10,6 +10,12 @@ fileprivate enum SentryFailure: String {
   case jobTimeout = "ERR_PALI_NATIVE_JOB_TIMEOUT"
   case sdkJobTimeout = "ERR_PALI_NATIVE_SDK_JOB_TIMEOUT"
   case disposalTimeout = "ERR_PALI_NATIVE_DISPOSAL_TIMEOUT"
+  case documentTimeout = "ERR_PALI_NATIVE_DOCUMENT_TIMEOUT"
+  case drainTimeout = "ERR_PALI_NATIVE_DRAIN_TIMEOUT"
+  case processTerminated = "ERR_PALI_NATIVE_PROCESS_TERMINATED"
+  case foregroundLost = "ERR_PALI_NATIVE_FOREGROUND_LOST"
+  case invocationFailed = "ERR_PALI_NATIVE_INVOCATION_FAILED"
+  case navigationFailed = "ERR_PALI_NATIVE_NAVIGATION_FAILED"
 }
 
 private final class SentryException: Exception {
@@ -151,6 +157,7 @@ private final class SentryDocument: NSObject, WKScriptMessageHandler, WKNavigati
   let view: WKWebView
   let url: URL
   var retiring = false
+  private var retirementNavigation: WKNavigation?
   private var documentRetired = false
   private var readsDrained = false
   private weak var hostingWindow: UIWindow?
@@ -212,17 +219,19 @@ private final class SentryDocument: NSObject, WKScriptMessageHandler, WKNavigati
     let allowed = action.targetFrame?.isMainFrame == true &&
       (retiring ? action.request.url?.absoluteString == "about:blank" : action.request.url == url)
     decisionHandler(allowed ? .allow : .cancel)
-    if !allowed { owner?.fail() }
+    if !allowed { owner?.fail(.navigationFailed) }
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    if retiring && webView.url?.absoluteString == "about:blank" {
-      documentRetired = true
-      finishRetirement()
-    }
+    // A late callback for the original document can observe the new URL.
+    guard retiring, webView === view, let blank = retirementNavigation,
+          navigation === blank, webView.url?.absoluteString == "about:blank" else { return }
+    retirementNavigation = nil
+    documentRetired = true
+    finishRetirement()
   }
-  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { owner?.fail() }
-  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { owner?.fail() }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { owner?.fail(.navigationFailed) }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { owner?.fail(.navigationFailed) }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { owner?.processTerminated() }
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
@@ -238,12 +247,12 @@ private final class SentryDocument: NSObject, WKScriptMessageHandler, WKNavigati
 
   func invoke(_ operation: String, arguments: [String: Any]) {
     if operation == "startSentry" {
-      guard ownsForegroundWindow else { owner?.fail(); return }
+      guard ownsForegroundWindow else { owner?.fail(.foregroundLost); return }
     }
     // Fixed program text. Private input is an argument, never evaluated source.
     let program = operation == "startSentry" ? "globalThis.PaliSentryCrypto.startSentry(id, input)" : "globalThis.PaliSentryCrypto.cancelSentry(id)"
     view.callAsyncJavaScript(program, arguments: arguments, in: nil, in: .page) { [weak self] result in
-      if case .failure = result { self?.owner?.fail() }
+      if case .failure = result { self?.owner?.fail(.invocationFailed) }
     }
   }
 
@@ -257,10 +266,15 @@ private final class SentryDocument: NSObject, WKScriptMessageHandler, WKNavigati
       }
       if !contentProcessTerminated {
         view.stopLoading()
-        view.loadHTMLString("<!doctype html><title></title>", baseURL: nil)
+        retirementNavigation = view.loadHTMLString("<!doctype html><title></title>", baseURL: nil)
       }
     }
     finishRetirement()
+  }
+
+  var retirementTimeout: SentryFailure {
+    guard retiring else { return .disposalTimeout }
+    return documentRetired ? .drainTimeout : .documentTimeout
   }
 
   private func finishRetirement() {
@@ -327,7 +341,12 @@ final class PaliSentryHost: SharedObject {
   }
 
   func close() {
-    mutex.lock(); revoked = true; mutex.unlock()
+    // A failed cancel invocation also calls fail() and close(). Schedule
+    // cancellation once, even if JS revocation, dispose and background overlap.
+    mutex.lock()
+    guard !revoked else { mutex.unlock(); return }
+    revoked = true
+    mutex.unlock()
     DispatchQueue.main.async { self.requestRetirement() }
   }
 
@@ -354,7 +373,7 @@ final class PaliSentryHost: SharedObject {
       workerRetired = true; requestRetirement(); return
     }
     guard !isRevoked else { return }
-    guard document?.ownsForegroundWindow == true else { fail(); return }
+    guard document?.ownsForegroundWindow == true else { fail(.foregroundLost); return }
     if type == "ready" && keys == ["version", "id", "type"], !submitted, let input {
       submitted = true; self.input = nil
       document?.invoke("startSentry", arguments: ["id": id, "input": input])
@@ -375,7 +394,7 @@ final class PaliSentryHost: SharedObject {
   }
 
   fileprivate func processTerminated() {
-    pending?.reject(SentryException()); pending = nil
+    pending?.reject(SentryException(.processTerminated)); pending = nil
     close(); requestRetirement(contentProcessTerminated: true)
   }
 
@@ -392,7 +411,7 @@ final class PaliSentryHost: SharedObject {
       deadline?.cancel()
       let timeout = DispatchWorkItem { [weak self] in
         guard let self, self.finished == nil else { return }
-        self.executionFailure = .disposalTimeout
+        self.executionFailure = self.document?.retirementTimeout ?? .disposalTimeout
         self.finish(clean: false)
       }
       deadline = timeout

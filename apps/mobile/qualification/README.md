@@ -39,6 +39,16 @@ python3 qualification/run-payment-history-ios.py \
   --runtime com.apple.CoreSimulator.SimRuntime.iOS-26-5 --evidence /tmp/pali-ios-history.json
 ```
 
+### Interpreting a payment worker failure
+
+Use the failing phase, job type and `nativeExecutionTiming` to locate the failure. The app records only fixed worker categories. Never attach inputs, keys, unfiltered WebKit errors or signer output to a report.
+
+- `worker-error` means the worker returned a valid error envelope. `invalid-reply` means that the terminal message failed validation or arrived on the wrong channel. Neither identifies a particular cryptographic operation as the cause.
+- `process-terminated`, `foreground-lost`, `invocation-failed` and `navigation-failed` identify errors observed by the iOS host.
+- On iOS, `disposal-timeout` means worker shutdown was still unconfirmed. `document-timeout` means the host was still waiting for the original document to retire. `drain-timeout` means the document retired but pending resource reads had not drained.
+
+A disposal failure blocks additional work in that app process. Preserve the failed result and investigate that stage before changing any deadline. A later passing simulator run does not establish the cause of an earlier failure.
+
 ## Full native SLH qualification
 
 The explicit `full_slh` dispatch retains the Android real-OS-RNG setup,

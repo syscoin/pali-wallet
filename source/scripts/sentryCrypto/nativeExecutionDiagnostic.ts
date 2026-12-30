@@ -4,6 +4,14 @@ export const NATIVE_EXECUTION_CODES = Object.freeze([
   'job-timeout',
   'sdk-job-timeout',
   'disposal-timeout',
+  'process-terminated',
+  'foreground-lost',
+  'invocation-failed',
+  'navigation-failed',
+  'document-timeout',
+  'drain-timeout',
+  'worker-error',
+  'invalid-reply',
 ] as const);
 export type NativeExecutionCode = (typeof NATIVE_EXECUTION_CODES)[number];
 export type NativeExecutionTiming = Readonly<{
@@ -93,6 +101,19 @@ export function nativeExecutionError(
   return error;
 }
 
+const bridgeCodes = new Map<string, NativeExecutionCode>([
+  ['ERR_PALI_NATIVE_READINESS_TIMEOUT', 'readiness-timeout'],
+  ['ERR_PALI_NATIVE_JOB_TIMEOUT', 'job-timeout'],
+  ['ERR_PALI_NATIVE_SDK_JOB_TIMEOUT', 'sdk-job-timeout'],
+  ['ERR_PALI_NATIVE_DISPOSAL_TIMEOUT', 'disposal-timeout'],
+  ['ERR_PALI_NATIVE_PROCESS_TERMINATED', 'process-terminated'],
+  ['ERR_PALI_NATIVE_FOREGROUND_LOST', 'foreground-lost'],
+  ['ERR_PALI_NATIVE_INVOCATION_FAILED', 'invocation-failed'],
+  ['ERR_PALI_NATIVE_NAVIGATION_FAILED', 'navigation-failed'],
+  ['ERR_PALI_NATIVE_DOCUMENT_TIMEOUT', 'document-timeout'],
+  ['ERR_PALI_NATIVE_DRAIN_TIMEOUT', 'drain-timeout'],
+]);
+
 /** Only the native module boundary may translate these exact Expo rejection codes. */
 export function nativeBridgeExecutionError(
   message: PublicFailure,
@@ -100,14 +121,6 @@ export function nativeBridgeExecutionError(
 ): Error {
   const code = ownData(failure, 'code');
   const nativeExecutionCode =
-    code === 'ERR_PALI_NATIVE_READINESS_TIMEOUT'
-      ? 'readiness-timeout'
-      : code === 'ERR_PALI_NATIVE_JOB_TIMEOUT'
-      ? 'job-timeout'
-      : code === 'ERR_PALI_NATIVE_SDK_JOB_TIMEOUT'
-      ? 'sdk-job-timeout'
-      : code === 'ERR_PALI_NATIVE_DISPOSAL_TIMEOUT'
-      ? 'disposal-timeout'
-      : undefined;
+    typeof code === 'string' ? bridgeCodes.get(code) : undefined;
   return nativeExecutionError(message, { nativeExecutionCode });
 }

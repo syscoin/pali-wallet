@@ -51,7 +51,7 @@ test('only a stopped simulator worker gets additional document retirement time',
   const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
   assert.match(retire, /if !retirementRequested \{[\s\S]*?#if targetEnvironment\(simulator\)[\s\S]*?let disposalSeconds = workerRetired \? 15 : 3\s*#else\s*let disposalSeconds = 3\s*#endif/);
   assert.equal(retire.match(/asyncAfter/g)?.length, 1);
-  assert.match(retire, /self\.executionFailure = \.disposalTimeout\s*self\.finish\(clean: false\)/);
+  assert.match(retire, /self\.executionFailure = self\.document\?\.retirementTimeout \?\? \.disposalTimeout\s*self\.finish\(clean: false\)/);
 });
 
 test('window removal remains behind document retirement and outstanding resource-read drainage', () => {
@@ -118,4 +118,22 @@ test('only public SYS watch records are available to background reads after firs
   assert.match(slots, /let watch = key\.hasPrefix\("sys-payment-watch-v1\."\)/);
   assert.match(slots, /row\[kSecAttrAccessible as String\] = watch\s*\? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly\s*:\s*kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
   assert.match(slots, /kSecAttrSynchronizable as String: false/);
+});
+
+test('revocation schedules one cancellation even when the bridge fails during cancel', () => {
+  const close = section('func close()', 'func dispose(');
+  assert.match(close, /mutex\.lock\(\)\s*guard !revoked else \{ mutex\.unlock\(\); return \}\s*revoked = true\s*mutex\.unlock\(\)\s*DispatchQueue\.main\.async/);
+  const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
+  assert.equal(retire.match(/invoke\("cancelSentry"/g)?.length, 1);
+  assert.match(source, /workerRetired = true; requestRetirement\(\); return/);
+  assert.match(source, /close\(\); requestRetirement\(contentProcessTerminated: true\)/);
+});
+
+test('only the issued blank navigation or process exit retires the document', () => {
+  const finish = section('didFinish navigation:', 'didFail navigation:');
+  assert.match(source, /retirementNavigation = view\.loadHTMLString/);
+  assert.match(finish, /let blank = retirementNavigation,[\s\S]*?navigation === blank,[\s\S]*?about:blank/);
+  assert(finish.indexOf('navigation === blank') < finish.indexOf('documentRetired = true'));
+  assert.match(source, /if contentProcessTerminated \{ documentRetired = true \}/);
+  assert.match(source, /return documentRetired \? \.drainTimeout : \.documentTimeout/);
 });
