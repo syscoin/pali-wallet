@@ -39,6 +39,10 @@ python3 qualification/run-payment-history-ios.py \
   --runtime com.apple.CoreSimulator.SimRuntime.iOS-26-5 --evidence /tmp/pali-ios-history.json
 ```
 
+### Reproducing iOS worker retirement
+
+Run `node --test qualification/sentry-native-lifecycle.test.cjs` from `apps/mobile` on macOS. The native qualification job includes this test before the simulator build. It compiles the Swift host and document retirement methods with controlled WebKit and resource callbacks. Four sequences exercise overlapping revocations, a failed cancellation, stale navigation completion, process exit and both orders of read drainage and navigation. The six-phase simulator run separately checks recovery with the real worker.
+
 ### Interpreting a payment worker failure
 
 Use the failing phase, job type and `nativeExecutionTiming` to locate the failure. The app records only fixed worker categories. Never attach inputs, keys, unfiltered WebKit errors or signer output to a report.
