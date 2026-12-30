@@ -2,19 +2,44 @@
 title: EIP-5792
 ---
 
-Para un lote con ID conocido, consulta `wallet_getCallsStatus` o abre `wallet_showCallsStatus`. La billetera indica que no admite nuevos lotes ni ejecución atómica.
+En NEVM (57), Tanenbaum (5700) y zkSYS (5757), una cuenta Frame conectada con el perfil de red habilitado permite revisar una serie ordenada de llamadas en una sola transacción. Comprueba cada vez las funciones de la cuenta seleccionada. No puedes enviar un lote con una cuenta normal ni sin un perfil de Frame.
 
 ```js
-const [account] = await window.ethereum.request({ method: 'eth_accounts' });
-if (account) {
-  const capabilities = await window.ethereum.request({
-    method: 'wallet_getCapabilities',
-    params: [account],
-  });
-  console.log(capabilities);
+async function sendBatch(account, calls, id) {
+  const rpc = (method, params) => window.ethereum.request({ method, params });
+  const chainId = await rpc('eth_chainId', []);
+  const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
+  if (!caps[chainId]?.paliFrame?.supported ||
+      caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic Frame calls unavailable');
+  }
+  return rpc('wallet_sendCalls', [{
+    version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
+  }]);
 }
 ```
 
-Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
+Incluye de una a ocho llamadas con direcciones de destino explícitas y un máximo de 24 KiB de datos de llamada en total. Los límites de gas pueden reducir la cantidad de llamadas. Cada llamada admite `to`, `data` y `value`. Pali gestiona las comisiones, el despliegue y la rotación de claves. Usa el flujo específico del puente de NEVM para las operaciones registradas.
+
+## Resultados de las llamadas
+
+Solo los perfiles actualizados de Syscoin admiten la marca firmada `RequireTrue` (`0x08`). La solicitud RPC del sitio no cambia. En llamadas estándar a tokens con `value` nativo igual a cero, Pali comprueba automáticamente el resultado en estos casos.
+
+- `transfer(address,uint256)` y las llamadas a `approve` del token que conceden o retiran el permiso a Permit2.
+- Ambas llamadas a `approve` para el mismo token en la secuencia consecutiva `approve(spender, n)` → llamada a `spender` → `approve(spender, 0)` con `n > 0`.
+
+Las demás aprobaciones aisladas y `transferFrom` comparten selectores con ERC-721 y no se comprueban automáticamente. Las llamadas marcadas deben devolver exactamente 32 bytes que codifiquen `true` según la ABI. Si una llamada revierte o una llamada marcada devuelve `false`, datos vacíos o mal formados, se deshace todo el lote y se restauran las autorizaciones anteriores. Las comisiones y la rotación de claves pueden mantenerse.
+
+## Permit2 y Universal Router
+
+Para un intercambio con nuevas autorizaciones, incluye cinco llamadas consecutivas en este orden.
+
+Autorizar a Permit2 en el token → autorizar al enrutador en Permit2 → intercambiar → revocar al enrutador en Permit2 → poner a cero la autorización del token.
+
+Ambos permisos deben coincidir con el importe exacto de entrada. No hace falta firmar un permiso. Pali admite un único comando obligatorio V2 o V3 de entrada exacta con una salida mínima positiva para la cuenta que llama. Comprueba el plazo del intercambio y la caducidad en Permit2. Ambos deben quedar dentro de los 30 minutos siguientes al bloque actual. La autorización debe cubrir el plazo o usar `0` para la marca de tiempo del bloque de ejecución. Verifica las direcciones y los permisos restantes. Un enrutador puede ocultar un fallo interno.
+
+## Estado
+
+Proporciona un ID hexadecimal nuevo y guárdalo antes del envío. La versión 2 devuelve `{ id }`. Consulta periódicamente `wallet_getCallsStatus` con `params: [id]` desde el mismo origen, cuenta y red. El estado `100` indica que el lote está pendiente, `200` que se incluyó correctamente en un bloque y `500` que se revirtió el grupo de llamadas de la aplicación. La inclusión puede cambiar antes de que el bloque sea definitivo. Si se pierde la respuesta o aparece el error `5720` de ID duplicado, comprueba el estado antes de pedir otra firma. Consultar el estado nunca vuelve a enviar la transacción.
 
 [Frames y avisos de guardianes](../users/frames-and-guardians.md)

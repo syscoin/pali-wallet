@@ -3,6 +3,7 @@ import { DAPP_REQUEST_LIMITS } from '../utils/requestPayloadBudget';
 import {
   assertDappCallsAtomicSupport,
   createSmartAccountCallsExecutions,
+  isDappCallsId,
   normalizeDappCallsRequest,
 } from './dappCalls';
 
@@ -232,12 +233,14 @@ describe('shared dapp calls request', () => {
   it.each(['0x1', '0xABC', `0x${'ab'.repeat(4096)}`])(
     'retains valid opaque bundle id %s',
     (id) => {
+      expect(isDappCallsId(id)).toBe(true);
       expect(normalizeDappCallsRequest({ ...request, id }).id).toBe(id);
     }
   );
   it.each([null, 1, '', '0x', '0X1', '0xg', `0x${'ab'.repeat(4097)}`])(
     'rejects invalid bundle id %s',
     (id) => {
+      expect(isDappCallsId(id)).toBe(false);
       expect(() => normalizeDappCallsRequest({ ...request, id })).toThrow(
         expect.objectContaining({ code: -32602 })
       );

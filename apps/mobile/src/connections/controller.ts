@@ -1,3 +1,4 @@
+import { normalizeFrameBatch } from '../../../../source/shared/frameBatch.ts';
 import { frameSiteCall, frameSiteNetwork } from '../../../../source/shared/frameSite.ts';
 import { FrameProposals, frameSessionAddress, receiverGrant, receiverMatches, receiverOptions, requestedScopes, type FrameReceiver } from './frameSession.ts';
 import { isFrameWeb3Message, readFrameWeb3Message } from '../../../../source/shared/frameWeb3.ts';
@@ -33,6 +34,7 @@ import { DAPP_WALLET_READ_METHODS, isDappWalletRead, normalizeDappWalletRead } f
 import { createDappReturnTarget } from './pairingReturn.ts';
 import { isDappWalletControlMethod, normalizeDappWalletControl } from '../../../../source/shared/dappWalletControl.ts';
 import {
+  isDappCallsId,
   type DappCallsRequest,
 } from '../../../../source/shared/dappCalls.ts';
 import type { CallsBundleStatus } from '../../../../source/wallet/dappCallsBundles.ts';
@@ -152,7 +154,11 @@ type CallsRequest = Readonly<{
 }>;
 type SigningRequest = NevmFrameRequest | DappMessageRequest | DappEncryptionRequest | TransactionRequest | CallsRequest | SmartAccountModuleRequest;
 function isFrameRequest(request: SigningRequest): request is NevmFrameRequest {
-  return (isFrameWeb3Message(request.method) || request.method === 'eth_sendTransaction') && 'sender' in request;
+  return (isFrameWeb3Message(request.method) || request.method === 'eth_sendTransaction' || request.method === 'wallet_sendCalls') && 'sender' in request;
+}
+// The retained EOA and smart-account bundles have separate storage, reservations and handoff logic.
+function isLegacyCalls(request: SigningRequest): request is CallsRequest {
+  return request.method === 'wallet_sendCalls' && 'bundleId' in request;
 }
 function isModuleRequest(request: SigningRequest): request is SmartAccountModuleRequest {
   return isSmartAccountModuleRequestMethod(request.method);
@@ -168,7 +174,7 @@ function isTransactionRequest(
 ): request is TransactionRequest | CallsRequest {
   return (
     request.method === 'eth_sendTransaction' && 'transaction' in request ||
-    request.method === 'wallet_sendCalls'
+    isLegacyCalls(request)
   );
 }
 type PrivateSigningReview =
@@ -267,11 +273,7 @@ const sessionEventChain = (session: WalletConnectSession, name: string) => {
 
 /** Native lifecycle and public view adapter. The common engine owns every grant. */
 export class NativeConnectionsController {
-  private callsStatus: Readonly<{
-    id: string;
-    origin: string;
-    status: CallsBundleStatus;
-  }> | null = null;
+  private callsStatus: NativeConnectionsSnapshot['callsStatus'] = null;
   private statusSession: WalletConnectSession | undefined;
   private statusResponse: ((shown: boolean) => Promise<void>) | undefined;
   private statusRefresh: { id: string; busy: boolean; check(): void; read(): Promise<CallsBundleStatus> } | undefined;
@@ -659,6 +661,10 @@ export class NativeConnectionsController {
     const context = this.host && this.options.source.getSnapshot().phase === 'ready' ? this.host.context() : undefined;
     const scope = context && this.chainScope(context);
     return METHODS.filter((method) => {
+      if (method === 'wallet_sendCalls')
+        return !!context && (!accountType || accountType === 'HDAccount') && !!frameSiteNetwork(context.network) &&
+          !!verifiedOrigin && !!this.host?.nevmFrame?.readBatchStatus &&
+          !!this.host.nevmFrame.batchEligible && this.host.nevmFrame.available(verifiedOrigin, method);
       if (context && (!accountType || accountType === 'HDAccount') && frameSiteNetwork(context.network)) {
         if (isLegacyEvmDappSigningMethod(method))
           return (method === 'eth_sendTransaction' || (this.host?.nevmFrame?.supportsMessages && isFrameWeb3Message(method))) && !!verifiedOrigin &&
@@ -2114,17 +2120,18 @@ export class NativeConnectionsController {
         failure('CONTEXT_CHANGED');
     };
     let responseGuard = guard;
-    const frameCall = (request.method === 'eth_sendTransaction' || isFrameWeb3Message(request.method)) && grant?.frameAccount &&
+    const frameCall = (request.method === 'eth_sendTransaction' || request.method === 'wallet_sendCalls' || isFrameWeb3Message(request.method)) && grant?.frameAccount &&
       grant.accountType === 'HDAccount' && grant.chainId === context.network.chainId &&
       frameSiteNetwork(context.network)?.genesis === grant.frameAccount.genesis;
     if (isLegacyEvmDappSigningMethod(request.method) && !frameCall &&
-        (grant?.frameAccount || !canReviewEvmDappRequest(request.method, context.network, grant?.accountType))) {
+        (request.method === 'wallet_sendCalls' || grant?.frameAccount || !canReviewEvmDappRequest(request.method, context.network, grant?.accountType))) {
       await this.transport!.respond(request.session.binding, request.id, {
         error: { code: 4200, message: legacyEvmSigningDisabledReason(context.network) },
       }, () => this.check(), () => {});
       return;
     }
-    if (request.method === 'eth_sendTransaction' || isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
+    if (request.method === 'eth_sendTransaction' || request.method === 'wallet_sendCalls' ||
+        isDappMessageMethod(request.method) || isDappEncryptionMethod(request.method)) {
       await this.queueSigningRequest(request);
       return;
     }
@@ -2167,6 +2174,31 @@ export class NativeConnectionsController {
           };
         } else {
           responseGuard();
+          const origin = request.session.binding.origin;
+          const host = this.host!.nevmFrame;
+          let batchSupported = false;
+          // Avoid probing unrelated addresses, inactive chains or methods outside this grant.
+          if (grant.frameAccount && grant.accountType === 'HDAccount' && host?.batchEligible &&
+              nativeAccount.id === context.activeAccountId && account.address === grant.frameAccount.sender &&
+              context.network.chainId === grant.chainId &&
+              (!query.address || query.address === account.address.toLowerCase()) &&
+              (!query.chains || query.chains.includes('0x' + grant.chainId.toString(16))) &&
+              frameSiteNetwork(context.network)?.genesis === grant.frameAccount.genesis &&
+              this.supportedMethods(nativeAccount.type, origin).includes('wallet_sendCalls') &&
+              this.permits(connected, { ...request, method: 'wallet_sendCalls' }, nativeAccount, this.chainScope(context))) {
+            responseGuard = () => {
+              guard();
+              if (this.host?.nevmFrame !== host || this.host.context().activeAccountId !== nativeAccount.id ||
+                  !this.host.context().unlocked || !connected.engine.isConnected(origin) ||
+                  connected.engine.getAccount(origin)?.address !== account.address ||
+                  session.expiry * 1000 <= Date.now() || request.expiresAt <= Date.now())
+                failure('CONTEXT_CHANGED');
+            };
+            responseGuard();
+            batchSupported = await host.batchEligible({ origin, sender: grant.frameAccount.sender,
+              networkId: context.networkId, accountId: nativeAccount.id, check: responseGuard });
+            responseGuard();
+          }
           result = projectDappCapabilities(query, {
             accountAddress: account.address,
             chain:
@@ -2177,8 +2209,8 @@ export class NativeConnectionsController {
                     frameSupported: !!grant.frameAccount && nativeAccount.id === context.activeAccountId &&
                       this.host?.nevmFrame?.available(request.session.binding.origin, 'eth_sendTransaction') === true &&
                       this.permits(connected, { ...request, method: 'eth_sendTransaction' }, nativeAccount, this.chainScope(context)),
-                    batchSupported: false,
-                    atomicSupported: false,
+                    batchSupported,
+                    atomicSupported: batchSupported,
                   }
                 : null,
           });
@@ -2242,11 +2274,31 @@ export class NativeConnectionsController {
             'Expected a call bundle ID'
           );
         const bundleId = request.params[0];
+        if (grant.frameAccount && !isDappCallsId(bundleId))
+          throw new EthereumRpcErrorHandler(-32602, 'Expected a hex call bundle ID');
         const hasLiveSequence = () => [...this.requests.values()].some((message) =>
           message.session.binding.origin === request.session.binding.origin &&
-          message.request.method === 'wallet_sendCalls' && message.request.bundleId === bundleId);
+          isLegacyCalls(message.request) && message.request.bundleId === bundleId);
         const readStatus = async (check: () => void) => {
           check();
+          if (grant.frameAccount) {
+            const origin = request.session.binding.origin;
+            const native = context.accounts.find(entry => entry.index === grant.accountId && entry.type === grant.accountType);
+            const host = this.host!.nevmFrame;
+            if (!native || !host?.readBatchStatus || native.id !== context.activeAccountId ||
+                grant.accountType !== 'HDAccount' || account.address !== grant.frameAccount.sender ||
+                frameSiteNetwork(context.network)?.genesis !== grant.frameAccount.genesis ||
+                !host.available(origin, 'wallet_sendCalls') ||
+                !this.permits(connected, request, native, this.chainScope(context)))
+              throw new EthereumRpcErrorHandler(4100, 'Frame account is unavailable');
+            const value = await host.readBatchStatus({
+              origin, sender: grant.frameAccount.sender, accountId: native.id,
+              networkId: context.networkId, id: bundleId, check,
+            });
+            check();
+            if (!value) throw new EthereumRpcErrorHandler(5730, 'Unknown bundle id');
+            return value;
+          }
           if (!hasLiveSequence()) await this.host!.recoverStoppedEoaCalls(
             request.session.binding.origin, bundleId, () => {
               check();
@@ -2270,6 +2322,7 @@ export class NativeConnectionsController {
           this.callsStatus = Object.freeze({
             id,
             origin: request.session.binding.origin,
+            ...(grant.frameAccount && { frameSender: grant.frameAccount.sender }),
             status: result as CallsBundleStatus,
           });
           const refreshOwner: NonNullable<typeof this.statusRefresh> = {
@@ -2505,7 +2558,7 @@ export class NativeConnectionsController {
     this.requests.delete(message.id);
     message.authenticationScope.retire();
     retireNativeSigningHandoff(message.handoff);
-    const reservation = message.request.method === 'wallet_sendCalls' && !message.handoff.isSuspended()
+    const reservation = isLegacyCalls(message.request) && !message.handoff.isSuspended()
       ? this.host?.calls
         .releaseSendCallsBundleReservation(
           message.session.binding.origin,
@@ -2543,7 +2596,7 @@ export class NativeConnectionsController {
     const retiring = Promise.allSettled([this.requestRetirement, smart, reservation]).then(async () => {
       if (!respondToRequest || !this.transport) return;
       const transport = this.transport;
-      if (message.eoa && message.broadcastHash && message.request.method === 'wallet_sendCalls') {
+      if (message.eoa && message.broadcastHash && isLegacyCalls(message.request)) {
         await transport.respond(message.session.binding, message.wire.id,
           { result: { id: message.request.bundleId, capabilities: {} } }, guard, () => undefined)
           .catch(() => undefined);
@@ -2598,12 +2651,12 @@ export class NativeConnectionsController {
     const permitted = receiver ? wire.method === 'eth_signTypedData_v4' : this.permits(connection, wire, account, this.chainScope(context));
     if (!permitted) return reject(4100, 'Method or account is not authorized');
     const site = receiver?.binding ?? grant.frameAccount;
-    const siteSend = wire.method === 'eth_sendTransaction' && !!site;
+    const siteSend = (wire.method === 'eth_sendTransaction' || wire.method === 'wallet_sendCalls') && !!site;
     const siteMessage=!!site && isFrameWeb3Message(wire.method);
     if (site && (!siteSend && !siteMessage ||
         (!receiver && connection.engine.getAccount(origin)?.address !== site.sender)))
       return reject(4100, 'Request requires the connected Frame account');
-    if (site && (isFrameWeb3Message(wire.method) || wire.method === 'eth_sendTransaction')) {
+    if (site && (isFrameWeb3Message(wire.method) || wire.method === 'eth_sendTransaction' || wire.method === 'wallet_sendCalls')) {
       if (wire.freshness !== 'fresh' || wire.verification.validation !== 'VALID' || wire.verification.isScam ||
           account.type !== 'HDAccount' || account.id !== context.activeAccountId ||
           !this.host!.nevmFrame?.available(origin, wire.method, receiver?.network.id) || saved)
@@ -2633,6 +2686,12 @@ export class NativeConnectionsController {
             parsed.sourceAccount.toLowerCase() !== connection.engine.getAccount(origin)?.address.toLowerCase()))
           throw Error('Receiver must match the connected source');
         request={method:wire.method,sender:site.sender,params:wire.params};
+      } else if (site && wire.method === 'wallet_sendCalls') {
+        assertProviderRequestBudget({ method: wire.method, params: wire.params });
+        if (!Array.isArray(wire.params)) throw Error('Invalid Frame batch');
+        const params = JSON.parse(JSON.stringify(wire.params)) as unknown[];
+        normalizeFrameBatch(params, context.network.chainId, site.sender, { network: context.network, origin });
+        request = { method: wire.method, sender: site.sender, params };
       } else if (site && wire.method === 'eth_sendTransaction') {
         assertProviderRequestBudget({ method:wire.method, params:wire.params });
         if (!Array.isArray(wire.params)) throw Error('Invalid Frame transaction');
@@ -2928,7 +2987,7 @@ export class NativeConnectionsController {
     }
   }
   private async prepareEoaCallsReview(message: PendingSigning) {
-    if (message.request.method !== 'wallet_sendCalls' || !message.approval) throw new Error('Invalid calls request');
+    if (!isLegacyCalls(message.request) || !message.approval) throw new Error('Invalid calls request');
     if (message.eoa) return;
     const approval = message.approval;
     const request = message.request;
@@ -3405,6 +3464,12 @@ export class NativeConnectionsController {
     check();
     if ((await this.options.checkSite(origin)).isBlacklisted) return failure('BLOCKED_SITE');
     await checkDocument();
+    if (request.method === 'wallet_sendCalls') {
+      const eligible = await frameHost.batchEligible?.({ origin, sender: request.sender,
+        networkId: message.networkId, accountId: message.accountId, check });
+      await checkDocument();
+      if (!eligible) throw new EthereumRpcErrorHandler(5760, 'Atomic calls are unavailable');
+    }
     if (!message.frame) {
       const prepared = await frameHost.prepare({
         accountId: message.accountId, networkId: message.networkId, request, origin, approval,
@@ -3434,20 +3499,27 @@ export class NativeConnectionsController {
       return;
     }
     if (message.review.frame !== message.frame.view) return failure('REQUEST_EXPIRED');
-    if (request.method === 'eth_sendTransaction') {
-      // Check the normalized target after the wallet has prepared the review.
-      const target = (request.params[0] as { to: string }).to;
-      const status = await this.options.checkAddress(target);
-      await checkDocument();
-      if (status.isBlacklisted) {
-        message.review = Object.freeze({ ...message.review, advisories:
-          Object.freeze([Object.freeze({ address: target, field: 'to', severity: status.severity })]) });
-        return failure('UNSUPPORTED_REQUEST');
+    let batch: ReturnType<typeof normalizeFrameBatch> | undefined;
+    if (request.method === 'eth_sendTransaction' || request.method === 'wallet_sendCalls') {
+      const { network } = this.host!.context();
+      if (request.method === 'wallet_sendCalls')
+        batch = normalizeFrameBatch(request.params, network.chainId, request.sender, { network, origin });
+      const targets = batch
+        ? batch.requests.flatMap(call => getBlacklistTargetsForEvmCall(call).map(target => target.address))
+        : [(request.params[0] as { to: string }).to];
+      for (const target of new Set(targets)) {
+        const status = await this.options.checkAddress(target);
+        await checkDocument();
+        if (status.isBlacklisted) {
+          message.review = Object.freeze({ ...message.review, advisories:
+            Object.freeze([Object.freeze({ address: target, field: 'to', severity: status.severity })]) });
+          return failure('UNSUPPORTED_REQUEST');
+        }
       }
     }
     const result = await message.frame.confirm();
     await checkDocument();
-    await this.deliverSigningResult(message, result);
+    await this.deliverSigningResult(message, batch?.version === '2.0.0' ? { id: result } : result);
   }
   private encryptionApproval(message: PendingSigning) {
     if (!isEncryptionRequest(message.request) || !message.approval) return failure('UNSUPPORTED_REQUEST');
@@ -3688,6 +3760,16 @@ export class NativeConnectionsController {
     } catch (error) {
       if (isFrameRequest(message.request) && !message.broadcastHash && !message.dispatched &&
           this.requestConnectionCurrent(message) && approval.isCurrent()) {
+        if (message.request.method === 'wallet_sendCalls' && error instanceof Error && 'code' in error &&
+            (error.code === 5720 || error.code === 5760)) {
+          try {
+            await this.transport!.respond(message.session.binding, message.wire.id,
+              { error: { code: error.code,
+                message: error.code === 5720 ? 'Duplicate call bundle ID' : 'Atomic calls are unavailable' } },
+              approval.assertCurrent, () => this.markDispatched(message));
+          } finally { await this.retireRequest(message, false); }
+          return;
+        }
         message.frame?.close();
         message.frame = undefined;
         message.busy = false;

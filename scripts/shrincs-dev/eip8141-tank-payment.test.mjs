@@ -68,7 +68,12 @@ async function fixture(tag = 182) {
   const tankCodeReads = [];
   const client = pairPinnedZksysFrameRpc(async (method, params) => {
     if (method === 'eth_getBlockByNumber' || method === 'eth_getBlockByHash')
-      return { ...(await mock.request(method, params)), timestamp: '0x64', baseFeePerGas: mock.state.minedBase ?? '0x3e8' };
+      return {
+        ...(await mock.request(method, params)),
+        gasLimit: mock.state.gasLimit,
+        timestamp: '0x64',
+        baseFeePerGas: mock.state.minedBase ?? '0x3e8',
+      };
     if (method === 'eth_getCode' && params[0].toLowerCase() === pins.implementation)
       return implementationCode;
     if (method === 'eth_call' && ['0x0ee9bf14','0x306d77a9'].includes(params[0].data))
@@ -103,6 +108,94 @@ async function fixture(tag = 182) {
   });
   return { client, review, state: mock.state, signer, successor, wasm, called, tankCodeReads };
 }
+
+test('5757 batches total native and token spends, sign once and verify partial failure', async () => {
+  const { client, review, signer, state } = await fixture(212);
+  const transfer = (amount) => ({
+    ...review.action,
+    data: tokenAbi.encodeFunctionData('transfer', [recipient, amount]),
+  });
+  const calls = [
+    transfer(30n),
+    transfer(47n),
+    {
+      kind: 'execute',
+      target: recipient,
+      data: '0x',
+      value: 2n,
+    },
+  ];
+  const input = {
+    ...review,
+    signatureBytes: 5777,
+    action: { kind: 'batch', calls },
+  };
+  await assert.rejects(client.prepare(input), /block gas/);
+  state.gasLimit = toQuantity(30000000n);
+  await assert.rejects(client.prepare(input), /Not enough SYS/);
+  state.balance = '0x2';
+  await assert.rejects(
+    client.prepare({ ...input, signatureBytes: 548 }),
+    /stateless/
+  );
+  await assert.rejects(
+    client.prepare({
+      ...input,
+      action: { kind: 'batch', calls: [transfer(31n), transfer(47n)] },
+    }),
+    /Not enough spendable zkSYS/
+  );
+  const prepared = await client.prepare(input);
+  assert.equal(prepared.review.action.value, 2n);
+  assert.equal(prepared.review.expectedFeeAsset, 'zkSYS');
+  assert.equal(prepared.review.intent.actions.length, 3);
+  assert.equal(prepared.review.action.calls[1].data, transfer(47n).data);
+  calls[1] = transfer(99n);
+  signer.forgetLeafState();
+  const signed = await prepared.authorize({
+    approve: (r) => r === prepared.review,
+    sign: (digest) => signer.sign(getBytes(digest)),
+    verify: (digest, witness) =>
+      signer.verifyProof(getBytes(digest), getBytes(witness)),
+  });
+  const tx = decodeFrameTransaction(signed.raw);
+  assert.deepEqual(
+    tx.frames.map((f) => f.flags),
+    [0, 0, 3, 0, 12, 12, 0]
+  );
+  assert.equal(tx.frames[5].data, transfer(47n).data);
+  Object.assign(state, {
+    raw: signed.raw,
+    accepted: signed.id,
+    deployed: true,
+    code: proxy,
+    nonce: '0x2',
+    rotation: 1n,
+    commitment: prepared.review.nextOwner,
+    transactions: [signed.id],
+    receipt: {
+      transactionHash: signed.id,
+      blockHash: block,
+      blockNumber: header.number,
+      transactionIndex: '0x0',
+      type: '0x6',
+      from: prepared.review.sender,
+      payer: prepared.review.sender,
+      status: '0x0',
+      frameReceipts: [1, 1, 1, 1, 1, 0, 2].map((s) => ({ status: '0x' + s })),
+    },
+  });
+  const result = await prepared.lookup(signed);
+  assert.equal(result.action, '0x0');
+  assert.equal(result.rotation, 1n);
+  assert.equal(result.intent.status, 'failed');
+  state.receipt.frameReceipts.at(-1).status = '0x1';
+  await assert.rejects(prepared.lookup(signed), /application status/);
+  await assert.rejects(
+    prepared.confirm(signed, state.receipt),
+    /batch receipt/
+  );
+});
 
 test('zero SYS plus tank credit covers a full zkSYS token Send without reducing its amount', async () => {
   const { client, review, state, signer, called } = await fixture();

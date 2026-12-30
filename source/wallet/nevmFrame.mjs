@@ -15,7 +15,11 @@ import {
   prepareNativeAccountAction,
   prepareNativeAccountDeployment,
 } from './eip8141NativeAccount.mjs';
-import { normalizeNativeFrameCall } from './nativeFrameCallRequest.mjs';
+import {
+  MAX_FRAME_BATCH_CALLS,
+  normalizeNativeFrameCall,
+  reviewNativeFrameBatch,
+} from './nativeFrameCallRequest.mjs';
 import { parseBridgeRequest } from './nevmFrameBridge.mjs';
 import { loadNevmProfile, quantity, word } from './nevmFrameProfile.mjs';
 
@@ -45,7 +49,7 @@ function limits(kind, signatureBytes) {
     verify: { execution: 65536n, state: 0n },
     rotate: { execution: 64000n, state: 100000n },
     send:
-      kind === 'relay' || kind === 'execute'
+      kind === 'relay' || kind === 'execute' || kind === 'batch'
         ? { execution: 2000000n, state: 1000000n }
         : { execution: 300000n, state: 400000n },
   };
@@ -67,6 +71,13 @@ export class NevmPaymentUnavailable extends Error {
 }
 
 function fundingError(state, action, { maxFee, tip, maxGas }) {
+  if (
+    action.kind === 'batch' &&
+    (state.blockGasLimit === undefined ||
+      state.blockGasLimit >= 1n << 64n ||
+      maxGas > state.blockGasLimit)
+  )
+    return new Error('NEVM Frame batch exceeds the block gas limit');
   if (
     typeof maxFee !== 'bigint' ||
     typeof tip !== 'bigint' ||
@@ -174,6 +185,7 @@ async function readState(request, profile, sender, at) {
     sender,
     balance: quantity(balance),
     baseFee: profile.baseFee,
+    blockGasLimit: profile.blockGasLimit,
     nonce,
     deployed: code !== '0x',
   };
@@ -300,7 +312,14 @@ async function pairOwner(request, pins, bridge, site = false) {
     // against a guessed owner rotation or the pool's next nonce.
     if (!bridge && quantity(pendingCount) !== state.nonce)
       throw new NevmPaymentUnavailable(state);
-    return { profile, account, state };
+    return {
+      profile,
+      account,
+      state:
+        block.timestamp === undefined
+          ? state
+          : Object.freeze({ ...state, timestamp: quantity(block.timestamp) }),
+    };
   }
 
   async function finalizedOwner(sender, blockHash) {
@@ -340,7 +359,28 @@ async function pairOwner(request, pins, bridge, site = false) {
     const requestedBytes = options.signatureBytes ?? 5777;
     const transaction = bridge && Object.freeze({ ...options.transaction });
     const payment = bridge || site ? null : nativePayment(options.payment);
-    const siteCall = site ? Object.freeze({ ...options.call }) : undefined;
+    const batch = 'calls' in options;
+    if (
+      batch &&
+      (!site ||
+        'call' in options ||
+        'payment' in options ||
+        'gasPrice' in options)
+    )
+      throw new Error('Unsupported NEVM batch request');
+    const siteCall =
+      site && !batch ? Object.freeze({ ...options.call }) : undefined;
+    let siteBatch;
+    if (batch) {
+      const { calls } = options;
+      if (!Array.isArray(calls) || calls.length > MAX_FRAME_BATCH_CALLS)
+        throw new Error('Invalid NEVM batch size');
+      const { sender } = locate(paired, accountKeys).account;
+      siteBatch = reviewNativeFrameBatch(
+        calls.map((call) => normalizeNativeFrameCall(call, sender)),
+        sender
+      );
+    }
     const price = site ? options.gasPrice : undefined;
     if (
       requestedBytes !== 5777 ||
@@ -358,7 +398,8 @@ async function pairOwner(request, pins, bridge, site = false) {
     const wantsCompact = prior ? prior.signatureBytes === 548 : preferCompact === true;
     const compact = !site && wantsCompact && await confirmed(snap).catch(() => false);
     const action = site
-      ? Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
+      ? siteBatch ??
+        Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
       : payment ?? parseBridgeRequest(transaction, account);
     const build = (prices, signatureBytes) =>
       prepareNativeAccountAction(
@@ -371,12 +412,15 @@ async function pairOwner(request, pins, bridge, site = false) {
           state,
           fees: prices,
           limits: limits(action.kind, signatureBytes),
-          action: {
-            kind: 'execute',
-            target: action.target,
-            data: action.data,
-            value: action.value,
-          },
+          action:
+            action.kind === 'batch'
+              ? action
+              : {
+                  kind: 'execute',
+                  target: action.target,
+                  data: action.data,
+                  value: action.value,
+                },
         },
         profile.chainId
       );

@@ -2,19 +2,44 @@
 title: EIP-5792
 ---
 
-For an existing batch ID, check the status with `wallet_getCallsStatus` or open `wallet_showCallsStatus`. The wallet reports no support for new batches or atomic execution.
+On NEVM (57), Tanenbaum (5700) and zkSYS (5757), a connected Frame account can review an ordered group of calls in one transaction when its network profile is enabled. Check the selected account's capabilities each time. An ordinary account or a missing Frame profile cannot submit a batch.
 
 ```js
-const [account] = await window.ethereum.request({ method: 'eth_accounts' });
-if (account) {
-  const capabilities = await window.ethereum.request({
-    method: 'wallet_getCapabilities',
-    params: [account],
-  });
-  console.log(capabilities);
+async function sendBatch(account, calls, id) {
+  const rpc = (method, params) => window.ethereum.request({ method, params });
+  const chainId = await rpc('eth_chainId', []);
+  const caps = await rpc('wallet_getCapabilities', [account, [chainId]]);
+  if (!caps[chainId]?.paliFrame?.supported ||
+      caps[chainId]?.atomic?.status !== 'supported') {
+    throw new Error('Atomic Frame calls unavailable');
+  }
+  return rpc('wallet_sendCalls', [{
+    version: '2.0.0', from: account, chainId, id, atomicRequired: true, calls,
+  }]);
 }
 ```
 
-Pali does not support `eth_sign`, `eth_signTransaction` or new `wallet_sendCalls` batches. After error `4200`, stop and show the error to the user.
+Supply one to eight calls with explicit destination addresses and up to 24 KiB of combined calldata. Gas limits can reduce that count. Each call accepts `to`, `data` and `value`. Pali handles fees, deployment and key rotation. Use the dedicated flow for registered NEVM bridge operations.
+
+## Call results
+
+On upgraded Syscoin profiles only, Pali signs the `RequireTrue` flag (`0x08`) without changing the site’s RPC request. For standard token calls with zero native `value`, Pali checks these returns automatically.
+
+- `transfer(address,uint256)` and token `approve` calls granting or clearing Permit2 access.
+- Both approvals in the consecutive sequence `approve(spender, n)` → call the spender → `approve(spender, 0)` for the same token and `n > 0`.
+
+Other standalone approvals and `transferFrom` share selectors with ERC-721 and get no automatic check. Flagged calls must return exactly 32 bytes encoding ABI `true`. If any call reverts or a flagged call returns `false`, empty data or malformed data, all application calls roll back and prior allowances are restored. Fees and owner key rotation can persist.
+
+## Permit2 and Universal Router
+
+For a Universal Router swap with new approvals, supply five consecutive calls in this order.
+
+Approve Permit2 on the token → authorize the router in Permit2 → swap → revoke the router in Permit2 → clear the token approval.
+
+Both grants must match the exact input. No permit signature is needed. Pali accepts one mandatory V2 or V3 exact-input command. Set a positive minimum output and name the calling account as recipient. Review the swap deadline and Permit2 expiry. Both must be within 30 minutes of the current block. Expiry must cover the deadline or be `0` for the execution block timestamp. Verify contract addresses and remaining allowances. A router can hide an internal failure.
+
+## Status
+
+Supply a fresh hex ID and save it before submission. Version 2 returns `{ id }`. Poll `wallet_getCallsStatus` with `params: [id]` from the same origin, account and network. Status `100` means pending, `200` means included successfully and `500` means the application group reverted. Inclusion can change before finality. If the reply is lost or you see duplicate ID error `5720`, check status before requesting any further signature. Polling never rebroadcasts a transaction.
 
 [Frames and guardian alerts](../users/frames-and-guardians.md)

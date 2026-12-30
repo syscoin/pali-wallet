@@ -2,6 +2,7 @@ import { ethErrors } from 'helpers/errors';
 
 import {
   assertDappCallsAtomicSupport,
+  isDappCallsId,
   normalizeDappCallsRequest,
 } from '../../../../shared/dappCalls.ts';
 import {
@@ -16,11 +17,19 @@ import {
   projectWalletBalance,
   projectWalletTokens,
 } from '../../../../shared/dappWalletReads';
-import { frameSiteNetwork } from '../../../../shared/frameSite';
+import {
+  frameSiteNetwork,
+  frameSiteOrigin,
+} from '../../../../shared/frameSite';
 import { isFrameWeb3Message } from '../../../../shared/frameWeb3';
 import { assertSupportedSyscoinNetwork } from '../../../../shared/syscoinNetworkPolicy';
+import { isLegacyEvmWalletKey } from '../../../../wallet/legacyEvmWalletKey';
 import { hasLiveEoaCallsSequence } from '../../handlers/approvalSubmission';
-import { captureFrameApproval } from '../../handlers/nevmFrameApproval';
+import {
+  canSendFrameBatch,
+  captureFrameApproval,
+  readFrameBatchStatus,
+} from '../../handlers/nevmFrameApproval';
 import { getController } from 'scripts/Background';
 import { EthProvider } from 'scripts/Provider/EthProvider';
 import { SysProvider } from 'scripts/Provider/SysProvider';
@@ -39,9 +48,7 @@ import { executeMethodWithCache } from './provider-cache';
 import { requestCancelledError } from './request-lifetime';
 import { requestCoordinator } from './request-pipeline';
 import {
-  generateWalletBundleId,
-  releaseSendCallsBundleReservation,
-  reserveSendCallsBundle,
+  getStoredSendCallsBundle,
   resolveCallsStatus,
 } from './sendCallsBundles';
 import {
@@ -98,6 +105,115 @@ function frameGrant(host: string) {
     !!frameSiteNetwork(network) &&
     getController().dapp.get(host)?.accountType === 'HDAccount'
   );
+}
+
+// Only the projected Frame address may authorize a batch or read its history.
+// The underlying HD account has a different address on legacy networks.
+function frameBatchScope(host: string) {
+  const { vault, vaultGlobal } = store.getState();
+  const network = vault?.activeNetwork;
+  if (
+    !frameSiteOrigin(network, host) ||
+    vault.isBitcoinBased ||
+    vaultGlobal?.activeSlip44 !== 60 ||
+    vault.activeAccount?.type !== 'HDAccount'
+  )
+    return;
+  const { dapp, wallet } = getController();
+  const grant = dapp.get(host);
+  const sender = dapp.getAccount(host)?.address;
+  const selected = vault.accounts.HDAccount?.[vault.activeAccount.id];
+  if (
+    !sender ||
+    grant?.accountType !== 'HDAccount' ||
+    grant.chain !== 'ethereum' ||
+    grant.accountId !== vault.activeAccount.id ||
+    !isLegacyEvmWalletKey('HDAccount', selected) ||
+    selected.id !== grant.accountId ||
+    sender.toLowerCase() === selected.address.toLowerCase() ||
+    !wallet.isUnlocked()
+  )
+    return;
+  return {
+    network,
+    grant,
+    sender,
+    session: wallet.getWalletSessionGeneration(),
+    wallet,
+  };
+}
+
+function assertBatchScope(
+  host: string,
+  scope: NonNullable<ReturnType<typeof frameBatchScope>>
+) {
+  const current = frameBatchScope(host);
+  if (
+    !current ||
+    current.grant !== scope.grant ||
+    current.network !== scope.network ||
+    current.sender !== scope.sender ||
+    current.wallet !== scope.wallet ||
+    current.session !== scope.session
+  )
+    throw cleanErrorStack(
+      ethErrors.provider.unauthorized('Frame connection changed.')
+    );
+}
+
+async function eligibleBatch(host: string) {
+  const scope = frameBatchScope(host);
+  if (!scope) return false;
+  const enabled = await canSendFrameBatch(scope.network, scope.sender);
+  assertBatchScope(host, scope);
+  return enabled;
+}
+
+async function getCallsStatus(host: string, params: readonly unknown[]) {
+  if (
+    !Array.isArray(params) ||
+    params.length !== 1 ||
+    !isDappCallsId(params[0])
+  )
+    throw cleanErrorStack(
+      ethErrors.rpc.invalidParams('Expected one hexadecimal call bundle ID.')
+    );
+  const id = params[0];
+  const { wallet } = getController();
+  const scope = frameBatchScope(host);
+  if (scope) {
+    const status = await readFrameBatchStatus({
+      network: scope.network,
+      origin: host,
+      sender: scope.sender,
+      id,
+    });
+    assertBatchScope(host, scope);
+    if (status !== undefined) return { result: status, scope };
+  }
+  // Recovery may touch transaction state. Only run it for an existing legacy
+  // record owned by the requesting origin, never for an unknown Frame ID.
+  const legacy = await getStoredSendCallsBundle(host, id);
+  if (!legacy)
+    throw cleanErrorStack(
+      ethErrors.rpc.custom({
+        code: 5730,
+        message: 'Unknown bundle id',
+      })
+    );
+  if (scope) assertBatchScope(host, scope);
+  if (!hasLiveEoaCallsSequence(host, id))
+    await wallet.recoverStoppedEoaCalls(host, id, () => {
+      if (hasLiveEoaCallsSequence(host, id))
+        throw new Error('Calls sequence is still active');
+    });
+  const result = await resolveCallsStatus(
+    (bundleChainId: number) =>
+      wallet?.getEvmProviderForChain(bundleChainId) ?? null,
+    host,
+    id
+  );
+  return { result, scope: undefined };
 }
 
 async function connectFrame(context: IEnhancedRequestContext) {
@@ -210,138 +326,45 @@ export class WalletMethodHandler implements IMethodHandler {
         if (!params || params.length !== 1)
           throw ethErrors.rpc.invalidParams('Expected one calls request');
         const sendCallsRequest = normalizeDappCallsRequest(params[0]);
-        const connection = dapp.get(host);
-        if (
-          !account?.address ||
-          !connection ||
-          (sendCallsRequest.from &&
-            sendCallsRequest.from.toLowerCase() !==
-              account.address.toLowerCase()) ||
-          (sendCallsRequest.chainId !== undefined &&
-            sendCallsRequest.chainId !== null &&
-            Number(sendCallsRequest.chainId) !== activeNetwork?.chainId)
-        )
+        if (!(await eligibleBatch(host))) {
+          assertDappCallsAtomicSupport(sendCallsRequest, false);
           throw cleanErrorStack(
-            ethErrors.provider.unauthorized(
-              'The requested account or network is no longer selected'
+            ethErrors.provider.unsupportedMethod(
+              'Connect a supported Frame account to send calls.'
             )
           );
-
-        const approvedContext = {
-          account: {
-            address: account.address,
-            id: connection.accountId,
-            type: connection.accountType,
-          },
-          chainId: activeNetwork.chainId,
-          rpcUrl: activeNetwork.url,
-          sessionGeneration: wallet.getWalletSessionGeneration(),
-          slip44: vaultGlobal.activeSlip44,
-        };
-        const smartAccountAtomicSupported =
-          account?.isSmartAccount &&
-          account.smartAccount?.chainId === activeNetwork?.chainId;
-
-        assertDappCallsAtomicSupport(
-          sendCallsRequest,
-          Boolean(smartAccountAtomicSupported)
-        );
-
-        // Reserve the bundle id atomically before opening the approval popup
-        // so concurrent wallet_sendCalls requests reusing the same id are
-        // rejected (5720) instead of racing the post-broadcast record.
-        const bundleId: string =
-          sendCallsRequest.id ?? generateWalletBundleId();
-        const reservationId = generateWalletBundleId();
-        const reserved = await reserveSendCallsBundle(
-          host,
-          bundleId,
-          {
-            atomic:
-              Boolean(smartAccountAtomicSupported) ||
-              sendCallsRequest.atomicRequired === true,
-            chainId: activeNetwork?.chainId,
-            smartAccount: Boolean(smartAccountAtomicSupported),
-          },
-          reservationId,
-          account.address
-        );
-        if (!reserved) {
-          throw cleanErrorStack(
-            ethErrors.rpc.custom({
-              code: 5720,
-              message:
-                'There is already a bundle submitted with this id (Duplicate ID).',
-            })
-          );
         }
-
-        try {
-          return await requestCoordinator.coordinatePopupRequest(
-            context,
-            () =>
-              popupPromise({
-                signal: context.originalRequest.signal,
-                sender: context.originalRequest.sender,
-                host,
-                route: methodConfig.popupRoute,
-                eventName: methodConfig.popupEventName,
-                data: {
-                  ...sendCallsRequest,
-                  from: account.address,
-                  approvedContext,
-                  bundleId,
-                  reservationId,
-                },
-              }),
-            methodConfig.popupRoute! // Explicit route parameter
-          );
-        } catch (error) {
-          // Release only approvals that never entered submission. Navigation
-          // can reject the popup while its controller action keeps sending.
-          await releaseSendCallsBundleReservation(
-            host,
-            bundleId,
-            reservationId
-          );
-          throw error;
-        }
+        const id = await reviewFrame(context);
+        return sendCallsRequest.version === '2.0.0' ? { id } : id;
       }
 
       // EIP-5792 wallet_showCallsStatus: validate the bundle id (5730 for
       // unknown ids), then show a read-only status popup. The method itself
       // returns nothing for known ids.
       if (methodName === 'showCallsStatus') {
-        if (!params || params.length < 1 || typeof params[0] !== 'string') {
-          throw cleanErrorStack(
-            ethErrors.rpc.invalidParams(
-              'showCallsStatus requires a call bundle ID'
-            )
-          );
-        }
-        if (!hasLiveEoaCallsSequence(host, params[0]))
-          await wallet.recoverStoppedEoaCalls(host, params[0], () => {
-            if (hasLiveEoaCallsSequence(host, params[0]))
-              throw new Error('Calls sequence is still active');
-          });
-        const callsStatus = await resolveCallsStatus(
-          (bundleChainId: number) =>
-            wallet?.getEvmProviderForChain(bundleChainId) ?? null,
-          host,
-          params[0]
-        );
+        const { result, scope } = await getCallsStatus(host, params);
+        // This popup serializes its data in the URL and displays no event logs.
+        const callsStatus = {
+          ...result,
+          receipts: result.receipts?.map((receipt) => ({
+            ...receipt,
+            logs: [],
+          })),
+        };
         return requestCoordinator
           .coordinatePopupRequest(
             context,
-            () =>
-              popupPromise({
+            () => {
+              if (scope) assertBatchScope(host, scope);
+              return popupPromise({
                 signal: context.originalRequest.signal,
                 sender: context.originalRequest.sender,
                 host,
                 route: methodConfig.popupRoute,
                 eventName: methodConfig.popupEventName,
-                data: { callsStatus },
-              }),
+                data: { callsStatus, ...(scope && { frameBatch: true }) },
+              });
+            },
             methodConfig.popupRoute! // Explicit route parameter
           )
           .then(() => null);
@@ -557,39 +580,29 @@ export class WalletMethodHandler implements IMethodHandler {
           return wallet.getSysAssetMetadata(params[0], activeNetwork.url);
 
         case 'getCallsStatus':
-          if (!params || params.length < 1 || typeof params[0] !== 'string') {
-            throw cleanErrorStack(
-              ethErrors.rpc.invalidParams(
-                'getCallsStatus requires a call bundle ID'
-              )
-            );
-          }
-
-          if (!hasLiveEoaCallsSequence(host, params[0]))
-            await wallet.recoverStoppedEoaCalls(host, params[0], () => {
-              if (hasLiveEoaCallsSequence(host, params[0]))
-                throw new Error('Calls sequence is still active');
-            });
-          return resolveCallsStatus(
-            (bundleChainId: number) =>
-              wallet?.getEvmProviderForChain(bundleChainId) ?? null,
-            host,
-            params[0]
-          );
-
+          return (await getCallsStatus(host, params)).result;
         case 'getCapabilities': {
-          return projectDappCapabilities(
-            normalizeDappCapabilitiesRequest(params),
-            {
-              accountAddress: account?.address,
-              chain: {
-                chainId: activeNetwork.chainId,
-                frameSupported: !!account && frameGrant(host),
-                batchSupported: false,
-                atomicSupported: false,
-              },
-            }
-          );
+          const requested = normalizeDappCapabilitiesRequest(params);
+          const queried =
+            !requested.chains ||
+            requested.chains.includes(
+              '0x' + activeNetwork.chainId.toString(16)
+            );
+          const enabled =
+            queried &&
+            !!account &&
+            (!requested.address ||
+              requested.address === account.address.toLowerCase()) &&
+            (await eligibleBatch(host));
+          return projectDappCapabilities(requested, {
+            accountAddress: account?.address,
+            chain: {
+              chainId: activeNetwork.chainId,
+              frameSupported: !!account && frameGrant(host),
+              batchSupported: enabled,
+              atomicSupported: enabled,
+            },
+          });
         }
 
         default:
@@ -858,6 +871,7 @@ export class SysMethodHandler implements IMethodHandler {
             return JSON.stringify({
               root: current.vault.accounts?.HDAccount?.[0]?.xpub,
               session: wallet.getWalletSessionGeneration(),
+              wallet,
               account: current.vault.activeAccount,
               network: current.vault.activeNetwork,
               slip44: current.vaultGlobal.activeSlip44,

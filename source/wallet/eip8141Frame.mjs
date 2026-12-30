@@ -13,6 +13,9 @@ import {
 const TYPE = '0x06';
 const PROOF = 3;
 const CLAIM_BYTES = 64;
+// Syscoin's opt-in return check is part of the signed frame, independent of
+// the target's selector. The base EIP-8141 draft does not define this bit.
+export const FRAME_REQUIRE_TRUE = 8;
 
 /**
  * @typedef {import('ethers').BytesLike} Bytes
@@ -129,9 +132,14 @@ function fields(tx, elideProofs) {
     if (
       !Number.isInteger(flags) ||
       flags < 0 ||
-      flags > 7 ||
+      flags > 15 ||
       (mode === PROOF && flags !== 0) ||
-      (mode === 1 && flags & 4)
+      (mode === 1 && flags & 4) ||
+      (flags & FRAME_REQUIRE_TRUE &&
+        (mode !== 2 ||
+          flags & 3 ||
+          target === null ||
+          hexlify(target) === hexlify(sender)))
     ) {
       throw new RangeError('Invalid frame flags');
     }
@@ -185,7 +193,7 @@ function fields(tx, elideProofs) {
     }
     return [
       uint(BigInt(mode), 4n, 'mode'),
-      uint(BigInt(flags), 8n, 'flags'),
+      uint(BigInt(flags), 16n, 'flags'),
       target === null ? '0x' : address(target),
       limits,
       uint(value, UINT256, 'value'),

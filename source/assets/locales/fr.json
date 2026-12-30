@@ -711,6 +711,8 @@
     "batchStatus": "Statut du lot",
     "status": "Statut",
     "reverted": "Reverté",
+    "frameApplicationReverted": "Les appels de l’application ont été annulés",
+    "frameRotationPersisted": "Votre clé de signature Frame a été renouvelée. Les frais de réseau restent dus.",
     "partiallyReverted": "Partiellement reverté",
     "receipts": "Reçus",
     "balanceUnavailable": "Solde indisponible"

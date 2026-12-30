@@ -3,7 +3,7 @@ import { frameSiteOrigin, hasFrameSiteNetworks } from '../../../../source/shared
 import type { NevmHistoryItem, NevmHistoryJournal } from '../../../../source/wallet/nevmFrameService.ts';
 import { isNevmPayment, type NevmPayment } from '../../../../source/shared/nevmPayment.ts';
 import { nevmFrameNetwork, nevmWalletNetwork } from '../../../../source/shared/nevmFrameNetwork.ts';
-import { isFrameReceiverRoute, type NativeFrameHost, type NativeFrameApproval } from '../connections/nevmFrames.ts';
+import { isFrameReceiverRoute, type NativeFrameHost, type NativeFrameApproval, type NativeFrameRead } from '../connections/nevmFrames.ts';
 import { parsePaymentWindow } from '@sidhujag/sysweb3-sentry/payment-window';
 import { frameOwnerSlots, guardianHdSlots, rememberGuardianCreation, takeGuardianCreation, type GuardianOrigin } from '../../../../source/wallet/guardianOrigin.ts';
 import { paymentSuccessorWatch } from './paymentSuccessorWatch.ts';
@@ -5505,6 +5505,24 @@ export function createKeyringRuntimeFactory(
               check();
               return { snapshot, selected, account, network, approval, check, binding };
             };
+            const frameRead = ({ origin, networkId, accountId, check }: NativeFrameRead) => {
+              const store = dependencies.nevmHistory;
+              const network = catalogueSnapshot?.networks.find(entry => entry.id === networkId);
+              if (!store || !walletCrypto || !network) throw new KeyringRuntimeError('NOT_READY');
+              const current = () => {
+                assertOwner();
+                check();
+                const selected = selectedAccount();
+                if (!keyring.hasPublicSession() || selected.type !== 'HDAccount' || selected.id !== accountId ||
+                    walletCrypto !== globalThis.crypto || connectionNetworkId !== networkId ||
+                    state.activeNetwork.kind !== sdk.INetworkType.Ethereum ||
+                    state.activeNetwork.chainId !== Number(network.chainId) || state.activeNetwork.url !== network.rpcUrl ||
+                    catalogueSnapshot?.networks.find(entry => entry.id === networkId)?.registrationHash !== network.registrationHash ||
+                    !nevmFrame?.available(origin, 'wallet_sendCalls')) throw new KeyringRuntimeError('CANCELLED');
+              };
+              current();
+              return { network, current, journal: { ...store, crypto: walletCrypto } };
+            };
             const nevmFrame: NativeFrameHost | undefined = hasFrameSiteNetworks && credentialVault && dependencies.runSentryCrypto ? {
               supportsMessages: hasFrameSiteNetworks,
               receiverNetworks(origin) {
@@ -5525,11 +5543,29 @@ export function createKeyringRuntimeFactory(
                     connectionNetworkId !== catalogueSnapshot.active.networkId) return false;
                 const network = catalogueSnapshot.networks.find(entry => entry.id === connectionNetworkId);
                 return !!network && !!findKnownNativeNetwork(network.id, network) &&
-                  (method === 'eth_sendTransaction' || method === 'eth_requestAccounts'
+                  (method === 'eth_sendTransaction' || method === 'wallet_sendCalls' || method === 'eth_requestAccounts'
                     ? !!dependencies.nevmHistory && !!walletCrypto && frameSiteOrigin(connectionNetwork, origin) && frameSiteOrigin(network, origin)
                     : method && isFrameWeb3Message(method)
                     ? frameSiteOrigin(connectionNetwork,origin) && frameSiteOrigin(network,origin)
                     : false);
+              },
+              async batchEligible(input) {
+                const { network, current } = frameRead(input);
+                const { frameBatchEligible } = await import('../../../../source/wallet/frameBatchEligibility.ts');
+                current();
+                const eligible = await frameBatchEligible(network, input.sender, dependencies.connectionFetch ?? walletFetch);
+                current();
+                return eligible;
+              },
+              async readBatchStatus(input) {
+                const { origin, sender, id } = input;
+                const { network, journal, current } = frameRead(input);
+                const { getFrameBatchStatus } = await import('../../../../source/wallet/frameBatchStatus.ts');
+                current();
+                const status = await getFrameBatchStatus({ origin, sender, network, id, journal,
+                  fetch: dependencies.connectionFetch ?? walletFetch });
+                current();
+                return status;
               },
               prepare(input) {
                 return runPrivateDomain(async ownerGeneration => {
@@ -5564,21 +5600,23 @@ export function createKeyringRuntimeFactory(
                   check();
                   let review: NativeFrameApproval | undefined;
                   try {
-                    const purpose = request.method === 'eth_sendTransaction' ? 'transaction' : 'secret-read';
+                    const payment = request.method === 'eth_sendTransaction' || request.method === 'wallet_sendCalls';
+                    const purpose = payment ? 'transaction' : 'secret-read';
                     await withSoftwareSecret(purpose, approval.signal, check, async secret => {
                       const phrase = await ring.getSeed(secret);
                       check();
                       if (typeof phrase !== 'string' || !ring.isSeedValid(phrase)) throw new KeyringRuntimeError('OPERATION_FAILED');
                       const owner = { phrase, index: selected.index, address: selected.address, network, origin, run,
                         current: check, checkDocument, fetch: dependencies.connectionFetch ?? walletFetch };
-                      if (request.method === 'eth_requestAccounts' || request.method === 'eth_sendTransaction') {
+                      if (request.method === 'eth_requestAccounts' || payment) {
                         const { openFrameSite } = await import('../../../../source/wallet/frameSiteService.ts');
                         const store = dependencies.nevmHistory;
                         if (!store || !walletCrypto || walletCrypto !== globalThis.crypto) throw new KeyringRuntimeError('NOT_READY');
                         review = await openFrameSite({ ...owner,
-                          transaction: request.method === 'eth_sendTransaction' ? {
-                            params: request.params, sender:request.sender, onBroadcast, journal:{ ...store, crypto:walletCrypto },
-                            slotsFor: nevmFrameNetwork(network, origin)
+                          transaction: payment ? {
+                            method: request.method, params: request.params, sender: request.sender, onBroadcast,
+                            journal: { ...store, crypto: walletCrypto },
+                            slotsFor: request.method === 'eth_sendTransaction' && nevmFrameNetwork(network, origin)
                               ? frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check)
                               : undefined,
                           } : undefined,

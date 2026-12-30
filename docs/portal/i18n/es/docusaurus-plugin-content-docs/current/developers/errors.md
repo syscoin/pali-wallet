@@ -35,6 +35,7 @@ try {
 | `4900` | Proveedor desconectado. |
 | `4901` | Proveedor desconectado de la cadena solicitada. |
 | `5710` | La chain del bundle EIP-5792 no tiene RPC configurado en la wallet (`wallet_getCallsStatus` / `wallet_showCallsStatus`). |
+| `5720` | ID de lote duplicado. Comprueba el envío anterior. |
 | `5730` | Id de bundle EIP-5792 desconocido en `wallet_getCallsStatus` / `wallet_showCallsStatus`. |
 
 Consulta [Códigos de error](../reference/error-codes.md) para la referencia más extensa.
@@ -43,4 +44,4 @@ Consulta [Códigos de error](../reference/error-codes.md) para la referencia má
 
 Un tiempo de espera agotado, una ventana de aprobación cerrada o una conexión perdida no siempre demuestran que una transacción nunca se envió. Antes de solicitar otra firma u otro envío, comprueba cualquier hash de transacción conocido, el historial de transacciones o el estado del lote. Una transmisión confirmada por el proveedor sigue siendo un envío exitoso aunque falle una actualización posterior del historial local.
 
-Pali no admite `eth_sign`, `eth_signTransaction` ni nuevos lotes de `wallet_sendCalls`. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.
+Pali no admite `eth_sign` ni `eth_signTransaction`. Usa [`wallet_sendCalls`](../evm-api/wallet-send-calls.md) solo cuando la cuenta Frame conectada indique que admite la ejecución atómica. Si recibes el error `4200`, detén el proceso y muestra el error al usuario.

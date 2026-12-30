@@ -97,13 +97,15 @@ export function NativeCallsStatus({
     return () => subscription.remove();
   }, [controller, view.id, close]);
   const status = view.status;
+  // Only the verified Frame receipt reader establishes that rotation succeeded.
+  const appReverted = !!view.frameSender && status.status === 500;
   const label =
     (
       {
         100: t('mobile.connections.pending'),
         200: t('mobile.connections.confirmed'),
         400: t('mobile.connections.notSubmitted'),
-        500: t('mobile.connections.reverted'),
+        500: appReverted ? t('send.frameApplicationReverted') : t('mobile.connections.reverted'),
         600: t('mobile.connections.partiallyReverted'),
       } as Record<number, string>
     )[status.status] ?? String(status.status);
@@ -117,8 +119,13 @@ export function NativeCallsStatus({
         <Text>{view.origin}</Text>
         <Card style={{ padding: 16, gap: 12 }}>
           <Text>{label}</Text>
+          {appReverted && <Text>{t('send.frameRotationPersisted')}</Text>}
           <Text>{t('mobile.connections.chain', { chainId: BigInt(status.chainId).toString() })}</Text>
           <Text>{status.atomic ? t('mobile.connections.atomic') : t('mobile.connections.sequential')}</Text>
+          {view.frameSender && <View>
+            <Text>{t('settings.pqFrameAccount')}</Text>
+            <Text selectable>{view.frameSender}</Text>
+          </View>}
           <Text selectable>{status.id}</Text>
         </Card>
         {status.receipts?.map((receipt) => (
@@ -126,7 +133,7 @@ export function NativeCallsStatus({
             <Text>
               {receipt.status === '0x1'
                 ? t('mobile.connections.transactionConfirmed')
-                : t('mobile.connections.transactionReverted')}
+                : appReverted ? t('send.frameApplicationReverted') : t('mobile.connections.transactionReverted')}
             </Text>
             <Text selectable>{receipt.transactionHash}</Text>
             <Text>{t('mobile.connections.block', { blockNumber: BigInt(receipt.blockNumber).toString() })}</Text>

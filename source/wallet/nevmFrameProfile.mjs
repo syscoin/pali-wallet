@@ -93,6 +93,8 @@ export async function loadNevmProfile(request, pins) {
     blockHash,
     number,
     baseFee: quantity(header.baseFeePerGas),
+    blockGasLimit:
+      header.gasLimit === undefined ? undefined : quantity(header.gasLimit),
     implementation: getAddress(implementation),
     implementationHash,
     proxyHash,

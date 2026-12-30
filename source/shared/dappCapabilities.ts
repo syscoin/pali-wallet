@@ -88,18 +88,17 @@ export function projectDappCapabilities(
   const chainId = `0x${scope.chain.chainId.toString(16)}`;
   if (request.chains !== undefined && !request.chains.includes(chainId))
     return Object.freeze({});
-  const capabilities = scope.chain.frameSupported
-    ? Object.freeze({
-        paliFrame: Object.freeze({ type: '0x6', supported: true } as const),
-      })
-    : scope.chain.batchSupported
-    ? Object.freeze({
-        atomic: Object.freeze({
-          status: scope.chain.atomicSupported
-            ? ('supported' as const)
-            : ('unsupported' as const),
-        }),
-      })
-    : Object.freeze({});
+  const capabilities = Object.freeze({
+    ...(scope.chain.frameSupported && {
+      paliFrame: Object.freeze({ type: '0x6', supported: true } as const),
+    }),
+    ...(scope.chain.batchSupported && {
+      atomic: Object.freeze({
+        status: scope.chain.atomicSupported
+          ? ('supported' as const)
+          : ('unsupported' as const),
+      }),
+    }),
+  });
   return Object.freeze({ [chainId]: capabilities });
 }

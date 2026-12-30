@@ -11,6 +11,7 @@ import {
 } from '../../../../shared/dappEncryptionRequest';
 import { projectDappPermissions } from '../../../../shared/dappPermissions.ts';
 import { projectWalletAccount } from '../../../../shared/dappWalletReads';
+import { normalizeFrameBatch } from '../../../../shared/frameBatch';
 import {
   frameSiteCall,
   frameSiteNetwork,
@@ -92,7 +93,11 @@ const siteRoutes = new WeakMap<IEnhancedRequestContext, string>();
 function checkZksysPolicy(context: IEnhancedRequestContext) {
   const { method, host } = context.originalRequest;
   const network = store.getState()?.vault?.activeNetwork;
-  if (method === 'eth_sendTransaction' || isFrameWeb3Message(method)) {
+  if (
+    method === 'eth_sendTransaction' ||
+    method === 'wallet_sendCalls' ||
+    isFrameWeb3Message(method)
+  ) {
     const target = frameSiteNetwork(network);
     const route = target ? target.chainId + '/' + target.genesis : 'legacy';
     if (siteRoutes.has(context) && siteRoutes.get(context) !== route)
@@ -802,6 +807,11 @@ export const connectionMiddleware: Middleware = async (context, next) => {
     const isConnected = dapp.isConnected(originalRequest.host);
 
     if (!isConnected) {
+      // Capability discovery cannot authorize a site or trigger a connection.
+      if (originalRequest.method === 'wallet_getCapabilities')
+        throw cleanErrorStack(
+          ethErrors.provider.unauthorized('Connect the account first.')
+        );
       // Check if the dapp URL is blacklisted before allowing connection
       try {
         const blacklistResult = await blacklistService.checkUrl(
@@ -1517,7 +1527,7 @@ export const frameLaunchSigningMiddleware: Middleware = async (
   next
 ) => {
   const { method } = context.originalRequest;
-  if (isLegacyEvmDappSigningMethod(method)) {
+  if (method === 'wallet_sendCalls' || isLegacyEvmDappSigningMethod(method)) {
     const { vault, vaultGlobal } = store.getState();
     const { activeNetwork, activeAccount, accounts } = vault;
     const profile = frameSiteNetwork(activeNetwork);
@@ -1533,7 +1543,11 @@ export const frameLaunchSigningMiddleware: Middleware = async (
       const { dapp } = getController();
       const grant = dapp.get(host);
       const address = dapp.getAccount(host)?.address;
-      if (method !== 'eth_sendTransaction' && !isFrameWeb3Message(method))
+      if (
+        method !== 'eth_sendTransaction' &&
+        method !== 'wallet_sendCalls' &&
+        !isFrameWeb3Message(method)
+      )
         throw cleanErrorStack(
           ethErrors.provider.unsupportedMethod('Use a supported Frame request.')
         );
@@ -1566,12 +1580,25 @@ export const frameLaunchSigningMiddleware: Middleware = async (
             address,
             profile.genesis
           );
+        else if (method === 'wallet_sendCalls')
+          normalizeFrameBatch(params ?? [], profile.chainId, address, {
+            network: activeNetwork,
+            origin: host,
+          });
         else
           frameSiteCall(params ?? [], profile.chainId, address, {
             network: activeNetwork,
             origin: host,
           });
-      } catch {
+      } catch (error) {
+        if (
+          method === 'wallet_sendCalls' &&
+          error instanceof Error &&
+          'code' in error &&
+          typeof error.code === 'number' &&
+          [4100, 5700, 5710, 5740, -32602].includes(error.code)
+        )
+          throw cleanErrorStack(error);
         throw cleanErrorStack(
           ethErrors.rpc.invalidParams(
             isFrameWeb3Message(method)
@@ -1583,6 +1610,7 @@ export const frameLaunchSigningMiddleware: Middleware = async (
       return next();
     }
     if (
+      method !== 'wallet_sendCalls' &&
       !vault.isBitcoinBased &&
       vaultGlobal.activeSlip44 === 60 &&
       canReviewEvmDappRequest(method, activeNetwork, activeAccount.type) &&
@@ -1601,7 +1629,7 @@ export const frameLaunchSigningMiddleware: Middleware = async (
   return next();
 };
 
-// Batch signing stays disabled before any network, connection or account prompts.
+// Reject ineligible batches before any network, connection or account prompts.
 const batchSigningPolicyMiddleware: Middleware = (context, next) =>
   context.originalRequest.method === 'wallet_sendCalls'
     ? frameLaunchSigningMiddleware(context, next)

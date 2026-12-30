@@ -35,6 +35,7 @@ try {
 | `4900` | Provider nicht verbunden. |
 | `4901` | Provider nicht mit der angeforderten Chain verbunden. |
 | `5710` | Für die Chain des EIP-5792-Bundles ist in der Wallet kein RPC konfiguriert (`wallet_getCallsStatus` / `wallet_showCallsStatus`). |
+| `5720` | Stapel-ID bereits vergeben. Prüfe die vorherige Übermittlung. |
 | `5730` | Unbekannte EIP-5792-Bundle-ID in `wallet_getCallsStatus` / `wallet_showCallsStatus`. |
 
 Siehe [Fehlercodes](../reference/error-codes.md) für die ausführlichere Referenz.
@@ -43,4 +44,4 @@ Siehe [Fehlercodes](../reference/error-codes.md) für die ausführlichere Refere
 
 Eine Zeitüberschreitung, ein geschlossenes Freigabefenster oder eine unterbrochene Verbindung beweist nicht immer, dass eine Transaktion nie gesendet wurde. Prüfen Sie bekannte Transaktions-Hashes, den Transaktionsverlauf oder den Bundle-Status, bevor Sie eine weitere Signatur oder Übermittlung anfordern. Eine bestätigte Übermittlung bleibt erfolgreich, auch wenn die spätere Aktualisierung des lokalen Transaktionsverlaufs fehlschlägt.
 
-Pali unterstützt weder `eth_sign` noch `eth_signTransaction` oder neue Aufrufgruppen über `wallet_sendCalls`. Brich bei Fehler `4200` den Vorgang ab und zeige die Fehlermeldung an.
+Pali unterstützt weder `eth_sign` noch `eth_signTransaction`. Verwende [`wallet_sendCalls`](../evm-api/wallet-send-calls.md) nur, wenn das verbundene Frame-Konto Unterstützung für atomare Ausführung meldet. Brich bei Fehler `4200` den Vorgang ab und zeige die Fehlermeldung an.

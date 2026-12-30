@@ -49,6 +49,23 @@ describe('getBlacklistTargetsForEvmCall', () => {
     ]);
   });
 
+  it('checks the token and spender of a Permit2 grant and allows revocation', () => {
+    const abi = new Interface([
+      'function approve(address,address,uint160,uint48)',
+    ]);
+    const review = (value: number) =>
+      getBlacklistTargetsForEvmCall({
+        to: OPERATOR,
+        data: abi.encodeFunctionData('approve', [TOKEN, SPENDER, value, 1234]),
+      });
+    expect(review(1)).toEqual([
+      { address: OPERATOR, type: 'target' },
+      { address: TOKEN, method: 'approve', type: 'target' },
+      { address: SPENDER, method: 'approve', type: 'approval' },
+    ]);
+    expect(review(0)).toEqual([{ address: OPERATOR, type: 'target' }]);
+  });
+
   it('allows ERC20 allowance reductions and revocations', () => {
     const revokeTargets = getBlacklistTargetsForEvmCall({
       data: ERC20_INTERFACE.encodeFunctionData('approve', [SPENDER, 0]),

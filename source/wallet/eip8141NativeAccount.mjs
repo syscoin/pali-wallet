@@ -16,11 +16,13 @@ import {
 import { ownerCommitment } from '../../scripts/shrincs-dev/payment-frame.mjs';
 
 import {
+  FRAME_REQUIRE_TRUE,
   encodeFrameTransaction,
   frameSigningHash,
   frameTransactionId,
   maxFrameGas,
 } from './eip8141Frame.mjs';
+import { assertSwapWindow } from './frameSwapPolicy.mjs';
 import {
   checkGuardianWindow,
   checkRecoveryDecision,
@@ -30,7 +32,14 @@ import {
   recheckGuardian,
 } from './guardianFrame.mjs';
 import { guardianProposal, guardianRecoveryDetails } from './guardianRecoveryState.mjs';
-import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import {
+  requiresTrue,
+  reviewNativeFrameBatch,
+} from './nativeFrameCallRequest.mjs';
+import {
+  batchFrameStatus,
+  projectNativeFrameIntent,
+} from './nativeFrameIntent.mjs';
 import { NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
 import { isNevmGuardianProfile, isNevmProfile } from './nevmFrameProfile.mjs';
 import { PRIVATE_FRAME_CHAIN_ID } from './privateFrameChain.mjs';
@@ -140,12 +149,19 @@ function decisionDetails(action, sender, chainId) {
 
 function actionReview(action, sender, recovery, chainId) {
   switch (action.kind) {
+    case 'batch':
+      return reviewNativeFrameBatch(action.calls, sender);
     case 'execute': {
       const target = getAddress(action.target);
       // App input cannot identify the installed module. Use the verified
       // snapshot for both immediate calls and the release inside a queue.
-      if (target === sender || (recovery !== ZeroAddress && target === recovery))
-        throw new Error('Account and recovery calls require explicit policy review.');
+      if (
+        target === sender ||
+        (recovery !== ZeroAddress && target === recovery)
+      )
+        throw new Error(
+          'Account and recovery calls require explicit policy review.'
+        );
       return Object.freeze({
         kind: action.kind,
         target,
@@ -282,9 +298,25 @@ function prepare(options, chainId, preview) {
     !!guardian && guardian.approvalCommitment !== ZeroHash;
   const approvalOnly = approval && action.signer === 'approver';
   const dual = protectedAccount && !queue && !approval;
+  const batch = kind === 'batch';
+  if (
+    batch &&
+    (approver ||
+      protectedAccount ||
+      guardian?.frozen ||
+      (guardian && guardian.recovery !== ZeroAddress) ||
+      (chainId === 5757n
+        ? !guardian ||
+          state.validator !== ZeroAddress ||
+          typeof state.tankCredit !== 'bigint'
+        : !isNevmProfile(profile, chainId) || nevmGuardian))
+  )
+    throw new Error('Frame batches require an unprotected native account');
   if (
     !guardian &&
-    (!['execute', 'setRecoveryModule', 'setValidator'].includes(kind) ||
+    (!['execute', 'batch', 'setRecoveryModule', 'setValidator'].includes(
+      kind
+    ) ||
       approver)
   )
     throw new Error('Missing reviewed guardian state');
@@ -353,6 +385,8 @@ function prepare(options, chainId, preview) {
   const ownerSuccessor = approvalOnly
     ? currentOwner
     : entries[0].next.commitment;
+  if (batch && entries[0].size !== 5777)
+    throw new Error('Frame batches require stateless signing');
   const approvalSuccessor =
     dual || approvalOnly
       ? entries.at(-1).next.commitment
@@ -467,16 +501,17 @@ function prepare(options, chainId, preview) {
     : nativeAccount.encodeFunctionData('rotateCommitment', [ownerSuccessor]);
   // The first SENDER persists the rollover even if the application reverts.
   frames.push(frame(2, 0, null, limits.rotate, 0n, rotate));
-  frames.push(
-    frame(
-      2,
-      0,
-      reviewedAction.target,
-      limits.send,
-      reviewedAction.value,
-      reviewedAction.data
-    )
-  );
+  const apps = batch ? reviewedAction.calls : [reviewedAction];
+  if (batch) assertSwapWindow(apps, sender, state.timestamp);
+  const send = { ...limits.send };
+  for (const [index, call] of apps.entries()) {
+    // Only application frames join the atomic group. A failed call rolls
+    // back application effects but never restores the payment key.
+    const flags =
+      (index + 1 < apps.length ? 4 : 0) |
+      (batch && requiresTrue(apps, index) ? FRAME_REQUIRE_TRUE : 0);
+    frames.push(frame(2, flags, call.target, send, call.value, call.data));
+  }
   const tx = Object.freeze({
     chainId,
     nonce,
@@ -524,6 +559,18 @@ function prepare(options, chainId, preview) {
     signatureBytes: entries[0].size,
     signingHash: digest,
   });
+  if (
+    batch &&
+    (review.intent.kind !== 'native-frame' ||
+      review.intent.actions.length !== apps.length)
+  )
+    throw new Error('Unsupported native batch intent');
+  if (
+    batch &&
+    chainId !== 5757n &&
+    review.maxGas - frames.reduce((n, f) => n + f.stateGas, 0n) > 1n << 24n
+  )
+    throw new Error('NEVM Frame batch exceeds the execution gas cap');
   function checkManagementFee(snapshot) {
     if (!nevmGuardian || !restrictedManagement) return;
     // The paired header sets a floor for the quote. It cannot tell us what
@@ -555,9 +602,11 @@ function prepare(options, chainId, preview) {
       observed.nonce !== nonce ||
       observed.rotation !== rotation ||
       observed.commitment !== commitment ||
-      observed.deployed !== deployed
+      observed.deployed !== deployed ||
+      (batch && chainId === 5757n && observed.validator !== ZeroAddress)
     )
       throw new Error('Native account state changed after review');
+    if (batch) assertSwapWindow(apps, sender, observed.timestamp);
     recheckGuardian(review, observed);
     checkManagementFee(observed);
   }
@@ -634,6 +683,20 @@ export async function confirmNativeAccountRotation(
     throw new Error('Receipt does not match the reviewed native transaction');
   }
   const blockHash = fixedBytes(receipt.blockHash, 32, 'receipt block hash');
+  if (review.action.kind === 'batch') {
+    const frames = receipt.frameReceipts;
+    const count = review.action.calls.length;
+    const start = review.factory === null ? 3 : 4;
+    if (
+      !Array.isArray(frames) ||
+      frames.length !== start + count ||
+      !frames.slice(0, start).every((f) => f?.status === '0x1') ||
+      !['0x0', '0x1'].includes(receipt.status) ||
+      batchFrameStatus(frames.slice(start).map((f) => f?.status)) !==
+        receipt.status
+    )
+      throw new Error('Invalid native Frame batch receipt');
+  }
   const state = await observeAtBlock(review.sender, blockHash);
   // CREATE2 initializes a new account's nonce to one. Payment approval then
   // increments it again in a first-spend transaction that deploys the account.

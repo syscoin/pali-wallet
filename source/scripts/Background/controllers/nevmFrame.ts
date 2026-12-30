@@ -1,6 +1,7 @@
 import { nevmFrameNetwork } from '../../../shared/nevmFrameNetwork';
 import { isNevmPayment, type NevmPayment } from '../../../shared/nevmPayment';
 import { canUseNevmWallet } from '../../../shared/nevmWalletPort';
+import { getFrameBatchStatus } from '../../../wallet/frameBatchStatus';
 import { openWeb3FrameMessage } from '../../../wallet/frameMessageService';
 import { openFrameSite } from '../../../wallet/frameSiteService';
 import { frameOwnerSlots } from '../../../wallet/guardianOrigin';
@@ -16,6 +17,8 @@ import store from 'state/store';
 import { walletPersistenceMutex } from 'utils/asyncMutex';
 
 import type { GuardianWallet } from './guardianWallet';
+
+export { frameBatchEligible } from '../../../wallet/frameBatchEligibility';
 
 async function ownerSlots(
   host: GuardianWallet,
@@ -57,6 +60,12 @@ const journal: NevmHistoryJournal = {
     ),
 };
 
+export function readBatchStatus(
+  options: Omit<Parameters<typeof getFrameBatchStatus>[0], 'journal' | 'fetch'>
+) {
+  return getFrameBatchStatus({ ...options, journal });
+}
+
 export async function prepareSite(
   access: GuardianWallet,
   options: Omit<Parameters<typeof openFrameSite>[0], 'run' | 'transaction'>,
@@ -66,7 +75,9 @@ export async function prepareSite(
   >
 ) {
   const slotsFor =
-    transaction && nevmFrameNetwork(options.network, options.origin)
+    transaction &&
+    transaction.method !== 'wallet_sendCalls' &&
+    nevmFrameNetwork(options.network, options.origin)
       ? await ownerSlots(access, options.phrase, options.current)
       : undefined;
   return openFrameSite({

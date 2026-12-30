@@ -108,60 +108,38 @@ describe('sendCalls reservation submission boundary', () => {
       },
     } as any);
 
-  it('binds omitted from and overrides page-supplied context with the connected account', async () => {
-    (popupPromise as jest.Mock).mockResolvedValueOnce({ id });
+  it('cannot reopen the legacy popup with page-supplied approval context', async () => {
     const request = context();
     request.originalRequest.params[0].approvedContext = {
-      account: { address: 'attacker' },
-      chainId: 2,
+      account: { address: payer },
+      chainId: 1,
     };
-    await new WalletMethodHandler().handle(request);
-    expect((popupPromise as jest.Mock).mock.calls[0][0].data).toMatchObject({
-      from: payer,
-      approvedContext: {
-        account: { address: payer, id: 0, type: 'HDAccount' },
-        chainId: 1,
-        rpcUrl: 'rpc-a',
-        sessionGeneration: 7,
-        slip44: 60,
-      },
-    });
+    await expect(
+      new WalletMethodHandler().handle(request)
+    ).rejects.toMatchObject({ code: 4200 });
+    expect(popupPromise).not.toHaveBeenCalled();
+    expect(await getStoredSendCallsBundle(host, id)).toBeNull();
   });
 
   it.each(['before submission', 'during submission', 'after hash'])(
-    'handles requesting-document navigation %s without duplicate submission',
+    'preserves the historical reservation boundary when released %s',
     async (stage) => {
-      (popupPromise as jest.Mock).mockImplementation(async ({ data }) => {
-        if (stage !== 'before submission') {
-          await recordSendCallsBundle(host, id, {
-            ...descriptor,
-            reservationId: data.reservationId,
-            submissionId,
-            submissionStarted: true,
-            txHashes: [],
-          });
-        }
-        if (stage === 'after hash') {
-          await recordSendCallsBundle(host, id, {
-            ...descriptor,
-            reservationId: data.reservationId,
-            submissionId,
-            txHashes: [hash],
-          });
-        }
-        throw Error('Requesting document navigated');
-      });
-      const handler = new WalletMethodHandler();
-      await expect(handler.handle(context())).rejects.toThrow('navigated');
+      await reserve();
+      if (stage !== 'before submission') await begin();
+      if (stage === 'after hash') {
+        await recordSendCallsBundle(host, id, {
+          ...descriptor,
+          reservationId: token,
+          submissionId,
+          txHashes: [hash],
+        });
+      }
+      await releaseSendCallsBundleReservation(host, id, token);
       if (stage === 'before submission') {
         expect(await getStoredSendCallsBundle(host, id)).toBeNull();
-        (popupPromise as jest.Mock).mockResolvedValueOnce({ id });
-        await expect(handler.handle(context())).resolves.toEqual({ id });
+        expect(await reserve()).toBe(true);
       } else {
-        await expect(handler.handle(context())).rejects.toMatchObject({
-          code: 5720,
-        });
-        expect(popupPromise).toHaveBeenCalledTimes(1);
+        expect(await reserve()).toBe(false);
         expect(await getStoredSendCallsBundle(host, id)).toMatchObject({
           txHashes: stage === 'after hash' ? [hash] : [],
         });

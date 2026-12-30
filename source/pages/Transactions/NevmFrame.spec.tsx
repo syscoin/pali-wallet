@@ -97,18 +97,22 @@ it('the second click sends a bound confirmation with no transaction or password'
     command: { kind: 'approve' },
   });
 });
-it('leaves ambiguous submission visible and prevents a retry', async () => {
-  command.mockImplementationOnce((_message, reply) =>
-    reply({ failed: true, uncertain: true })
-  );
-  await open();
-  fireEvent.click(screen.getByText('Send SYS'));
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Submission status unknown'
-  );
-  expect(screen.queryByText('Send SYS')).toBeNull();
-  expect(window.close).not.toHaveBeenCalled();
-});
+it.each(['eth_sendTransaction', 'wallet_sendCalls'])(
+  'leaves ambiguous %s submission visible and prevents a retry',
+  async (method) => {
+    mockEventName = method;
+    command.mockImplementationOnce((_message, reply) =>
+      reply({ failed: true, uncertain: true })
+    );
+    await open();
+    fireEvent.click(screen.getByText('Send SYS'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Submission status unknown'
+    );
+    expect(screen.queryByText('Send SYS')).toBeNull();
+    expect(window.close).not.toHaveBeenCalled();
+  }
+);
 
 it('shows the exact text after unlocking and needs a separate signature click', async () => {
   mockEventName = 'personal_sign';

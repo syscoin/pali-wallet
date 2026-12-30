@@ -589,3 +589,46 @@ it.each([true, false])(
     expect(view.queryByText('P2MR signing')).toBeNull();
   }
 );
+
+it.each([true, false])(
+  'reports the owner rotation only for a verified failed Frame receipt (Frame %s)',
+  async (frameBatch) => {
+    const host = 'https://dapp.example';
+    mockQuery = {
+      host,
+      eventName: 'wallet_showCallsStatus',
+      frameBatch,
+      callsStatus: {
+        id: '0x1234',
+        status: 500,
+        atomic: true,
+        chainId: '0x167d',
+        version: '2.0.0',
+        receipts: [
+          {
+            transactionHash: '0x' + '32'.repeat(32),
+            gasUsed: '0x10',
+            blockNumber: '0x23',
+            status: '0x0',
+            logs: [],
+          },
+        ],
+      },
+    };
+    render(<CallsStatus />);
+    expect(dispatchBackgroundEvent).toHaveBeenCalledWith(
+      'wallet_showCallsStatus.' + host,
+      null
+    );
+    expect(
+      screen.queryByText('send.frameApplicationReverted (500)') !== null
+    ).toBe(frameBatch);
+    expect(screen.queryByText('send.frameRotationPersisted') !== null).toBe(
+      frameBatch
+    );
+    expect(screen.getByText('35')).toBeDefined();
+    expect(screen.getByText('16')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.close' }));
+    expect(mockClose).toHaveBeenCalled();
+  }
+);
