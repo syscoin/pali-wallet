@@ -21,6 +21,7 @@ import {
   recordSendCallsBundle,
   reserveSendCallsBundle,
 } from '../controllers/message-handler/sendCallsBundles';
+import { MethodRoute } from '../controllers/message-handler/types';
 import {
   APPROVAL_CLIENT_READY,
   APPROVAL_REGISTER,
@@ -129,13 +130,17 @@ describe('transaction approval submission lifetime', () => {
     request = 'eth_sendTransaction',
     batch?: { bundleId: string; reservationId: string }
   ) => {
-    // Use the same registry as the production request pipeline, so each case
-    // exercises the route actually chosen for its public provider method.
     const config = getMethodConfig(request)!;
+    // These controller submissions belong to legacy EOA and smart account
+    // bundles. The provider's Frame approval uses a worker-held session.
+    const route =
+      request === 'wallet_sendCalls'
+        ? MethodRoute.SendCalls
+        : config.popupRoute!;
     const pending = popupPromise({
       host: data.host,
       eventName: config.popupEventName!,
-      route: config.popupRoute!,
+      route,
       data: request.startsWith('sys_sign')
         ? { ...utxoPsbt, approvedContext: utxoContext }
         : { approvedContext, ...batch, ...(batch ? { calls: [{}, {}] } : {}) },

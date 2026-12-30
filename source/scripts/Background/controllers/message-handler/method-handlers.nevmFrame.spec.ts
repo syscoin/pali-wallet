@@ -10,6 +10,7 @@ import { hasExternalWalletPage } from 'utils/extensionContexts';
 import { onMessage } from './index';
 import { EthMethodHandler } from './method-handlers';
 import { getMethodConfig } from './method-registry';
+import { MethodRoute } from './types';
 
 const mockState = jest.fn(),
   mockController = jest.fn(),
@@ -196,13 +197,15 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
         'chrome-extension://pali/external.html?data=' +
         encodeURIComponent(JSON.stringify(data)),
     };
-    (self as any).clients = { get: async () => source };
+    const getClient = jest.fn(async () => source);
+    (self as any).clients = { get: getClient };
+    const tab = { id: 8, windowId: 11 };
     const reply = jest.fn();
     register(
       { type: APPROVAL_REGISTER, approvalId },
       {
         id: 'pali',
-        tab: { id: 8, windowId: 11 },
+        tab,
         frameId: 0,
         documentId: 'approver',
         url: source.url,
@@ -236,7 +239,28 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
     };
     const acknowledgeStatus = () =>
       deliver({ eventName: method + '.' + host, detail: JSON.stringify(null) });
-    return { pending, send, acknowledgeStatus };
+    const interrupt = (kind: 'close' | 'cancel' | 'navigate' | 'reload') => {
+      const notify = (event: { addListener: unknown }, ...args: unknown[]) => {
+        const listeners = (event.addListener as jest.Mock).mock.calls;
+        expect(listeners.length).toBeGreaterThan(0);
+        for (const [listener] of listeners) listener(...args);
+      };
+      if (kind === 'close') notify(chrome.windows.onRemoved, tab.windowId);
+      else if (kind === 'cancel') notify(chrome.tabs.onRemoved, site.tab.id);
+      else if (kind === 'navigate')
+        notify(chrome.tabs.onUpdated, tab.id, {
+          url: chrome.runtime.getURL('app.html'),
+        });
+      else {
+        // A reload keeps the URL but loses the enrolled service-worker client.
+        getClient.mockResolvedValueOnce(undefined);
+        notify(chrome.tabs.onUpdated, tab.id, {
+          status: 'loading',
+          url: source.url,
+        });
+      }
+    };
+    return { pending, send, acknowledgeStatus, interrupt };
   };
   return {
     begin,
@@ -526,6 +550,9 @@ it.each([57, 5700, 5757])(
   'advertises atomic and sends the ordered calls through one Frame approval on %i',
   async (chainId) => {
     const request = batch(chainId);
+    expect(getMethodConfig('wallet_sendCalls')?.popupRoute).toBe(
+      MethodRoute.NevmFrame
+    );
     const capabilities = injected(
       'wallet_getCapabilities',
       [projected],
@@ -571,6 +598,67 @@ it.each([57, 5700, 5757])(
     expect(await pending).toEqual({ id: request.id });
     expect(f.confirm).toHaveBeenCalledTimes(1);
     expect(f.createPopup).toHaveBeenCalledTimes(1);
+  }
+);
+
+describe.each([57, 5700, 5757])(
+  'wallet_sendCalls approval on %i',
+  (chainId) => {
+    it.each(
+      (['close', 'cancel', 'navigate', 'reload'] as const).flatMap((kind) =>
+        [false, true].map((broadcast) => ({ kind, broadcast }))
+      )
+    )(
+      'handles $kind with broadcast=$broadcast',
+      async ({ kind, broadcast }) => {
+        const request = batch(chainId);
+        const f = injected('wallet_sendCalls', [request], chainId);
+        const { pending, send, interrupt } = await f.begin(f.dispatch);
+        expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+          view: { title: 'Frame review' },
+        });
+        const [, { checkDocument, current }, transaction] =
+          mockPrepare.mock.calls[0];
+        expect(transaction.method).toBe('wallet_sendCalls');
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const post = jest.fn();
+        // Hold the signer before its final document check or the RPC after
+        // handoff. The real popup owns the onBroadcast callback and error code.
+        f.confirm.mockImplementationOnce(async () => {
+          if (!broadcast) await held;
+          await checkDocument();
+          transaction.onBroadcast(hash);
+          current();
+          post(hash);
+          if (broadcast) await held;
+          return request.id;
+        });
+        try {
+          expect(await send({ kind: 'approve' })).toBeUndefined();
+          expect(f.confirm).toHaveBeenCalledTimes(1);
+          expect(post).toHaveBeenCalledTimes(broadcast ? 1 : 0);
+          interrupt(kind);
+          await expect(pending).resolves.toMatchObject({
+            error: broadcast
+              ? {
+                  code: -32603,
+                  message: expect.stringContaining('outcome is unknown'),
+                }
+              : { code: 4001 },
+          });
+          expect(f.close).toHaveBeenCalled();
+          expect(current).toThrow('no longer current');
+        } finally {
+          release();
+        }
+        const confirmation = f.confirm.mock.results[0].value;
+        if (broadcast) await expect(confirmation).resolves.toBe(request.id);
+        else await expect(confirmation).rejects.toMatchObject({ code: 4001 });
+        expect(post).toHaveBeenCalledTimes(broadcast ? 1 : 0);
+        expect(f.confirm).toHaveBeenCalledTimes(1);
+      }
+    );
   }
 );
 
