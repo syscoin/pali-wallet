@@ -378,10 +378,7 @@ function describeBatch(
     );
     if (requiresTrue(calls, index))
       rows.push(
-        row(
-          prefix + 'Return check',
-          'Requires true. False, missing or malformed results revert all calls.'
-        )
+        row(prefix + 'Return check', 'Requires true. Empty returns fail.')
       );
     const details =
       swapReview(call.data, call.target, sender) ??
@@ -451,7 +448,7 @@ export function frameSiteReview(
         ? 'Send the same signed bytes again. This does not create a second payment.'
         : 'Another transaction was signed for this nonce. Either call could still execute. Verify the earlier transaction before replacing it.'
       : batch
-      ? 'Review every call in order. If a call reverts, the batch rolls back. You may still pay a fee and rotate your signing key. Only calls marked “Requires true” check the return value. Reverting restores prior allowances.'
+      ? 'A revert or failed return check rolls back all calls and restores prior allowances. You may still pay a fee and rotate your signing key.'
       : 'If the call fails, you may still pay a fee and rotate your signing key.',
     rows: [
       row('Site', origin),

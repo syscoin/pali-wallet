@@ -101,6 +101,9 @@ it('shows the ordered token, Permit2, swap and revoke instructions without trust
   expect(title).toMatch(/atomic batch/i);
   expect(button).toMatch(/approve/i);
   expect(description).toMatch(/rotate/i);
+  expect(description).toMatch(/restores prior allowances/i);
+  expect(fields['1. Return check']).toBe('Requires true. Empty returns fail.');
+  expect(fields['5. Return check']).toBe(fields['1. Return check']);
   expect(
     rows.filter((r) => r.label.startsWith('Call ')).map((r) => r.value)
   ).toEqual(calls.map((c) => c.target));
