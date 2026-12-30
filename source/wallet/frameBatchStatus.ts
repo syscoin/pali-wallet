@@ -1,6 +1,8 @@
 import {
   ZeroHash,
+  encodeBase64,
   getAddress,
+  getBytes,
   hexlify,
   id as digest,
   isHexString,
@@ -83,6 +85,60 @@ async function entries(journal: NevmHistoryJournal): Promise<Batch[]> {
   return rows;
 }
 
+// Active rows prevent reuse directly. On eviction retain just the digest
+// in a bucket selected by its first byte. Each base64 digest is exactly 44
+// characters including a trailing "=" so membership matches a whole record.
+// Bound both the keys scanned on wallet reset and each storage operation.
+const bucketCapacity = 2048;
+const digestWidth = 44;
+const checksumWidth = 66;
+
+async function usedIds(journal: NevmHistoryJournal, key: string) {
+  const prefix = key.slice(2, 4).toLowerCase();
+  const bucket =
+    NEVM_HISTORY_PREFIX + digest('Pali/Frame/used-batch-ids/v1/' + prefix);
+  const stored = await journal.read(bucket);
+  const maxLength = bucketCapacity * digestWidth;
+  if (
+    stored !== null &&
+    (typeof stored !== 'string' || stored.length > checksumWidth + maxLength)
+  )
+    throw Error('Invalid Frame batch ID history.');
+  const ids = stored === null ? '' : stored.slice(checksumWidth);
+  if (
+    stored !== null &&
+    (!/^(?:[A-Za-z0-9+/]{43}=)+$/.test(ids) ||
+      stored.slice(0, checksumWidth) !== digest(bucket + ids))
+  )
+    throw Error('Invalid Frame batch ID history.');
+  const contains = (digestKey: string) =>
+    ids.includes(encodeBase64(getBytes(digestKey)));
+  const used = contains(key);
+  const room = bucketCapacity - ids.length / digestWidth;
+  return {
+    used,
+    full: !used && room === 0,
+    // Account for live IDs at admission. Otherwise a full bucket could
+    // eventually prevent unrelated IDs from advancing the history.
+    canAdmit(rows: Batch[]) {
+      if (room > rows.length) return true;
+      const waiting = rows.filter(
+        (row) =>
+          row.key.slice(2, 4).toLowerCase() === prefix && !contains(row.key)
+      );
+      return waiting.length < room;
+    },
+    async retain() {
+      if (used) return;
+      const next = ids + encodeBase64(getBytes(key));
+      const value = digest(bucket + next) + next;
+      await journal.write(bucket, value);
+      if ((await journal.read(bucket)) !== value)
+        throw Error('Could not save Frame batch ID history.');
+    },
+  };
+}
+
 function identity(scope: Scope, id: string) {
   if (!frameSiteOrigin(scope.network, scope.origin) || !isDappCallsId(id))
     throw Error('Invalid Frame batch request.');
@@ -105,17 +161,25 @@ function update(
   const { key, genesis } = identity(options, id);
   const run = async () => {
     const rows = await entries(journal);
-    if (rows.some((entry) => entry.key === key))
+    const index = await usedIds(journal, key);
+    if (rows.some((entry) => entry.key === key) || index.used)
       throw Object.assign(Error('Duplicate Frame batch ID.'), { code: 5720 });
     const created = Date.now();
     const oldest = rows[limit - 1];
     if (oldest && oldest.created > created - day)
       throw Error('Frame batch history is full. Try again later.');
+    const retiring = oldest && (await usedIds(journal, oldest.key));
+    if (!index.canAdmit(rows) || retiring?.full)
+      throw Error('Frame batch ID history is full.');
     if (attempt) {
       const row = { key, genesis, created, ...attempt };
       if (!validBatch(row)) throw Error('Invalid Frame batch metadata.');
       const value = JSON.stringify([row, ...rows.slice(0, limit - 1)]);
       if (value.length > 100000) throw Error('Invalid Frame batch history.');
+      // Persist the outgoing ID first. A failed write or pre-send cancellation
+      // can leave it in both places, which is safe. The incoming ID is still
+      // only in the reversible row until it, too, is eventually evicted.
+      await retiring?.retain();
       // Only undo our own write under the journal lock, and only before
       // the raw transaction can have reached the network.
       const cancel = async () => {

@@ -1,5 +1,13 @@
 import { webcrypto } from 'crypto';
-import { Interface, ZeroHash, concat, id, toQuantity } from 'ethers';
+import {
+  Interface,
+  ZeroHash,
+  concat,
+  encodeBase64,
+  getBytes,
+  id,
+  toQuantity,
+} from 'ethers';
 
 import { encodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import {
@@ -361,25 +369,164 @@ it('never overwrites newer batch history on a stale cancellation', async () => {
   });
 });
 
-it('retains recent IDs when full, then evicts only the oldest record after a day', async () => {
-  const { record, query, data } = setup(57);
-  await recordFrameBatch({ ...record, id: query.id });
-  const [[key, stored]] = [...data];
+// Model a v1 journal from before the archive existed. The oldest ID was
+// reserved before handoff and its RPC acknowledgement may never have arrived.
+async function fullHistory() {
+  const f = setup(57);
+  const { record, query, data } = f;
+  await reserveFrameBatch({ ...record, id: query.id, lockHeld: true });
+  const [[slot, stored]] = [...data];
   const [row] = JSON.parse(stored);
   const rows = Array.from({ length: 256 }, (_, i) => ({
     ...row,
     key: id(String(i)),
   }));
   rows[255] = row;
-  data.set(key, JSON.stringify(rows));
-  await expect(
-    assertFrameBatchIdAvailable({ ...record, id: '0x1' })
-  ).rejects.toThrow('full');
-  row.created -= 86400001;
-  data.set(key, JSON.stringify(rows));
-  await recordFrameBatch({ ...record, id: '0x1' });
-  expect(JSON.parse(data.get(key)!)).toHaveLength(256);
+  data.set(slot, JSON.stringify(rows));
+  const expire = () => {
+    for (const entry of rows) entry.created -= 86400001;
+    data.set(slot, JSON.stringify(rows));
+  };
+  const attempt = { ...record, id: '0x1' };
+  return { ...f, slot, expire, attempt };
+}
+
+it('retains duplicate protection across chains after evicting an unacknowledged ID', async () => {
+  const { record, query, data, slot, expire, attempt, fetch } =
+    await fullHistory();
+  await expect(assertFrameBatchIdAvailable(attempt)).rejects.toThrow('full');
+  expire();
+  await recordFrameBatch(attempt);
+  expect(JSON.parse(data.get(slot)!)).toHaveLength(256);
   await expect(getFrameBatchStatus(query)).resolves.toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+
+  // Reload from just the persisted strings, with the signing journal absent.
+  const copy = setup(57);
+  for (const [k, v] of data) copy.data.set(k, v);
+  const duplicate = { ...copy.record, id: query.id.toLowerCase() };
+  for (const net of [network(57), network(5757)]) {
+    const same = { ...duplicate, network: net };
+    await expect(assertFrameBatchIdAvailable(same)).rejects.toMatchObject({
+      code: 5720,
+    });
+    await expect(recordFrameBatch(same)).rejects.toMatchObject({ code: 5720 });
+  }
+  await expect(
+    assertFrameBatchIdAvailable({ ...duplicate, sender: token })
+  ).resolves.toBeUndefined();
+  await expect(
+    assertFrameBatchIdAvailable({
+      ...duplicate,
+      origin: 'https://other.invalid',
+    })
+  ).resolves.toBeUndefined();
+  expect([...data.keys()]).toHaveLength(2);
+  expect(JSON.stringify([...data])).not.toContain(query.id);
+  expect(JSON.stringify([...data])).not.toContain(record.origin);
+});
+
+it('cancels an unsent ID after rollover without clearing the retired ID or duplicating its digest', async () => {
+  const { query, data, slot, expire, attempt } = await fullHistory();
+  expire();
+  const previous = data.get(slot);
+  const held = await reserveFrameBatch({ ...attempt, lockHeld: true });
+  const archive = [...data.keys()].find((k) => k !== slot)!;
+  const saved = data.get(archive);
+  await held.cancel();
+  expect(data.get(slot)).toBe(previous);
+  await expect(assertFrameBatchIdAvailable(attempt)).resolves.toBeUndefined();
+  await expect(recordFrameBatch(attempt)).resolves.toBe(attempt.id);
+  expect(data.get(archive)).toBe(saved);
+  await expect(assertFrameBatchIdAvailable(query)).rejects.toMatchObject({
+    code: 5720,
+  });
+});
+
+it.each(['quota', 'silent', 'history'])(
+  'retains the outgoing record when the %s write fails during eviction',
+  async (failure) => {
+    const { record, query, data, slot, expire, attempt } = await fullHistory();
+    expire();
+    const previous = data.get(slot);
+    const { write } = record.journal;
+    if (failure === 'quota')
+      write.mockRejectedValueOnce(Error('storage quota'));
+    if (failure === 'silent') write.mockResolvedValueOnce(undefined);
+    if (failure === 'history')
+      write
+        .mockImplementationOnce(async (k, v) => {
+          data.set(k, v);
+        })
+        .mockRejectedValueOnce(Error('history write'));
+    await expect(recordFrameBatch(attempt)).rejects.toThrow();
+    expect(data.get(slot)).toBe(previous);
+    await expect(assertFrameBatchIdAvailable(query)).rejects.toMatchObject({
+      code: 5720,
+    });
+    await expect(recordFrameBatch(attempt)).resolves.toBe(attempt.id);
+    await expect(assertFrameBatchIdAvailable(query)).rejects.toMatchObject({
+      code: 5720,
+    });
+  }
+);
+
+it('blocks eviction before signing if the retiring bucket has no room', async () => {
+  const { query, data, slot, expire, attempt } = await fullHistory();
+  expire();
+  const previous = data.get(slot)!;
+  const retiring = JSON.parse(previous)[255].key as string;
+  const held = await reserveFrameBatch({ ...attempt, lockHeld: true });
+  const archive = [...data.keys()].find((k) => k !== slot)!;
+  await held.cancel();
+  const marker = (n: number) =>
+    encodeBase64(
+      getBytes(retiring.slice(0, 4) + n.toString(16).padStart(62, '0'))
+    );
+  const full = Array.from({ length: 2048 }, (_, n) => marker(n)).join('');
+  data.set(archive, id(archive + full) + full);
+  await expect(assertFrameBatchIdAvailable(attempt)).rejects.toThrow(
+    'ID history is full'
+  );
+  await expect(recordFrameBatch(attempt)).rejects.toThrow('ID history is full');
+  expect(data.get(slot)).toBe(previous);
+
+  // One free place is sufficient. Re-archiving after cancellation must be a no-op.
+  const almost = full.slice(44);
+  data.set(archive, id(archive + almost) + almost);
+  // For this app and account, 0x22 hashes to the retiring ID's bucket.
+  await expect(
+    assertFrameBatchIdAvailable({ ...attempt, id: '0x22' })
+  ).rejects.toThrow('ID history is full');
+  const retry = await reserveFrameBatch({ ...attempt, lockHeld: true });
+  await retry.cancel();
+  await expect(recordFrameBatch(attempt)).resolves.toBe(attempt.id);
+  expect(data.get(archive)).toHaveLength(66 + full.length);
+  expect(data.get(archive)).toContain(almost);
+  await expect(assertFrameBatchIdAvailable(query)).rejects.toMatchObject({
+    code: 5720,
+  });
+});
+
+it('rejects corrupted or oversized ID buckets without mutating history', async () => {
+  const { query, data, slot, expire, attempt } = await fullHistory();
+  expire();
+  await recordFrameBatch(attempt);
+  const archive = [...data.keys()].find((k) => k !== slot)!;
+  const saved = data.get(archive)!;
+  const previous = data.get(slot);
+  for (const value of [
+    '',
+    saved.slice(0, -1),
+    saved.slice(0, 66) + 'A'.repeat(43) + '=',
+    'z'.repeat(100000),
+  ]) {
+    data.set(archive, value);
+    await expect(assertFrameBatchIdAvailable(query)).rejects.toThrow(
+      'ID history'
+    );
+  }
+  expect(data.get(slot)).toBe(previous);
 });
 
 it.each([
