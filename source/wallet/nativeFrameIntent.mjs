@@ -131,13 +131,14 @@ export function projectNativeFrameIntent({
     const successors = [];
     const proposed = frames[0].proofLength !== undefined;
     if (batch) {
+      const witness = proposed
+        ? frames[0].proofLength
+        : BigInt((frames[0].data.length - 130) / 2);
       if (
         dual ||
         profile.accountProfile === NEVM_GUARDIAN_PROFILE ||
         ![57n, 5700n, 5757n].includes(profile.chainId) ||
-        (proposed
-          ? frames[0].proofLength !== 5825n
-          : frames[0].data.length !== 2 + 2 * (64 + 5825))
+        (witness !== 5825n && (deployment || witness !== 596n))
       )
         return unknown;
     }

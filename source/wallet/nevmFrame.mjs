@@ -351,7 +351,10 @@ async function pairOwner(request, pins, bridge, site = false) {
       stable.nonce === state.nonce && stable.commitment === state.commitment;
   }
 
-  /** @param {{ maxFee: bigint, signatureBytes: number, signingHash: string }} [previous] Wallet journal entry for this nonce. */
+  /**
+   * @param {boolean | (() => Promise<0 | null>)} [preferCompact] Batch quotes require a local slot lookup.
+   * @param {{ maxFee: bigint, signatureBytes: number, signingHash: string }} [previous] Wallet journal entry for this nonce.
+   */
   async function prepare(options, preferCompact = false, previous = undefined) {
     const accountKeys = identity(options);
     const owner = opening(options.owner);
@@ -395,8 +398,12 @@ async function pairOwner(request, pins, bridge, site = false) {
     // A site-supplied price binds the current quote. Only wallet-priced
     // calls can try the previous cap before constructing a replacement.
     const prior = price === undefined && !fees ? previous : undefined;
-    const wantsCompact = prior ? prior.signatureBytes === 548 : preferCompact === true;
-    const compact = !site && wantsCompact && await confirmed(snap).catch(() => false);
+    const wantsCompact = prior
+      ? prior.signatureBytes === 548
+      : batch
+      ? typeof preferCompact === 'function' && (await preferCompact()) === 0
+      : preferCompact === true;
+    const compact = (!site || batch) && wantsCompact && await confirmed(snap).catch(() => false);
     const action = site
       ? siteBatch ??
         Object.freeze(normalizeNativeFrameCall(siteCall, account.sender))
