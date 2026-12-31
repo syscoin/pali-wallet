@@ -1,11 +1,12 @@
 /* global __dirname */
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-// UIKit/WebKit execution remains a native qualification gate. These contracts
-// prevent the source-level unmounted-host regression without mocking WebKit.
+// UIKit/WebKit execution remains a separate native qualification gate.
 const source = readFileSync(path.join(__dirname,
   '../modules/pali-sentry-crypto/ios/PaliSentryCryptoModule.swift'), 'utf8');
 function section(start, end) {
@@ -51,7 +52,7 @@ test('only a stopped simulator worker gets additional document retirement time',
   const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
   assert.match(retire, /if !retirementRequested \{[\s\S]*?#if targetEnvironment\(simulator\)[\s\S]*?let disposalSeconds = workerRetired \? 15 : 3\s*#else\s*let disposalSeconds = 3\s*#endif/);
   assert.equal(retire.match(/asyncAfter/g)?.length, 1);
-  assert.match(retire, /self\.executionFailure = \.disposalTimeout\s*self\.finish\(clean: false\)/);
+  assert.match(retire, /self\.executionFailure = self\.document\?\.retirementTimeout \?\? \.disposalTimeout\s*self\.finish\(clean: false\)/);
 });
 
 test('window removal remains behind document retirement and outstanding resource-read drainage', () => {
@@ -118,4 +119,50 @@ test('only public SYS watch records are available to background reads after firs
   assert.match(slots, /let watch = key\.hasPrefix\("sys-payment-watch-v1\."\)/);
   assert.match(slots, /row\[kSecAttrAccessible as String\] = watch\s*\? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly\s*:\s*kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
   assert.match(slots, /kSecAttrSynchronizable as String: false/);
+});
+
+test('revocation schedules one cancellation even when the bridge fails during cancel', () => {
+  const close = section('func close()', 'func dispose(');
+  assert.match(close, /mutex\.lock\(\)\s*guard !revoked else \{ mutex\.unlock\(\); return \}\s*revoked = true\s*mutex\.unlock\(\)\s*DispatchQueue\.main\.async/);
+  const retire = section('private func requestRetirement(', 'fileprivate func finish(clean:');
+  assert.equal(retire.match(/invoke\("cancelSentry"/g)?.length, 1);
+  assert.match(source, /workerRetired = true; requestRetirement\(\); return/);
+  assert.match(source, /close\(\); requestRetirement\(contentProcessTerminated: true\)/);
+});
+
+test('only the issued blank navigation or process exit retires the document', () => {
+  const finish = section('didFinish navigation:', 'didFail navigation:');
+  assert.match(source, /retirementNavigation = view\.loadHTMLString/);
+  assert.match(finish, /let blank = retirementNavigation,[\s\S]*?navigation === blank,[\s\S]*?about:blank/);
+  assert(finish.indexOf('navigation === blank') < finish.indexOf('documentRetired = true'));
+  assert.match(source, /if contentProcessTerminated \{ documentRetired = true \}/);
+  assert.match(source, /return documentRetired \? \.drainTimeout : \.documentTimeout/);
+});
+
+test('iOS cancellation, navigation and read drainage through the Swift host', {
+  skip: process.platform !== 'darwin',
+}, () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'pali-sentry-retirement-'));
+  try {
+    const main = path.join(directory, 'Retirement.swift');
+    const executable = path.join(directory, 'retirement-test');
+    // Keep the real admission lock, host and document retirement methods in the
+    // same Swift file so the harness can observe their private state.
+    writeFileSync(main, [
+      readFileSync(path.join(__dirname, 'sentry-native-retirement.swift'), 'utf8'),
+      section('fileprivate enum SentryFailure', 'private struct SentryAsset'),
+      'private final class SentryDocument: TestDocument {',
+      section('  var retiring = false', '  private weak var hostingWindow'),
+      section('  func webView(_ webView: WKWebView, didFinish', '  func webView(_ webView: WKWebView, createWebViewWith'),
+      section('  func invoke(', 'private final class PrivateLoopbackPost'),
+    ].join('\n'));
+    const compiled = spawnSync('swiftc', ['-module-cache-path', path.join(directory, 'modules'),
+      '-parse-as-library', main, '-o', executable], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(compiled.status, 0, compiled.error?.message || compiled.stderr);
+    const result = spawnSync(executable, [], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 0, result.error?.message || result.stdout + result.stderr);
+    assert.match(result.stdout, /4 retirement sequences passed/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
