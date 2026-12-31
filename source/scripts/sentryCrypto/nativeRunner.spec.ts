@@ -175,6 +175,10 @@ it.each([
   ['ERR_PALI_NATIVE_READINESS_TIMEOUT', 'readiness-timeout'],
   ['ERR_PALI_NATIVE_JOB_TIMEOUT', 'job-timeout'],
   ['ERR_PALI_NATIVE_SDK_JOB_TIMEOUT', 'sdk-job-timeout'],
+  ['ERR_PALI_NATIVE_PROCESS_TERMINATED', 'process-terminated'],
+  ['ERR_PALI_NATIVE_FOREGROUND_LOST', 'foreground-lost'],
+  ['ERR_PALI_NATIVE_INVOCATION_FAILED', 'invocation-failed'],
+  ['ERR_PALI_NATIVE_NAVIGATION_FAILED', 'navigation-failed'],
 ])(
   'retains %s through a failed native execution and acknowledged disposal',
   async (code, expected) => {
@@ -310,24 +314,59 @@ it.each(['wrong-id', 'wrong-kind', 'extra', 'duplicate'])(
   }
 );
 
-it('an SDK-entry marker on the terminal channel is never a signature result', async () => {
-  const host = setup();
-  const task = runSentryJob(
-    host.native,
-    { type: 'validateVote', request: {} },
-    options()
-  );
-  const outcome = task.catch((error) => error);
-  const id = host.context.runSentry.mock.calls[0][0];
-  host.pending.resolve(
-    JSON.stringify({ version: 1, kind: 'sentry', id, type: 'sdk-start' })
-  );
-  await flush();
-  host.disposed.resolve();
-  const error = await outcome;
-  expect(error.message).toBe('SENTRY_EXECUTION_FAILED');
-  expect(readNativeExecutionCode(error)).toBeUndefined();
-});
+it.each([
+  ['error', 'worker-error'],
+  ['sdk-start', 'invalid-reply'],
+  ['disposed', 'invalid-reply'],
+  ['bad-json', 'invalid-reply'],
+  ['extra-data', 'invalid-reply'],
+  ['wrong-id', 'invalid-reply'],
+  ['bad-result', 'invalid-reply'],
+])(
+  'classifies %s on the terminal channel only after validation',
+  async (kind, expected) => {
+    const host = setup();
+    const task = runSentryJob(
+      host.native,
+      { type: 'deriveFourShrincsPaymentKeys', secretKey: '01'.repeat(192) },
+      options()
+    );
+    const outcome = task.catch((error) => error);
+    const id = host.context.runSentry.mock.calls[0][0];
+    const envelope = { version: 1, kind: 'sentry', id };
+    host.context.addListener.mock.calls[0][1](
+      JSON.stringify({ ...envelope, type: 'sdk-start' })
+    );
+    let reply = JSON.stringify({ ...envelope, type: kind });
+    if (kind === 'bad-json') reply = 'private marker';
+    if (kind === 'extra-data')
+      reply = JSON.stringify({
+        ...envelope,
+        type: 'error',
+        detail: 'private marker',
+      });
+    if (kind === 'wrong-id')
+      reply = JSON.stringify({ ...envelope, type: 'error', id: 'wrong' });
+    if (kind === 'bad-result')
+      reply = JSON.stringify({
+        ...envelope,
+        type: 'success',
+        result: { publicKey: 'private marker' },
+      });
+    host.pending.resolve(reply);
+    await flush();
+    host.disposed.resolve();
+    const error = await outcome;
+    expect(error.message).toBe('SENTRY_EXECUTION_FAILED');
+    expect(readNativeExecutionCode(error)).toBe(expected);
+    expect(readNativeExecutionTiming(error)?.sdkStartedAfterMs).toEqual(
+      expect.any(Number)
+    );
+    expect(error).not.toHaveProperty('cause');
+    expect(JSON.stringify(error)).not.toContain('private marker');
+    expect(host.context.dispose).toHaveBeenCalledTimes(1);
+  }
+);
 
 it.each([null, 100, 110000])(
   'records SDK start at %s ms without extending the original deadline',
@@ -413,50 +452,61 @@ it('a retired listener cannot classify a successor SDK job', async () => {
   }
 });
 
-it('retains disposal timeout evidence while poisoning its isolated admission', async () => {
-  let isolated!: typeof import('../../../apps/mobile/modules/pali-sentry-crypto/runner');
-  let timing!: typeof readNativeExecutionTiming;
-  jest.isolateModules(() => {
-    timing = jest.requireActual(
-      './nativeExecutionDiagnostic'
-    ).readNativeExecutionTiming;
-    isolated = jest.requireActual(
-      '../../../apps/mobile/modules/pali-sentry-crypto/runner'
-    );
-  });
-  const host = setup();
-  host.context.dispose.mockImplementation(async () => {
-    throw Object.assign(Error('private input'), {
-      code: 'ERR_PALI_NATIVE_DISPOSAL_TIMEOUT',
+it.each([
+  ['ERR_PALI_NATIVE_DISPOSAL_TIMEOUT', 'disposal-timeout'],
+  ['ERR_PALI_NATIVE_DOCUMENT_TIMEOUT', 'document-timeout'],
+  ['ERR_PALI_NATIVE_DRAIN_TIMEOUT', 'drain-timeout'],
+])(
+  'retains %s while poisoning its isolated admission',
+  async (code, expected) => {
+    let isolated!: typeof import('../../../apps/mobile/modules/pali-sentry-crypto/runner');
+    let timing!: typeof readNativeExecutionTiming;
+    jest.isolateModules(() => {
+      timing = jest.requireActual(
+        './nativeExecutionDiagnostic'
+      ).readNativeExecutionTiming;
+      isolated = jest.requireActual(
+        '../../../apps/mobile/modules/pali-sentry-crypto/runner'
+      );
     });
-  });
-  const outcome = isolated
-    .runSentryJob(host.native, { type: 'validateVote', request: {} }, options())
-    .catch((error) => error);
-  host.context.addListener.mock.calls[0][1](
-    JSON.stringify({
-      version: 1,
-      kind: 'sentry',
-      id: host.context.runSentry.mock.calls[0][0],
-      type: 'sdk-start',
-    })
-  );
-  host.pending.resolve('malformed private native error');
-  const error = await outcome;
-  expect(error.message).toBe('SENTRY_EXECUTION_UNAVAILABLE');
-  expect(readNativeExecutionCode(error)).toBe('disposal-timeout');
-  expect(timing(error)).toEqual({
-    elapsedMs: expect.any(Number),
-    sdkStartedAfterMs: expect.any(Number),
-  });
-  await expect(
-    isolated.runSentryJob(
-      host.native,
-      { type: 'validateVote', request: {} },
-      options()
-    )
-  ).rejects.toThrow('SENTRY_EXECUTION_UNAVAILABLE');
-});
+    const host = setup();
+    host.context.dispose.mockImplementation(async () => {
+      throw Object.assign(Error('private input'), {
+        code,
+      });
+    });
+    const outcome = isolated
+      .runSentryJob(
+        host.native,
+        { type: 'validateVote', request: {} },
+        options()
+      )
+      .catch((error) => error);
+    host.context.addListener.mock.calls[0][1](
+      JSON.stringify({
+        version: 1,
+        kind: 'sentry',
+        id: host.context.runSentry.mock.calls[0][0],
+        type: 'sdk-start',
+      })
+    );
+    host.pending.resolve('malformed private native error');
+    const error = await outcome;
+    expect(error.message).toBe('SENTRY_EXECUTION_UNAVAILABLE');
+    expect(readNativeExecutionCode(error)).toBe(expected);
+    expect(timing(error)).toEqual({
+      elapsedMs: expect.any(Number),
+      sdkStartedAfterMs: expect.any(Number),
+    });
+    await expect(
+      isolated.runSentryJob(
+        host.native,
+        { type: 'validateVote', request: {} },
+        options()
+      )
+    ).rejects.toThrow('SENTRY_EXECUTION_UNAVAILABLE');
+  }
+);
 
 it('poisons subsequent admission when document retirement cannot be established', async () => {
   const host = setup();
