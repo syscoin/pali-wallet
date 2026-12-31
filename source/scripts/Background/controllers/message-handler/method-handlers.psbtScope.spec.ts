@@ -260,6 +260,37 @@ describe('extension-owned PSBT approval context', () => {
       }
     );
     it.each(methods)(
+      'keeps %s current when preparation initializes the Sentry controller',
+      async (method, prepare) => {
+        const { wallet } = mockController();
+        wallet[prepare].mockImplementationOnce(async () => {
+          wallet.sentryController = Promise.resolve({});
+          return 'approval-id';
+        });
+        const result = { version: 1, transactionHex: '0102' };
+        (popupPromise as jest.Mock).mockResolvedValue(result);
+        const response = await new SysMethodHandler().handle(request(method));
+        expect(response).toBe(result);
+        expect(() =>
+          assertSentryDappResponseCurrent(method, response)
+        ).not.toThrow();
+        expect(mockSubscribe.mock.results[0].value).toHaveBeenCalledTimes(1);
+      }
+    );
+    it.each(methods)(
+      'rejects %s before disclosure if an identical wallet replaces the owner',
+      async (method) => {
+        const controller = mockController();
+        (popupPromise as jest.Mock).mockResolvedValue({ version: 1 });
+        const response = await new SysMethodHandler().handle(request(method));
+        controller.wallet = { ...controller.wallet };
+        expect(() => assertSentryDappResponseCurrent(method, response)).toThrow(
+          expect.objectContaining({ code: 4001 })
+        );
+        expect(mockSubscribe.mock.results[0].value).toHaveBeenCalledTimes(1);
+      }
+    );
+    it.each(methods)(
       'cancels %s admission when revocation wins its asynchronous preparation',
       async (method, prepare, cancel) => {
         let release!: (id: string) => void;
