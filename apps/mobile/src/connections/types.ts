@@ -156,6 +156,7 @@ export type NativeConnectionsSnapshot = Readonly<{
   callsStatus: Readonly<{
     id: string;
     origin: string;
+    frameSender?: string;
     status: CallsBundleStatus;
   }> | null;
   revision: number;

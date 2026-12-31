@@ -7,6 +7,7 @@ import { dispatchBackgroundEvent } from 'utils/browser';
 import { ellipsis } from 'utils/format';
 import {
   CALLS_STATUS_CONFIRMED,
+  CALLS_STATUS_OFFCHAIN_FAILURE,
   CALLS_STATUS_PARTIALLY_REVERTED,
   CALLS_STATUS_PENDING,
   CALLS_STATUS_REVERTED,
@@ -31,6 +32,7 @@ interface ICallsStatusData {
     version: string;
   };
   eventName: string;
+  frameBatch?: boolean;
   host: string;
 }
 
@@ -39,7 +41,8 @@ interface ICallsStatusData {
 // resolved as soon as the popup has rendered; the user closes it manually.
 export const CallsStatus: React.FC = () => {
   const { t } = useTranslation();
-  const { callsStatus, eventName, host } = useQueryData() as ICallsStatusData;
+  const { callsStatus, eventName, host, frameBatch } =
+    useQueryData() as ICallsStatusData;
   const resolvedRef = useRef(false);
 
   useEffect(() => {
@@ -50,14 +53,28 @@ export const CallsStatus: React.FC = () => {
     dispatchBackgroundEvent(`${eventName}.${host}`, null);
   }, [eventName, host]);
 
+  // The background has checked the successful rotation and failed atomic
+  // application group. Historical bundles have no such rotation guarantee.
+  const revertedFrame =
+    frameBatch === true &&
+    callsStatus?.status === CALLS_STATUS_REVERTED &&
+    callsStatus.receipts?.length === 1 &&
+    callsStatus.receipts[0].status === '0x0';
   const statusLabel = (() => {
+    if (
+      frameBatch === true &&
+      callsStatus?.status === CALLS_STATUS_OFFCHAIN_FAILURE
+    )
+      return t('transactions.replaced');
     switch (callsStatus?.status) {
       case CALLS_STATUS_PENDING:
         return t('send.pending');
       case CALLS_STATUS_CONFIRMED:
         return t('send.confirmed');
       case CALLS_STATUS_REVERTED:
-        return t('send.reverted');
+        return t(
+          revertedFrame ? 'send.frameApplicationReverted' : 'send.reverted'
+        );
       case CALLS_STATUS_PARTIALLY_REVERTED:
         return t('send.partiallyReverted');
       default:
@@ -124,6 +141,14 @@ export const CallsStatus: React.FC = () => {
           </div>
         </div>
 
+        {revertedFrame && (
+          <p
+            role="status"
+            className="rounded-lg bg-bkg-3 p-4 text-sm text-brand-yellowAccent"
+          >
+            {t('send.frameRotationPersisted')}
+          </p>
+        )}
         {(callsStatus.receipts || []).length > 0 && (
           <div className="space-y-2">
             <h2 className="text-brand-gray200 text-sm">{t('send.receipts')}</h2>

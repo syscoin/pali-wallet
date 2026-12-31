@@ -1,5 +1,6 @@
 import { ZeroAddress, ZeroHash, hexlify, toQuantity } from 'ethers';
 
+import { normalizeFrameBatch } from '../shared/frameBatch.ts';
 import {
   frameSiteCall,
   frameSiteNetwork,
@@ -16,6 +17,10 @@ import {
   guardianProfileFor,
   pairPrivateGuardianFrameRpc,
 } from './eip8141PrivateRpc.mjs';
+import {
+  assertFrameBatchIdAvailable,
+  reserveFrameBatch,
+} from './frameBatchStatus.ts';
 import { frameHdRoot } from './frameHdRoot.ts';
 import { frameOwnerKeys } from './frameOwnerKeys.ts';
 import { frameSiteJournal, previousFrameTerms } from './frameSiteJournal.ts';
@@ -23,7 +28,10 @@ import { frameSiteReview } from './frameSiteReview.ts';
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { frameNetworkTransport } from './guardianNetwork.ts';
 import { guardianVerifier } from './guardianVerifier.ts';
-import { normalizeNativeFrameCall } from './nativeFrameCallRequest.mjs';
+import {
+  normalizeNativeFrameCall,
+  reviewNativeFrameBatch,
+} from './nativeFrameCallRequest.mjs';
 import {
   GuardianFundingShortfall,
   quoteFrameFunding,
@@ -49,6 +57,7 @@ type Account = {
 };
 type Submission = {
   journal: NevmHistoryJournal;
+  method?: 'eth_sendTransaction' | 'wallet_sendCalls';
   onBroadcast?(hash: string): void;
   params: readonly unknown[];
   sender: string;
@@ -60,7 +69,7 @@ type Birth = {
   initialOwner: Awaited<ReturnType<Keys['opening']>>;
   userSalt: string;
 };
-type Call = ReturnType<typeof frameSiteCall>;
+type Call = ReturnType<typeof frameSiteCall | typeof normalizeFrameBatch>;
 type Previous = Awaited<ReturnType<typeof previousFrameTerms>>;
 type Signed = { id: string; raw: string };
 const zero = BigInt(0);
@@ -90,8 +99,9 @@ async function setup(
         const prepared = await client.prepare(
           {
             ...(await owners(rotation)),
-            call: call.request,
-            gasPrice: call.gasPrice,
+            ...('requests' in call
+              ? { calls: call.requests }
+              : { call: call.request, gasPrice: call.gasPrice }),
           },
           false,
           previous
@@ -150,9 +160,13 @@ async function setup(
     nonce: state.nonce,
     async prepare(call: Call, previous: Previous) {
       await idle();
-      const action = Object.freeze(
-        normalizeNativeFrameCall(call.request, sender)
-      );
+      const action =
+        'requests' in call
+          ? reviewNativeFrameBatch(
+              call.requests.map((req) => normalizeNativeFrameCall(req, sender)),
+              sender
+            )
+          : Object.freeze(normalizeNativeFrameCall(call.request, sender));
       const plan = {
         ...(await owners(state.rotation)),
         action,
@@ -226,14 +240,26 @@ export async function openFrameSite(
   const target = frameSiteNetwork(network);
   if (!target || !frameSiteOrigin(network, origin))
     throw Error('Frame site requests are unavailable on this network.');
-  if (transaction) assertJsonWorkBudget(transaction.params);
+  if (transaction) {
+    assertJsonWorkBudget(transaction.params);
+    if (
+      transaction.method !== undefined &&
+      transaction.method !== 'eth_sendTransaction' &&
+      transaction.method !== 'wallet_sendCalls'
+    )
+      throw Error('Unsupported Frame submission.');
+  }
+  const decode =
+    transaction?.method === 'wallet_sendCalls'
+      ? normalizeFrameBatch
+      : frameSiteCall;
   const call =
     transaction &&
-    frameSiteCall(transaction.params, target.chainId, transaction.sender, {
+    decode(transaction.params, target.chainId, transaction.sender, {
       network,
       origin,
     });
-  if (transaction && call?.bridge) {
+  if (transaction && call && 'bridge' in call && call.bridge) {
     if (
       target.genesis !== call.bridge.pins.genesisHash ||
       target.url !== call.bridge.url
@@ -260,7 +286,13 @@ export async function openFrameSite(
   const expires = Date.now() + 300000;
   let closed = false,
     claimed = false;
-  let dispatch: Signed | undefined;
+  let dispatch:
+    | {
+        batch?: Parameters<typeof reserveFrameBatch>[0];
+        signed: Signed;
+      }
+    | undefined;
+  let batchId: string | undefined;
   const close = () => {
     closed = true;
     dispatch = undefined;
@@ -289,12 +321,24 @@ export async function openFrameSite(
         !transaction ||
         !sent ||
         params.length !== 1 ||
-        params[0] !== sent.raw
+        params[0] !== sent.signed.raw
       )
         throw Error('Unreviewed Frame.');
-      await live();
-      transaction.onBroadcast?.(sent.id);
-      check();
+      // NEVM rechecks the account after saving the signature. Wait for
+      // that check so a local failure cannot strand an unsent ID as pending.
+      const reservation = sent.batch
+        ? await reserveFrameBatch(sent.batch)
+        : undefined;
+      try {
+        await live();
+        transaction.onBroadcast?.(sent.signed.id);
+        check();
+        batchId = reservation?.id;
+      } catch (error) {
+        await reservation?.cancel();
+        throw error;
+      }
+      // Keep the ID after handoff even if the RPC reply is lost.
     }
     return transport.request(method, params);
   };
@@ -357,12 +401,27 @@ export async function openFrameSite(
     await live();
     const prepared = await client.prepare(call, previous);
     const { review } = prepared;
+    const batch =
+      'requests' in call
+        ? {
+            origin,
+            sender,
+            network,
+            journal: transaction.journal,
+            id: call.id,
+            lockHeld: true,
+            appCount: call.requests.length,
+            nonce: review.nonce,
+            priorHash: previous?.id,
+            deployed: review.factory === null,
+          }
+        : undefined;
     if (
       review.sender !== sender ||
       review.chainId !== BigInt(target.chainId) ||
       review.intent.kind !== 'native-frame' ||
       review.signatureBytes !== 5777 ||
-      review.action.kind !== 'execute'
+      review.action.kind !== (batch ? 'batch' : 'execute')
     )
       throw Error('Unexpected Frame call.');
     const maxGas = review.maxGas;
@@ -378,6 +437,7 @@ export async function openFrameSite(
     const view = await locked(async (prior) => {
       if (prior?.id !== previous?.id)
         throw Error('Another submission was recorded. Review again.');
+      if (batch) await assertFrameBatchIdAvailable(batch);
       return frameSiteReview(origin, { ...review, maxGas }, prior);
     });
     await live();
@@ -393,6 +453,7 @@ export async function openFrameSite(
             await live();
             if (prior?.id !== previous?.id)
               throw Error('Another submission was recorded. Review again.');
+            if (batch) await assertFrameBatchIdAvailable(batch);
             const signed = await prepared.authorize({
               async approve(reviewed: typeof review) {
                 await live();
@@ -428,9 +489,19 @@ export async function openFrameSite(
                 throw Error('The Frame authorization changed.');
               await save(signed);
               await live();
-              dispatch = signed;
+              dispatch = {
+                signed,
+                ...(batch && {
+                  batch: { ...batch, hash: signed.id, lockHeld: true },
+                }),
+              };
             });
             await live();
+            if (batch) {
+              if (!batchId || hash !== signed.id)
+                throw Error('Unexpected Frame batch acknowledgement.');
+              return batchId;
+            }
             return hash as string;
           });
         } finally {

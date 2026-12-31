@@ -17,7 +17,11 @@ export function isSiteConnection(method: string) {
   );
 }
 export function isSiteRequest(method: string) {
-  return method === 'eth_sendTransaction' || isSiteConnection(method);
+  return (
+    method === 'eth_sendTransaction' ||
+    method === 'wallet_sendCalls' ||
+    isSiteConnection(method)
+  );
 }
 
 // Both site hosts must use exactly the owner profile of the selected wallet.

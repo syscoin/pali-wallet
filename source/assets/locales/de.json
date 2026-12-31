@@ -711,6 +711,8 @@
     "batchStatus": "Batch-Status",
     "status": "Status",
     "reverted": "Zurückgesetzt",
+    "frameApplicationReverted": "Aufrufe der Anwendung wurden rückgängig gemacht",
+    "frameRotationPersisted": "Dein Frame-Signaturschlüssel wurde gewechselt. Es fallen weiterhin Netzwerkgebühren an.",
     "partiallyReverted": "Teilweise zurückgesetzt",
     "receipts": "Belege",
     "balanceUnavailable": "Kontostand nicht verfügbar"

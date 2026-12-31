@@ -711,6 +711,8 @@
     "batchStatus": "バッチステータス",
     "status": "ステータス",
     "reverted": "リバート済み",
+    "frameApplicationReverted": "アプリの呼び出しは取り消されました",
+    "frameRotationPersisted": "Frame の署名鍵は更新されました。ネットワーク手数料は発生します。",
     "partiallyReverted": "部分的にリバート",
     "receipts": "レシート",
     "balanceUnavailable": "残高を取得できません"

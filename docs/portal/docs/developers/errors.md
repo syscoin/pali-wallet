@@ -35,6 +35,7 @@ try {
 | `4900` | Provider disconnected. |
 | `4901` | Provider disconnected from the requested chain. |
 | `5710` | The EIP-5792 bundle's chain has no RPC configured in the wallet (`wallet_getCallsStatus` / `wallet_showCallsStatus`). |
+| `5720` | Duplicate batch ID. Check the existing submission. |
 | `5730` | Unknown EIP-5792 bundle id in `wallet_getCallsStatus` / `wallet_showCallsStatus`. |
 
 See [Error codes](../reference/error-codes.md) for the longer reference.
@@ -43,4 +44,4 @@ See [Error codes](../reference/error-codes.md) for the longer reference.
 
 A timeout, closed approval window, or lost connection does not always prove that a transaction was never submitted. Before requesting another signature or submission, check any known transaction hash, transaction history, or bundle status. An acknowledged broadcast remains successful even if a later local history update fails.
 
-Pali does not support `eth_sign`, `eth_signTransaction` or new `wallet_sendCalls` batches. After error `4200`, stop and show the error to the user.
+Pali does not support `eth_sign` or `eth_signTransaction`. Use [`wallet_sendCalls`](../evm-api/wallet-send-calls.md) only when the connected Frame account advertises atomic support. After error `4200`, stop and show the error to the user.

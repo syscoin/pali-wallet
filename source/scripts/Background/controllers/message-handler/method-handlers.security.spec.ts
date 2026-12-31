@@ -49,10 +49,7 @@ import {
 import { getMethodConfig } from './method-registry';
 import { popupPromise } from './popup-promise';
 import { requestCoordinator } from './request-pipeline';
-import {
-  generateWalletBundleId,
-  reserveSendCallsBundle,
-} from './sendCallsBundles';
+import { reserveSendCallsBundle } from './sendCallsBundles';
 import {
   IEnhancedRequestContext,
   MethodHandlerType,
@@ -339,47 +336,10 @@ describe('wallet_sendCalls capability admission', () => {
       vault: { activeNetwork: { chainId: 1, url: 'https://rpc.example' } },
       vaultGlobal: { activeSlip44: 60 },
     });
-    (generateWalletBundleId as jest.Mock).mockReturnValue('0x1234');
-    (reserveSendCallsBundle as jest.Mock).mockResolvedValue(true);
-    (requestCoordinator.coordinatePopupRequest as jest.Mock).mockImplementation(
-      async (_context, openPopup) => openPopup()
-    );
-    (popupPromise as jest.Mock).mockResolvedValue({ id: '0x1234' });
   });
 
-  it.each([
-    [undefined, false, false],
-    [1, false, true],
-    [1, true, true],
-  ])(
-    'preserves selected-chain batch mode for smart chain %p and required atomicity %p',
-    async (smartChainId, atomicRequired, atomic) => {
-      getControllerMock.mockReturnValue({
-        dapp: {
-          getAccount: () => ({
-            ...connectedAccount,
-            isSmartAccount: smartChainId !== undefined,
-            smartAccount: { chainId: smartChainId },
-          }),
-          get: () => ({ accountId: 1, accountType: 'HDAccount' }),
-        },
-        wallet: { getWalletSessionGeneration: () => 1 },
-      });
-      await new WalletMethodHandler().handle(
-        makeSendCallsContext({ atomicRequired })
-      );
-      expect(reserveSendCallsBundle).toHaveBeenCalledWith(
-        'https://batch.example',
-        '0x1234',
-        { atomic, chainId: 1, smartAccount: smartChainId === 1 },
-        '0x1234',
-        CONNECTED_ADDRESS
-      );
-    }
-  );
-
-  it.each([undefined, 2])(
-    'rejects atomic execution for unavailable smart chain %p before reserving an ID',
+  it.each([undefined, 1, 2])(
+    'rejects atomic execution for legacy smart chain %p before reserving an ID',
     async (smartChainId) => {
       getControllerMock.mockReturnValue({
         dapp: {
@@ -455,27 +415,13 @@ describe('wallet_sendCalls capability admission', () => {
       ],
     },
   ])(
-    'retains existing batch approval when no unsupported capability is required: %p',
+    'never falls back to legacy signing even for valid calls: %p',
     async (changes) => {
       await expect(
         new WalletMethodHandler().handle(makeSendCallsContext(changes))
-      ).resolves.toEqual({ id: '0x1234' });
-      expect(reserveSendCallsBundle).toHaveBeenCalledTimes(1);
-      expect(popupPromise).toHaveBeenCalledTimes(1);
-      expect(popupPromise).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            ...changes,
-            ...(Array.isArray(changes.calls) && {
-              calls: changes.calls.map((call: Record<string, unknown>) => ({
-                ...call,
-                data: call.data ?? '0x',
-                value: call.value ?? '0x0',
-              })),
-            }),
-          }),
-        })
-      );
+      ).rejects.toMatchObject({ code: 4200 });
+      expect(reserveSendCallsBundle).not.toHaveBeenCalled();
+      expect(popupPromise).not.toHaveBeenCalled();
     }
   );
 });

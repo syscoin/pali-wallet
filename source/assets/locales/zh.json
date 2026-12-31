@@ -711,6 +711,8 @@
     "batchStatus": "批量状态",
     "status": "状态",
     "reverted": "已回滚",
+    "frameApplicationReverted": "应用调用已回滚",
+    "frameRotationPersisted": "您的 Frame 签名密钥已轮换。仍需支付网络手续费。",
     "partiallyReverted": "部分回滚",
     "receipts": "收据",
     "balanceUnavailable": "余额暂不可用"

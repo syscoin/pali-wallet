@@ -57,17 +57,26 @@ export async function readFrameTankCredit(request, pin, payer, at) {
 // A queue reserves no tokens. Check its proposed transfer now and again
 // when the owner and approver independently review the actual release.
 export async function checkFrameTokenBalance(request, payer, action, at) {
-  const call =
+  const actionToFund =
     action.kind === 'queueProtected' ? action.release?.action : action;
-  if (
-    call?.kind !== 'execute' ||
-    call.value !== 0n ||
-    getAddress(call.target) !== guardianToken.address
-  )
-    return;
-  const input = hexlify(call.data);
-  if (!input.startsWith(guardianErc20.getFunction('transfer').selector)) return;
-  const [, amount] = decodeGuardianTransfer(input);
+  const calls =
+    actionToFund?.kind === 'batch' ? actionToFund.calls : [actionToFund];
+  // All transfers spend from the same balance. Do not count a single
+  // balance snapshot once per call or assume an earlier call credits it.
+  let amount;
+  for (const call of calls) {
+    if (
+      call?.kind !== 'execute' ||
+      call.value !== 0n ||
+      getAddress(call.target) !== guardianToken.address
+    )
+      continue;
+    const input = hexlify(call.data);
+    if (!input.startsWith(guardianErc20.getFunction('transfer').selector))
+      continue;
+    amount = (amount ?? 0n) + decodeGuardianTransfer(input)[1];
+  }
+  if (amount === undefined) return;
   const data = guardianErc20.encodeFunctionData('balanceOf', [payer]);
   const raw = await request('eth_call', [
     { to: guardianToken.address, data },

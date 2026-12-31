@@ -9,6 +9,10 @@ import {
 } from 'ethers';
 
 import { frameTransactionId } from './eip8141Frame.mjs';
+import {
+  MAX_FRAME_BATCH_CALLS,
+  decodeBatchCalls,
+} from './nativeFrameCallRequest.mjs';
 import { guardianAccount, guardianCall } from './guardianFrame.mjs';
 import { nevmGuardianDeployment, NEVM_GUARDIAN_PROFILE, NEVM_GUARDIAN_TIP } from './nevmGuardianDeployment.mjs';
 
@@ -20,6 +24,21 @@ const word = /^0x[0-9a-f]{64}$/i;
 const bytes = /^0x(?:[0-9a-f]{2})*$/i;
 const outcome = (s) =>
   s === '0x1' ? 'success' : s === '0x0' ? 'failed' : s === '0x2' ? 'skipped' : 'unknown';
+
+// An atomic group can fail once. The runtime skips all subsequent calls
+// and rolls back earlier ones even though their own receipts say success.
+export function batchFrameStatus(statuses) {
+  if (!Array.isArray(statuses) || !statuses.length || statuses.length > MAX_FRAME_BATCH_CALLS)
+    return undefined;
+  let failed = false;
+  for (const status of statuses) {
+    if (failed) {
+      if (status !== '0x2') return undefined;
+    } else if (status === '0x0') failed = true;
+    else if (status !== '0x1') return undefined;
+  }
+  return failed ? '0x0' : '0x1';
+}
 
 function isFrame(f, mode, flags, target) {
   if (!f || typeof f.data !== 'string' || !bytes.test(f.data)) return false;
@@ -86,28 +105,44 @@ export function projectNativeFrameIntent({
       return unknown;
 
     const frames = transaction.frames;
-    if (!Array.isArray(frames) || (frames.length !== 4 && frames.length !== 5))
+    if (
+      !Array.isArray(frames) ||
+      frames.length < 4 ||
+      frames.length > 4 + MAX_FRAME_BATCH_CALLS
+    )
       return unknown;
 
     const count = frames[1]?.mode === 3 ? 2 : 1;
     const dual = count === 2;
-    const verifyIndex = frames.length - 3;
-    const [verify, rotation, app] = frames.slice(verifyIndex);
-    const deployment = verifyIndex === 2 && !dual;
+    const deployment = !dual && frames[1]?.mode === 0;
+    const verifyIndex = deployment ? 2 : count;
+    const [verify, rotation, ...applications] = frames.slice(verifyIndex);
+    const batch = applications.length > 1 || applications[0]?.target === null;
     if (
       (deployment && !isDeployment(frames[1], sender, profile)) ||
-      (!deployment && verifyIndex !== count) ||
       !isFrame(verify, 1, 3, null) ||
       verify.data.length !== 2 + 224 * count ||
       !isFrame(rotation, 2, 0, null) ||
       rotation.value !== 0n ||
-      !isFrame(app, 2, 0) ||
-      app.target === null
+      (!batch && !isFrame(applications[0], 2, 0))
     )
       return unknown;
 
     const successors = [];
     const proposed = frames[0].proofLength !== undefined;
+    if (batch) {
+      if (
+        dual ||
+        profile.accountProfile === NEVM_GUARDIAN_PROFILE ||
+        ![57n, 5700n, 5757n].includes(profile.chainId) ||
+        (proposed
+          ? frames[0].proofLength !== 5825n
+          : frames[0].data.length !== 2 + 2 * (64 + 5825))
+      )
+        return unknown;
+    }
+    const apps = batch ? decodeBatchCalls(applications, sender) : applications;
+    const app = apps[0];
     const keys = new Set(),
       salts = new Set();
     for (let i = 0; i < count; i++) {
@@ -200,7 +235,7 @@ export function projectNativeFrameIntent({
     let status = receipt == null ? 'pending' : 'unknown';
     let rotationStatus = status;
     let deploymentStatus = deployment ? status : 'not-needed';
-    const frameIndex = frames.length - 1;
+    const frameIndex = verifyIndex + 2;
     if (
       receipt != null &&
       receipt.type === '0x6' &&
@@ -218,7 +253,13 @@ export function projectNativeFrameIntent({
         .slice(0, frameIndex)
         .every((f) => f?.status === '0x1')
     ) {
-      const appStatus = outcome(receipt.frameReceipts[frameIndex]?.status);
+      const appStatus = outcome(
+        batch
+          ? batchFrameStatus(
+              receipt.frameReceipts.slice(frameIndex).map((f) => f?.status)
+            )
+          : receipt.frameReceipts[frameIndex]?.status
+      );
       if (
         appStatus !== 'unknown' &&
         receipt.status === (appStatus === 'success' ? '0x1' : '0x0')
@@ -232,27 +273,32 @@ export function projectNativeFrameIntent({
     return {
       kind: /** @type {const} */ ('native-frame'),
       sender,
-      actions: [
-        {
-          kind:
-            to === sender
-              ? 'account-action'
-              : data === '0x' && app.value > 0n
-              ? 'native-transfer'
-              : 'contract-call',
-          ...(operation && { operation }),
-          ...(dual && { authorization: 'dual' }),
-          ...(operation === 'decideRecovery' && { approve }),
-          ...(!dual && operation === 'decideRecovery' && {
+      actions: apps.map((call, i) => ({
+        kind:
+          to === sender
+            ? 'account-action'
+            : call.data === '0x' && call.value > 0n
+            ? 'native-transfer'
+            : 'contract-call',
+        ...(applications[i].target === null ? { requireTrue: true } : {}),
+        ...(operation && { operation }),
+        ...(dual && { authorization: 'dual' }),
+        ...(operation === 'decideRecovery' && { approve }),
+        ...(!dual &&
+          operation === 'decideRecovery' && {
             authorization: approvalOnly ? 'approver' : 'owner',
           }),
-          frameIndex,
-          to,
-          value: app.value.toString(),
-          data,
-          status,
-        },
-      ],
+        frameIndex: frameIndex + i,
+        to: getAddress(call.target),
+        value: call.value.toString(),
+        data: call.data.toLowerCase(),
+        status:
+          batch &&
+          status === 'failed' &&
+          receipt.frameReceipts[frameIndex + i].status === '0x2'
+            ? 'skipped'
+            : status,
+      })),
       status,
       rotationStatus,
       deploymentStatus,

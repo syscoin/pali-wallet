@@ -42,6 +42,17 @@ const decodeAddressTargets = (
 
   try {
     switch (selector) {
+      case '0x87517c45': {
+        const [token, spender, amount] = defaultAbiCoder.decode(
+          ['address', 'address', 'uint160', 'uint48'],
+          calldata
+        );
+        if (isZeroIntegerValue(amount)) return [];
+        return [
+          { address: getAddress(token), method: 'approve', type: 'target' },
+          { address: getAddress(spender), method: 'approve', type: 'approval' },
+        ];
+      }
       case '0x095ea7b3': {
         const [spender, amount] = defaultAbiCoder.decode(
           ['address', 'uint256'],

@@ -680,12 +680,22 @@ const openApprovalPopup = async (
               respond({ approved: true });
             }
           })
-          .catch(() => {
+          .catch((error) => {
             if (resolved) return;
+            const duplicate =
+              eventName === 'wallet_sendCalls' && error?.code === 5720;
             settle(
               undefined,
               submissionStarted
                 ? cancellationError()
+                : duplicate
+                ? cleanErrorStack(
+                    ethErrors.rpc.custom({
+                      code: 5720,
+                      message:
+                        'There is already a bundle submitted with this id (Duplicate ID).',
+                    })
+                  )
                 : cleanErrorStack(
                     ethErrors.rpc.internal(
                       'Frame review failed. Reopen the request.'

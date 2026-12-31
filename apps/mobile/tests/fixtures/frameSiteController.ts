@@ -9,7 +9,7 @@ export async function frameSiteController() {
     resolve(specifier, context, next) {
       const result = next(specifier, context);
       if (context.parentURL?.endsWith(scope) &&
-          /\/(frameSession|frameSite|nevmFrameNetwork|guardianNetworkConfig)\.ts$/.test(result.url))
+          /\/(frameSession|frameSite|frameBatch|nevmFrameNetwork|guardianNetworkConfig)\.ts$/.test(result.url))
         return { ...result, url:result.url + scope };
       return result;
     },

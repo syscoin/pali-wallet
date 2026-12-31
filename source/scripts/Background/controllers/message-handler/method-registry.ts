@@ -338,7 +338,7 @@ export const METHOD_REGISTRY: MethodRegistry = {
     networkPreference: NetworkPreference.EVM,
     networkEnforcement: NetworkEnforcement.Always,
     hasPopup: true,
-    popupRoute: MethodRoute.SendCalls,
+    popupRoute: MethodRoute.NevmFrame,
     popupEventName: 'wallet_sendCalls',
     isBlocking: true,
   },

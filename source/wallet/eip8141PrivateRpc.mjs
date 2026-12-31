@@ -31,7 +31,11 @@ import { checkGuardianWindow, guardianCall, guardianSnapshot, recheckGuardian } 
 import { guardianDeployment } from './guardianDeployment.mjs';
 import { readGuardianModule } from './guardianModule.mjs';
 import { readRecoveryState } from './guardianRecoveryState.mjs';
-import { projectNativeFrameIntent } from './nativeFrameIntent.mjs';
+import {
+  batchFrameStatus,
+  projectNativeFrameIntent,
+} from './nativeFrameIntent.mjs';
+import { reviewNativeFrameBatch } from './nativeFrameCallRequest.mjs';
 import {
   checkFrameTokenBalance,
   frameGasTankPins,
@@ -415,6 +419,9 @@ function pairFrameRpc(
       ...(recoveryState && { recoveryState }),
       ...(includeNativeBalance && {
         balance: feeQuantity(balance),
+        ...(header.gasLimit !== undefined && {
+          blockGasLimit: ethQuantity(header.gasLimit),
+        }),
         tankCredit,
         ...(gasTank && { baseFee: feeQuantity(header.baseFeePerGas) }),
       }),
@@ -497,15 +504,19 @@ function pairFrameRpc(
     const frames = receipt.frameReceipts;
     const frameCount =
       review.gasBudgets?.length ?? (review.factory === null ? 4 : 5);
+    const batch = review.action.kind === 'batch';
+    const appCount = batch ? review.action.calls.length : 1;
     if (
       !Array.isArray(frames) ||
       frames.length !== frameCount ||
-      !frames.slice(0, -1).every((f) => f?.status === '0x1')
+      !frames.slice(0, -appCount).every((f) => f?.status === '0x1')
     )
       throw new Error(
         'Native frame authorization or rotation was not successful'
       );
-    const action = frames.at(-1)?.status;
+    const action = batch
+      ? batchFrameStatus(frames.slice(-appCount).map((f) => f?.status))
+      : frames.at(-1)?.status;
     if (
       !['0x0', '0x1', '0x2'].includes(action) ||
       receipt.status !== (action === '0x1' ? '0x1' : '0x0')
@@ -757,15 +768,18 @@ function pairFrameRpc(
       return ref.id;
     },
     async prepare(options) {
-      const action = Object.freeze({ ...options.action });
+      const requestedAction = Object.freeze({ ...options.action });
       const fees = Object.freeze({ ...options.fees });
-      const nativeValue = action.kind === 'execute' ? action.value : 0n;
       const { sender } = prepareNativeAccountDeployment(
         profile,
         options.userSalt,
         options.initialOwner,
         chainId
       );
+      const action =
+        requestedAction.kind === 'batch'
+          ? reviewNativeFrameBatch(requestedAction.calls, sender)
+          : requestedAction;
       const readFunding = async (address, reviewedAction) => {
         const state = await readAccount(
           address,
@@ -791,14 +805,32 @@ function pairFrameRpc(
         },
         chainId
       );
-      const quote = (snapshot) =>
-        quoteFrameFunding(
+      const { review: proposed } = prepared;
+      const nativeValue = ['execute', 'batch'].includes(proposed.action.kind)
+        ? proposed.action.value
+        : 0n;
+      const quote = (snapshot) => {
+        if (action.kind === 'batch') {
+          // zkSYS admits state and execution against separate block budgets.
+          const stateGas = proposed.gasBudgets.reduce(
+            (sum, f) => sum + f.stateGas,
+            0n
+          );
+          if (
+            snapshot.blockGasLimit === undefined ||
+            stateGas > snapshot.blockGasLimit ||
+            proposed.maxGas - stateGas > snapshot.blockGasLimit
+          )
+            throw new Error('zkSYS Frame batch exceeds the block gas limit');
+        }
+        return quoteFrameFunding(
           snapshot,
           nativeValue,
           fees.maxFee,
           fees.tip,
           prepared.review.maxGas
         );
+      };
       const review = Object.freeze({ ...prepared.review, ...quote(state) });
       const observe = async (address) => {
         const latest = await readFunding(address, review.action);

@@ -711,6 +711,8 @@
     "batchStatus": "Batch status",
     "status": "Status",
     "reverted": "Reverted",
+    "frameApplicationReverted": "Application calls reverted",
+    "frameRotationPersisted": "Your Frame signing key rotated. Network fees still apply.",
     "partiallyReverted": "Partially reverted",
     "receipts": "Receipts",
     "balanceUnavailable": "Balance unavailable"

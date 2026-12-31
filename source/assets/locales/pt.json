@@ -711,6 +711,8 @@
     "batchStatus": "Status do lote",
     "status": "Status",
     "reverted": "Revertido",
+    "frameApplicationReverted": "As chamadas do aplicativo foram revertidas",
+    "frameRotationPersisted": "Sua chave de assinatura do Frame foi alterada. As taxas de rede ainda se aplicam.",
     "partiallyReverted": "Parcialmente revertido",
     "receipts": "Recibos",
     "balanceUnavailable": "Saldo indisponível"

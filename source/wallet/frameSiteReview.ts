@@ -1,6 +1,7 @@
 import {
   AbiCoder,
   Interface,
+  MaxUint256,
   ZeroAddress,
   ZeroHash,
   dataSlice,
@@ -16,11 +17,16 @@ import {
   summarizeApproval,
 } from '../shared/approval.ts';
 
+import { permit2Review, swapReview } from './frameSpendingReview.ts';
 import {
   assetRouter,
   frameWithdrawalClaim,
   interopCenter,
 } from './frameWithdrawalClaim.ts';
+import {
+  requiresTrue,
+  reviewNativeFrameBatch,
+} from './nativeFrameCallRequest.mjs';
 import type { NevmFrameReview } from './nevmFrameService.ts';
 
 type Action = { data: string; target: string; value: bigint };
@@ -218,7 +224,12 @@ function deposit({ data, value }: Action, chainId: 57 | 5700) {
   }
 }
 
-function describe(action: Action, chainId: number, payer: string) {
+function describe(
+  action: Action,
+  chainId: number,
+  payer: string,
+  batch = false
+) {
   const { target, data } = action;
   if (data === '0x') return [];
   if (chainId === 57) {
@@ -278,10 +289,13 @@ function describe(action: Action, chainId: number, payer: string) {
       ),
     ];
   }
+  const permission = permit2Review(data);
+  if (permission) return permission;
   const approval = summarizeApproval(data, target);
   if (approval)
     return [
       row('Requested method', approval.method),
+      ...(batch ? [row('Token contract', approval.tokenContract)] : []),
       row('Spender or operator', approval.authority),
       ...(approval.approved !== undefined
         ? [row('All assets', approval.approved ? 'Allow' : 'Revoke')]
@@ -293,6 +307,19 @@ function describe(action: Action, chainId: number, payer: string) {
                 : String(approval.amountUnits)
             ),
           ]),
+      ...(batch && approval.method === 'approve' && approval.amountUnits === '0'
+        ? [
+            row(
+              'If ERC-20',
+              'Revoke this allowance. An NFT contract may approve token ID 0.'
+            ),
+          ]
+        : []),
+      ...(batch &&
+      approval.method === 'approve' &&
+      approval.amountUnits === String(MaxUint256)
+        ? [row('If ERC-20', 'Request the maximum allowance.')]
+        : []),
       row(
         'Contract type',
         'Unverified. Check the contract and the authority before signing.'
@@ -323,8 +350,48 @@ function describe(action: Action, chainId: number, payer: string) {
   ];
 }
 
+type BatchAction = {
+  calls: readonly (Action & { kind: 'execute' })[];
+  kind: 'batch';
+  value: bigint;
+};
+
+function describeBatch(
+  batch: BatchAction,
+  chainId: number,
+  sender: string,
+  amount: (n: bigint) => string
+) {
+  const { calls, value: total } = reviewNativeFrameBatch(batch.calls, sender);
+  if (batch.kind !== 'batch' || batch.value !== total)
+    throw Error('Invalid Frame batch value.');
+  const rows = [row('Total native value', amount(total))];
+  const dataRows: ReturnType<typeof row>[] = [];
+  for (const [index, call] of calls.entries()) {
+    const number = index + 1;
+    // Keep each approval tied to its call, including when the same token
+    // is approved and then revoked in a single batch.
+    const prefix = number + '. ';
+    rows.push(
+      row('Call ' + number + ' of ' + calls.length, call.target),
+      row(prefix + 'Value', amount(call.value))
+    );
+    if (requiresTrue(calls, index))
+      rows.push(
+        row(prefix + 'Return check', 'Requires true. Empty returns fail.')
+      );
+    const details =
+      swapReview(call.data, call.target, sender) ??
+      describe(call, chainId, sender, true);
+    for (const { label, value } of details)
+      rows.push(row(prefix + label, value));
+    dataRows.push(row(prefix + 'Call data', call.data));
+  }
+  return { details: rows, dataRows };
+}
+
 export type FrameSiteSummary = {
-  action: Action;
+  action: Action | BatchAction;
   chainId: bigint;
   expectedFeeAsset: string;
   maxFee: bigint;
@@ -353,7 +420,14 @@ export function frameSiteReview(
   const amount = (n: bigint) => formatEther(n) + ' ' + symbol;
   const fee = (n: bigint) =>
     formatEther(n) + (chainId === 5757 ? ' SYS or zkSYS' : ' ' + symbol);
-  const details = describe(action, chainId, sender);
+  const batch = 'calls' in action;
+  const { details, dataRows } = batch
+    ? describeBatch(action, chainId, sender, amount)
+    : {
+        details: describe(action, chainId, sender),
+        dataRows:
+          action.data === '0x' ? [] : [row('Call data', hexlify(action.data))],
+      };
   const heading =
     details[0]?.label === 'Request' && !prior
       ? details.shift()?.value
@@ -363,18 +437,28 @@ export function frameSiteReview(
       ? prior.signature
         ? 'Resubmit signed transaction'
         : 'Replace a submitted transaction'
+      : batch
+      ? 'Review atomic batch'
       : heading ?? 'Review site transaction',
-    button: prior ? (prior.signature ? 'Resubmit' : 'Replace') : 'Send now',
+    button: prior
+      ? prior.signature
+        ? 'Resubmit'
+        : 'Replace'
+      : batch
+      ? 'Approve and send batch'
+      : 'Send now',
     description: prior
       ? prior.signature
         ? 'Send the same signed bytes again. This does not create a second payment.'
         : 'Another transaction was signed for this nonce. Either call could still execute. Verify the earlier transaction before replacing it.'
+      : batch
+      ? 'A revert or failed return check rolls back all calls and restores prior allowances. You may still pay a fee and rotate your signing key.'
       : 'If the call fails, you may still pay a fee and rotate your signing key.',
     rows: [
       row('Site', origin),
       row('Network', network + ' (' + chainId + ')'),
       ...(prior ? [row('Earlier transaction', prior.id)] : []),
-      ...(action.value !== BigInt(0) || !details.length
+      ...(!batch && (action.value !== BigInt(0) || !details.length)
         ? [row('Value', amount(action.value))]
         : []),
       ...details,
@@ -385,7 +469,7 @@ export function frameSiteReview(
       ...(chainId === 5757
         ? [row('Expected fee asset', review.expectedFeeAsset)]
         : []),
-      row('To', action.target),
+      ...(batch ? [] : [row('To', action.target)]),
       row('From', sender),
       row('Gas limit', String(maxGas)),
       row('Maximum tip per gas', amount(tip)),
@@ -396,7 +480,7 @@ export function frameSiteReview(
           ? '0 (original key)'
           : String(review.rotation)
       ),
-      ...(action.data === '0x' ? [] : [row('Call data', hexlify(action.data))]),
+      ...dataRows,
     ],
   };
 }

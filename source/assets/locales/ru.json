@@ -711,6 +711,8 @@
     "batchStatus": "Статус пакета",
     "status": "Статус",
     "reverted": "Revert",
+    "frameApplicationReverted": "Вызовы приложения отменены",
+    "frameRotationPersisted": "Ключ подписи Frame сменился. Сетевая комиссия всё равно взимается.",
     "partiallyReverted": "Частичный revert",
     "receipts": "Квитанции",
     "balanceUnavailable": "Баланс недоступен"

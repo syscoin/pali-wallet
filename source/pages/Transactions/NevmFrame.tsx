@@ -85,7 +85,9 @@ export default function NevmFrame() {
       }
     } catch {
       setError(
-        view && eventName === 'eth_sendTransaction'
+        view &&
+          (eventName === 'eth_sendTransaction' ||
+            eventName === 'wallet_sendCalls')
           ? 'Submission status unknown. Check the Frame account before retrying.'
           : 'The review is unavailable. Close this window and request it again.'
       );
@@ -107,6 +109,8 @@ export default function NevmFrame() {
             (eventName === 'personal_sign' ||
             eventName === 'eth_signTypedData_v4'
               ? 'Review a Frame signature'
+              : eventName === 'wallet_sendCalls'
+              ? 'Review a Frame batch'
               : eventName === 'eth_sendTransaction'
               ? 'Review a Frame transaction'
               : eventName === 'eth_requestAccounts' ||
@@ -127,8 +131,8 @@ export default function NevmFrame() {
       </section>
       {view ? (
         <dl className="min-w-0 space-y-3 text-sm">
-          {view.rows.map(({ label, value }) => (
-            <div key={label}>
+          {view.rows.map(({ label, value }, index) => (
+            <div key={index + label}>
               <dt className="text-brand-gray200">{label}</dt>
               <dd className="whitespace-pre-wrap break-all" dir="ltr">
                 {value}

@@ -18,8 +18,10 @@ import {
   maxFrameGas,
 } from '../../source/wallet/eip8141Frame.mjs';
 import { prepareNativeAccountDeployment } from '../../source/wallet/eip8141NativeAccount.mjs';
+import { projectNativeFrameIntent } from '../../source/wallet/nativeFrameIntent.mjs';
 import {
   pairNevmFrameRpc,
+  pairNevmSiteRpc,
   pairNevmWalletRpc,
 } from '../../source/wallet/nevmFrame.mjs';
 
@@ -175,6 +177,113 @@ const vectors = new Map(
 );
 
 for (const [chainId, vector] of vectors) {
+  test(
+    'NEVM ' +
+      chainId +
+      ' signs one stateless atomic site batch and keeps rotation independent',
+    async () => {
+      const { request, options, pins, header, state } = simulated(vector);
+      const { owner, nextOwner, initialOwner, userSalt } = options;
+      const from = vector.fixture.sender;
+      const calls = [
+        { from, to: relayAddress, value: '0x2', data: '0x1234' },
+        { from, to: managerAddress, value: '0x3' },
+        { from, to: relayAddress, data: '0x5678' },
+      ];
+      const input = { owner, nextOwner, initialOwner, userSalt, calls };
+      const client = await pairNevmSiteRpc(request, pins);
+      await assert.rejects(client.prepare(input), /block gas/);
+      header.gasLimit = toQuantity(30000000n);
+      for (const change of [
+        { call: calls[0] },
+        { payment: {} },
+        { signatureBytes: 548 },
+        { calls: [] },
+        { calls: Array(9).fill(calls[0]) },
+        { calls: [{ from, to: from }] },
+        { calls: [{ from, to: relayAddress, flags: 4 }] },
+        {
+          calls: calls.map((call) => ({
+            ...call,
+            data: '0x' + 'ff'.repeat(8193),
+          })),
+        },
+      ])
+        await assert.rejects(client.prepare({ ...input, ...change }));
+      await assert.rejects(
+        (
+          await pairNevmFrameRpc(request, pins)
+        ).prepare({
+          ...options,
+          calls,
+        }),
+        /batch/
+      );
+      const { review, authorize } = await client.prepare(input, true);
+      assert.equal(review.action.kind, 'batch');
+      assert.equal(review.action.value, 5n);
+      assert.equal(review.signatureBytes, 5777);
+      assert.equal(review.intent.actions.length, calls.length);
+      const balance = state.balance;
+      state.balance = toQuantity(review.maxFee + 4n);
+      await assert.rejects(client.prepare(input), /Not enough/);
+      state.balance = balance;
+      calls[0].data = '0xdead';
+      const { signer } = vector.owners[2];
+      const signed = await authorize({
+        approve: (r) => r === review,
+        sign: (digest) => signer.sign(getBytes(digest)),
+        verify: (digest, proof) =>
+          signer.verifyProof(getBytes(digest), getBytes(proof)),
+      });
+      const tx = decodeFrameTransaction(signed.raw);
+      assert.equal(maxFrameGas(tx), review.maxGas);
+      assert.deepEqual(
+        tx.frames.map((f) => f.flags),
+        [0, 3, 0, 4, 4, 0]
+      );
+      assert.equal(tx.frames[3].data, '0x1234');
+      const project = (statuses) =>
+        projectNativeFrameIntent({
+          account: from,
+          transaction: tx,
+          profile: { chainId: BigInt(chainId), verifier: review.verifier },
+          receipt: {
+            type: '0x6',
+            from,
+            transactionHash: signed.id,
+            blockHash: header.hash,
+            status: statuses.every((s) => s === 1) ? '0x1' : '0x0',
+            frameReceipts: [1, 1, 1, ...statuses].map((s) => ({
+              status: '0x' + s,
+            })),
+          },
+        });
+      assert.equal(project([1, 1, 1]).status, 'success');
+      for (const statuses of [
+        [0, 2, 2],
+        [1, 0, 2],
+        [1, 1, 0],
+      ]) {
+        const result = project(statuses);
+        assert.equal(result.status, 'failed');
+        assert.equal(result.rotationStatus, 'success');
+        assert.ok(result.actions.every((call) => call.status !== 'success'));
+      }
+      for (const statuses of [
+        [0, 1, 1],
+        [1, 2, 2],
+        [0, 0, 2],
+      ])
+        assert.equal(project(statuses).status, 'unknown');
+      tx.frames[3].flags = 0;
+      assert.equal(project([1, 1, 1]).kind, 'unknown');
+      header.gasLimit = '0x100';
+      await assert.rejects(client.broadcast(signed.raw), /block gas/);
+      assert.deepEqual(state.sent, []);
+    }
+  );
+
   test(
     'NEVM ' +
       chainId +

@@ -9,6 +9,7 @@ import {
   frameSigningHash,
   frameTransactionId,
 } from './eip8141Frame.mjs';
+import { rememberFrameAlternative } from './frameBatchStatus.ts';
 import { frameJournalCipher } from './frameJournalCipher.ts';
 import type { NevmHistoryJournal } from './nevmPaymentHistory.ts';
 
@@ -112,6 +113,9 @@ export function frameSiteJournal(
           if (prior?.signature !== undefined) {
             if (attempt.id !== prior.id || attempt.raw !== prior.raw)
               throw Error('The prior signed Frame changed.');
+            // A previous write may have stopped after saving the signed bytes.
+            await rememberFrameAlternative(store, genesis, attempt, scope);
+            current();
             return;
           }
           const sealed = await cipher.sealFrame(slot, attempt.raw);
@@ -127,6 +131,10 @@ export function frameSiteJournal(
             (await cipher.openFrame(slot, readback)) !== attempt.raw
           )
             throw Error('The Frame submission could not be saved.');
+          if (prior && prior.id !== attempt.id) {
+            await rememberFrameAlternative(store, genesis, attempt, scope);
+            current();
+          }
         });
       } finally {
         cipher.close();

@@ -182,6 +182,8 @@ function frameSummary(
   genesis: string,
   review: Awaited<ReturnType<typeof preparePrivateWalletFrame>>['review']
 ) {
+  if ('calls' in review.action)
+    throw Error('Private payments require one reviewed call.');
   return {
     genesis,
     sender: review.sender,

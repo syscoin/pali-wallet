@@ -27,6 +27,31 @@ const signer =
     /* webpackChunkName: "guardian-hd" */ '../controllers/nevmFrame'
   ).catch(() => undefined);
 
+export async function canSendFrameBatch(
+  network: Parameters<
+    typeof import('../controllers/nevmFrame').frameBatchEligible
+  >[0],
+  sender: string
+) {
+  const api = await signer;
+  if (!api) return false;
+  try {
+    return (await api.frameBatchEligible(network, sender)) === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readFrameBatchStatus(
+  options: Parameters<
+    typeof import('../controllers/nevmFrame').readBatchStatus
+  >[0]
+) {
+  const api = await signer;
+  if (!api) throw Error('Frame history unavailable.');
+  return api.readBatchStatus(options);
+}
+
 export function captureFrameApproval({
   host,
   method,
@@ -37,10 +62,9 @@ export function captureFrameApproval({
   const { wallet, dapp } = getController();
   const site = isSiteRequest(method);
   const web3 = isFrameWeb3Message(method);
-  const projected =
-    method === 'eth_sendTransaction' || web3
-      ? dapp.getAccount(host)?.address
-      : undefined;
+  const needsSender =
+    method === 'eth_sendTransaction' || method === 'wallet_sendCalls' || web3;
+  const projected = needsSender ? dapp.getAccount(host)?.address : undefined;
   const access = guardianWallets.get(wallet);
   const { vault } = store.getState();
   const { id, type } = vault.activeAccount;
@@ -50,7 +74,7 @@ export function captureFrameApproval({
     sender.tab?.id === undefined ||
     !sender.documentId ||
     matchAttestedDappOrigin(sender.url, sender.origin) !== host ||
-    ((method === 'eth_sendTransaction' || web3) && !projected) ||
+    (needsSender && !projected) ||
     (!site && !web3) ||
     !frameSiteOrigin(vault.activeNetwork, host) ||
     type !== 'HDAccount' ||
@@ -160,7 +184,12 @@ export function captureFrameApproval({
                 access,
                 request,
                 projected
-                  ? { params, sender: projected, onBroadcast }
+                  ? {
+                      params,
+                      sender: projected,
+                      onBroadcast,
+                      ...(method === 'wallet_sendCalls' && { method }),
+                    }
                   : undefined
               )
             : await api.prepareMessage({

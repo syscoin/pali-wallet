@@ -15,6 +15,7 @@ import { frameSiteCall, frameSiteNetwork } from '../shared/frameSite';
 import { decodeFrameTransaction, frameTransactionId } from './eip8141Frame.mjs';
 import { fixture, network } from './frameRpc.fixture';
 import { openFrameSite } from './frameSiteService';
+import { decodeBatchCalls } from './nativeFrameCallRequest.mjs';
 import { localPaymentLock } from './privateReceiptJournal';
 
 const to = getAddress('0x' + 'ab'.repeat(20));
@@ -763,3 +764,218 @@ it('requires a consistent withdrawal review and shows the approval spender befor
   approval.close();
   expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
 }, 40000);
+
+async function batchSite(chain: 57 | 5700 | 5757) {
+  const f = await setup(chain);
+  const { owner, sender, journal, state } = f;
+  Object.assign(state.block, { gasLimit: toQuantity(100000000) });
+  const token = '0x' + 'aa'.repeat(20);
+  const router = '0x' + 'bb'.repeat(20);
+  const permit2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+  const tokenApproval = (amount: number) => ({
+    to: token,
+    data: concat([
+      '0x095ea7b3',
+      AbiCoder.defaultAbiCoder().encode(
+        ['address', 'uint256'],
+        [permit2, amount]
+      ),
+    ]),
+  });
+  const routerApproval = (amount: number) => ({
+    to: permit2,
+    data: concat([
+      id('approve(address,address,uint160,uint48)').slice(0, 10),
+      AbiCoder.defaultAbiCoder().encode(
+        ['address', 'address', 'uint160', 'uint48'],
+        [token, router, amount, 1234]
+      ),
+    ]),
+  });
+  const calls = [
+    tokenApproval(42),
+    routerApproval(42),
+    { to: router, data: '0xaabbccdd' },
+    routerApproval(0),
+    tokenApproval(0),
+  ];
+  const prepare = (batchId?: string) =>
+    openFrameSite({
+      ...owner,
+      transaction: {
+        sender,
+        method: 'wallet_sendCalls',
+        journal,
+        onBroadcast: owner.onBroadcast,
+        params: [
+          {
+            version: '2.0.0',
+            id: batchId,
+            chainId: toQuantity(chain),
+            from: sender,
+            atomicRequired: true,
+            calls,
+          },
+        ],
+      },
+    });
+  return { ...f, calls, prepare };
+}
+
+it.each([57, 5700, 5757] as const)(
+  'reviews and signs one atomic Frame application group on %s',
+  async (chain) => {
+    const { owner, calls, prepare, broadcasts, jobs, slots, rotate } =
+      await batchSite(chain);
+    const session = await prepare('0xabcd');
+    const reviewed = calls.slice();
+    calls.reverse();
+    expect(session.view.title).toMatch(/atomic/i);
+    expect(jobs.some((job) => job.startsWith('sign'))).toBe(false);
+    await expect(session.confirm()).resolves.toBe('0xabcd');
+    expect(broadcasts).toHaveLength(1);
+    const tx = decodeFrameTransaction(broadcasts[0]);
+    expect(tx.frames.map((frame) => frame.mode)).toEqual([
+      3, 0, 1, 2, 2, 2, 2, 2, 2,
+    ]);
+    expect(tx.frames.slice(3).map((frame) => frame.flags)).toEqual([
+      0, 4, 4, 4, 4, 0,
+    ]);
+    expect(
+      decodeBatchCalls(tx.frames.slice(4), tx.sender).map((call) => ({
+        to: call.target,
+        data: call.data,
+      }))
+    ).toEqual(
+      reviewed.map(({ to: target, data }) => ({ to: getAddress(target), data }))
+    );
+    expect(owner.onBroadcast).toHaveBeenCalledWith(frameTransactionId(tx));
+    expect([...slots.values()].join('')).not.toContain(broadcasts[0].slice(2));
+    expect(jobs.filter((job) => job.startsWith('sign'))).toEqual([
+      'signRegtestShrincsPayment',
+    ]);
+    await rotate();
+    await expect(prepare('0xABCD')).rejects.toMatchObject({ code: 5720 });
+    calls.reverse();
+    const next = await prepare();
+    await expect(next.confirm()).resolves.toMatch(/^0x[0-9a-f]{128}$/);
+    expect(
+      decodeFrameTransaction(broadcasts[1]).frames.map((frame) => frame.mode)
+    ).toEqual([3, 1, 2, 2, 2, 2, 2, 2]);
+  },
+  40000
+);
+
+it.each([57, 5700, 5757] as const)(
+  'checks direct token grant and cleanup, leaves the spender call unchecked on %s',
+  async (chain) => {
+    const { calls, prepare, broadcasts } = await batchSite(chain);
+    const spender = calls[2];
+    const approve = (n: number) => ({
+      to: calls[0].to,
+      data: concat([
+        '0x095ea7b3',
+        coder.encode(['address', 'uint256'], [spender.to, n]),
+      ]),
+    });
+    calls.splice(0, calls.length, approve(42), spender, approve(0));
+    const session = await prepare();
+    expect(
+      session.view.rows
+        .filter(({ label }) => label.endsWith('Return check'))
+        .map(({ label }) => label)
+    ).toEqual(['1. Return check', '3. Return check']);
+    await session.confirm();
+    const tx = decodeFrameTransaction(broadcasts[0]);
+    const group = tx.frames.slice(-3);
+    expect(group.map(({ flags }) => flags)).toEqual([4, 4, 0]);
+    expect(group.map(({ target }) => target)).toEqual([
+      null,
+      spender.to.toLowerCase(),
+      null,
+    ]);
+    for (const i of [0, 2]) {
+      expect(group[i].data).toBe(
+        concat(['0x4e9b1d08', calls[i].to, calls[i].data])
+      );
+    }
+    expect(group[1].data).toBe(spender.data);
+  },
+  40000
+);
+
+it.each([57, 5700] as const)(
+  'keeps the site ID available when the final account check stops a signed batch on %i',
+  async (chain) => {
+    const { owner, state, journal, slots, prepare, broadcasts, jobs } =
+      await batchSite(chain);
+    const session = await prepare('0x19');
+    journal.write.mockImplementationOnce(async (key, sealed) => {
+      slots.set(key, sealed);
+      state.pending = true;
+    });
+    await expect(session.confirm()).rejects.toThrow();
+    expect(broadcasts).toHaveLength(0);
+    expect(owner.onBroadcast).not.toHaveBeenCalled();
+    state.pending = false;
+    const retry = await prepare('0x19');
+    expect(retry.view.button).toBe('Resubmit');
+    await expect(retry.confirm()).resolves.toBe('0x19');
+    expect(broadcasts).toHaveLength(1);
+    expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
+  },
+  40000
+);
+
+it.each([57, 5700, 5757] as const)(
+  'releases the site ID after a pre-dispatch cancellation on %i',
+  async (chain) => {
+    const { owner, prepare, broadcasts, jobs } = await batchSite(chain);
+    const session = await prepare('0x1a');
+    owner.onBroadcast.mockImplementationOnce(() => {
+      throw Error('Permission withdrawn before dispatch');
+    });
+    await expect(session.confirm()).rejects.toThrow(/withdrawn/);
+    expect(broadcasts).toHaveLength(0);
+    const retry = await prepare('0x1a');
+    await expect(retry.confirm()).resolves.toBe('0x1a');
+    expect(broadcasts).toHaveLength(1);
+    expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
+  },
+  40000
+);
+
+it.each([57, 5700, 5757] as const)(
+  'reserves the app batch ID before dispatch even when RPC loses its reply on %i',
+  async (chain) => {
+    const { state, prepare, broadcasts, jobs } = await batchSite(chain);
+    const session = await prepare('0x17');
+    state.lost = true;
+    await expect(session.confirm()).rejects.toThrow();
+    await expect(prepare('0x17')).rejects.toMatchObject({ code: 5720 });
+    expect(broadcasts).toHaveLength(1);
+    expect(jobs.filter((job) => job.startsWith('sign'))).toHaveLength(1);
+  }
+);
+
+it.each([57, 5700, 5757] as const)(
+  'links a signed ordinary replacement to the submitted batch on %i',
+  async (chain) => {
+    const { prepare, review, broadcasts, slots } = await batchSite(chain);
+    await (await prepare('0xab')).confirm();
+    const ordinary = await review();
+    expect(ordinary.view.button).toBe('Replace');
+    const replacement = await ordinary.confirm();
+    expect(broadcasts).toHaveLength(2);
+    const [batch, next] = broadcasts.map((raw) => decodeFrameTransaction(raw));
+    expect(next.nonce).toBe(batch.nonce);
+    expect(next.sender).toBe(batch.sender);
+    expect(frameTransactionId(next)).toBe(replacement);
+    const history = [...slots.values()].find((row) =>
+      row.includes(frameTransactionId(batch))
+    );
+    expect(JSON.parse(history!)[0].alternatives).toEqual([replacement]);
+    expect(history).not.toContain(broadcasts[1]);
+  },
+  40000
+);

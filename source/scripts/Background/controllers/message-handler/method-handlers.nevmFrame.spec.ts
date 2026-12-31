@@ -10,9 +10,17 @@ import { hasExternalWalletPage } from 'utils/extensionContexts';
 import { onMessage } from './index';
 import { EthMethodHandler } from './method-handlers';
 import { getMethodConfig } from './method-registry';
+import { MethodRoute } from './types';
 
 const mockState = jest.fn(),
   mockController = jest.fn(),
+  mockBlacklist = jest.fn<Promise<{ isBlacklisted: boolean }>, [string]>(
+    async () => ({ isBlacklisted: false })
+  ),
+  mockStatus = jest.fn(),
+  mockEligible = jest.fn().mockResolvedValue(true),
+  mockLegacy = jest.fn().mockResolvedValue(null),
+  mockLegacyStatus = jest.fn(),
   mockPrepare = jest.fn();
 jest.mock('state/store', () => ({
   __esModule: true,
@@ -27,20 +35,28 @@ jest.mock('scripts/Background', () => ({
 }));
 jest.mock('scripts/Provider/EthProvider', () => ({ EthProvider: jest.fn() }));
 jest.mock('scripts/Provider/SysProvider', () => ({ SysProvider: jest.fn() }));
+jest.mock('./sendCallsBundles', () => ({
+  getStoredSendCallsBundle: (...args) => mockLegacy(...args),
+  resolveCallsStatus: (...args) => mockLegacyStatus(...args),
+}));
 jest.mock('../nevmFrame', () => ({
+  frameBatchEligible: (...args) => mockEligible(...args),
   prepareSite: (...args) => mockPrepare(...args),
+  readBatchStatus: (...args) => mockStatus(...args),
   prepareMessage: (...args) => mockPrepare(...args),
 }));
 jest.mock('utils/extensionContexts', () => ({
   hasExternalWalletPage: jest.fn(async () => false),
 }));
 jest.mock('utils/security/blacklistService', () => ({
-  blacklistService: { checkAddress: async () => ({ isBlacklisted: false }) },
+  blacklistService: {
+    checkAddress: (address: string) => mockBlacklist(address),
+  },
 }));
 jest.mock('../../../../shared/nevmFrameNetwork', () => ({
   ...jest.requireActual('../../../../shared/nevmFrameNetwork'),
   hasNevmFrameNetwork: true,
-  nevmFrameNetwork: () => ({}),
+  nevmFrameNetwork: () => undefined,
   nevmWalletNetwork: ({ chainId }) => ({
     pins: { chainId, genesisHash: '0x' + '34'.repeat(32) },
   }),
@@ -99,6 +115,7 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
     getWalletSessionGeneration: jest.fn(() => 2),
     isUnlocked: () => true,
     ethereumTransaction: {},
+    recoverStoppedEoaCalls: jest.fn(),
   };
   guardianWallets.set(wallet, {
     getSeed,
@@ -180,13 +197,15 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
         'chrome-extension://pali/external.html?data=' +
         encodeURIComponent(JSON.stringify(data)),
     };
-    (self as any).clients = { get: async () => source };
+    const getClient = jest.fn(async () => source);
+    (self as any).clients = { get: getClient };
+    const tab = { id: 8, windowId: 11 };
     const reply = jest.fn();
     register(
       { type: APPROVAL_REGISTER, approvalId },
       {
         id: 'pali',
-        tab: { id: 8, windowId: 11 },
+        tab,
         frameId: 0,
         documentId: 'approver',
         url: source.url,
@@ -218,7 +237,30 @@ function setup(method = sendMethod, siteParams: unknown[] = params) {
       await new Promise(setImmediate);
       return respond.mock.calls[0]?.[0];
     };
-    return { pending, send };
+    const acknowledgeStatus = () =>
+      deliver({ eventName: method + '.' + host, detail: JSON.stringify(null) });
+    const interrupt = (kind: 'close' | 'cancel' | 'navigate' | 'reload') => {
+      const notify = (event: { addListener: unknown }, ...args: unknown[]) => {
+        const listeners = (event.addListener as jest.Mock).mock.calls;
+        expect(listeners.length).toBeGreaterThan(0);
+        for (const [listener] of listeners) listener(...args);
+      };
+      if (kind === 'close') notify(chrome.windows.onRemoved, tab.windowId);
+      else if (kind === 'cancel') notify(chrome.tabs.onRemoved, site.tab.id);
+      else if (kind === 'navigate')
+        notify(chrome.tabs.onUpdated, tab.id, {
+          url: chrome.runtime.getURL('app.html'),
+        });
+      else {
+        // A reload keeps the URL but loses the enrolled service-worker client.
+        getClient.mockResolvedValueOnce(undefined);
+        notify(chrome.tabs.onUpdated, tab.id, {
+          status: 'loading',
+          url: source.url,
+        });
+      }
+    };
+    return { pending, send, acknowledgeStatus, interrupt };
   };
   return {
     begin,
@@ -490,4 +532,467 @@ it('does not change a queued message into an ordinary Ethereum signature', async
     return false;
   });
   await expectDenied(f, 4100);
+});
+
+const batch = (chainId = 5757, version = '2.0.0') => ({
+  version,
+  chainId: '0x' + chainId.toString(16),
+  from: projected,
+  id: '0x1234',
+  atomicRequired: true,
+  calls: [
+    { to: params[0].to, value: '0x1' },
+    { to: '0x' + 'dd'.repeat(20), data: '0x12345678' },
+  ],
+});
+
+it.each([57, 5700, 5757])(
+  'advertises atomic and sends the ordered calls through one Frame approval on %i',
+  async (chainId) => {
+    const request = batch(chainId);
+    expect(getMethodConfig('wallet_sendCalls')?.popupRoute).toBe(
+      MethodRoute.NevmFrame
+    );
+    const capabilities = injected(
+      'wallet_getCapabilities',
+      [projected],
+      chainId
+    );
+    await expect(capabilities.dispatch()).resolves.toEqual({
+      [request.chainId]: {
+        paliFrame: { supported: true, type: '0x6' },
+        atomic: { status: 'supported' },
+      },
+    });
+    const f = injected('wallet_sendCalls', [request], chainId);
+    f.confirm.mockResolvedValueOnce(request.id);
+    const { pending, send } = await f.begin(f.dispatch);
+    expect(JSON.stringify(f.createPopup.mock.calls)).not.toContain(
+      '0x12345678'
+    );
+    expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+      view: { title: 'Frame review' },
+    });
+    expect(mockPrepare).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        origin: host,
+        network: expect.objectContaining({ chainId }),
+      }),
+      expect.objectContaining({
+        method: 'wallet_sendCalls',
+        sender: projected,
+        params: [
+          expect.objectContaining({
+            id: request.id,
+            calls: [
+              expect.objectContaining(request.calls[0]),
+              expect.objectContaining(request.calls[1]),
+            ],
+          }),
+        ],
+      })
+    );
+    expect(f.confirm).not.toHaveBeenCalled();
+    expect(await send({ kind: 'approve' })).toEqual({ approved: true });
+    expect(await pending).toEqual({ id: request.id });
+    expect(f.confirm).toHaveBeenCalledTimes(1);
+    expect(f.createPopup).toHaveBeenCalledTimes(1);
+  }
+);
+
+describe.each([57, 5700, 5757])(
+  'wallet_sendCalls approval on %i',
+  (chainId) => {
+    it.each(
+      (['close', 'cancel', 'navigate', 'reload'] as const).flatMap((kind) =>
+        [false, true].map((broadcast) => ({ kind, broadcast }))
+      )
+    )(
+      'handles $kind with broadcast=$broadcast',
+      async ({ kind, broadcast }) => {
+        const request = batch(chainId);
+        const f = injected('wallet_sendCalls', [request], chainId);
+        const { pending, send, interrupt } = await f.begin(f.dispatch);
+        expect(await send({ kind: 'unlock', password: 'synthetic' })).toEqual({
+          view: { title: 'Frame review' },
+        });
+        const [, { checkDocument, current }, transaction] =
+          mockPrepare.mock.calls[0];
+        expect(transaction.method).toBe('wallet_sendCalls');
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const post = jest.fn();
+        // Hold the signer before its final document check or the RPC after
+        // handoff. The real popup owns the onBroadcast callback and error code.
+        f.confirm.mockImplementationOnce(async () => {
+          if (!broadcast) await held;
+          await checkDocument();
+          transaction.onBroadcast(hash);
+          current();
+          post(hash);
+          if (broadcast) await held;
+          return request.id;
+        });
+        try {
+          expect(await send({ kind: 'approve' })).toBeUndefined();
+          expect(f.confirm).toHaveBeenCalledTimes(1);
+          expect(post).toHaveBeenCalledTimes(broadcast ? 1 : 0);
+          interrupt(kind);
+          await expect(pending).resolves.toMatchObject({
+            error: broadcast
+              ? {
+                  code: -32603,
+                  message: expect.stringContaining('outcome is unknown'),
+                }
+              : { code: 4001 },
+          });
+          expect(f.close).toHaveBeenCalled();
+          expect(current).toThrow('no longer current');
+        } finally {
+          release();
+        }
+        const confirmation = f.confirm.mock.results[0].value;
+        if (broadcast) await expect(confirmation).resolves.toBe(request.id);
+        else await expect(confirmation).rejects.toMatchObject({ code: 4001 });
+        expect(post).toHaveBeenCalledTimes(broadcast ? 1 : 0);
+        expect(f.confirm).toHaveBeenCalledTimes(1);
+      }
+    );
+  }
+);
+
+it('returns a string batch ID for version 1.0', async () => {
+  const request = batch(5757, '1.0');
+  const f = injected('wallet_sendCalls', [request]);
+  f.confirm.mockResolvedValueOnce(request.id);
+  const { pending, send } = await f.begin(f.dispatch);
+  await send({ kind: 'unlock', password: 'synthetic' });
+  await send({ kind: 'approve' });
+  expect(await pending).toBe(request.id);
+});
+
+it('preserves duplicate ID errors without exposing signer errors', async () => {
+  const f = injected('wallet_sendCalls', [batch()]);
+  mockPrepare.mockRejectedValueOnce({ code: 5720, message: 'private detail' });
+  const { pending, send } = await f.begin(f.dispatch);
+  await send({ kind: 'unlock', password: 'synthetic' });
+  const result = await pending;
+  expect(result).toMatchObject({ error: { code: 5720 } });
+  expect(JSON.stringify(result)).not.toContain('private detail');
+  expect(f.confirm).not.toHaveBeenCalled();
+});
+
+it('refuses stale batch grants, mismatched senders and mismatched chains before review', async () => {
+  const f = injected('wallet_sendCalls', [batch()]);
+  f.grant.accountId++;
+  await expectDenied(f, 4100);
+  await expectDenied(
+    injected('wallet_sendCalls', [{ ...batch(), from: params[0].to }]),
+    4100
+  );
+  await expectDenied(injected('wallet_sendCalls', [batch(57)]), 5710);
+  await expectDenied(
+    injected('wallet_sendCalls', [
+      {
+        ...batch(),
+        calls: Array(9).fill(batch().calls[0]),
+      },
+    ]),
+    5740
+  );
+  await expectDenied(
+    injected('wallet_sendCalls', [
+      {
+        ...batch(),
+        calls: [{ to: projected }],
+      },
+    ]),
+    -32602
+  );
+  expect(mockEligible).not.toHaveBeenCalled();
+});
+
+it('reads a single transaction status only for the connected sender, chain and origin', async () => {
+  const { id } = batch();
+  const f = injected('wallet_getCallsStatus', [id]);
+  const result = {
+    id,
+    version: '2.0.0',
+    status: 200,
+    atomic: true,
+    receipts: [{ transactionHash: hash }],
+  };
+  mockStatus.mockResolvedValueOnce(result);
+  await expect(f.dispatch()).resolves.toEqual(result);
+  expect(mockStatus).toHaveBeenCalledWith({
+    origin: host,
+    network: f.state.vault.activeNetwork,
+    sender: projected,
+    id,
+  });
+  expect(f.createPopup).not.toHaveBeenCalled();
+  expect(mockPrepare).not.toHaveBeenCalled();
+});
+
+it('withholds pending status after the wallet session changes during the read', async () => {
+  const { id } = batch();
+  const f = injected('wallet_getCallsStatus', [id]);
+  mockStatus.mockImplementationOnce(async () => {
+    f.wallet.getWalletSessionGeneration.mockReturnValue(3);
+    return { id, status: 100 };
+  });
+  await expectDenied(f, 4100);
+});
+
+it('retires an authorized batch if the chain changes while the review is queued', async () => {
+  const f = injected('wallet_sendCalls', [batch()]);
+  jest.mocked(hasExternalWalletPage).mockImplementationOnce(async () => {
+    Object.assign(f.state.vault.activeNetwork, {
+      chainId: 1,
+      url: 'https://ethereum-rpc.publicnode.com',
+    });
+    return false;
+  });
+  await expectDenied(f, 4100);
+});
+
+it('does not advertise atomic calls for the underlying HD address', async () => {
+  const f = injected('wallet_getCapabilities', [projected]);
+  const hd = f.state.vault.accounts.HDAccount[0];
+  mockController().dapp.getAccount = () => hd;
+  await expectDenied(f, 4100);
+});
+
+it('binds an omitted sender to the projected account and drops injected approval state', async () => {
+  const request = {
+    ...batch(),
+    from: undefined,
+    approvedContext: { account: { address: params[0].to }, chainId: 57 },
+  };
+  const f = injected('wallet_sendCalls', [request]);
+  const { pending, send } = await f.begin(f.dispatch);
+  await send({ kind: 'unlock', password: 'synthetic' });
+  const transaction = mockPrepare.mock.calls[0][2];
+  expect(transaction.sender).toBe(projected);
+  expect(transaction.params[0]).not.toHaveProperty('approvedContext');
+  f.state.dapp.dapps[host] = { ...f.grant };
+  await send({ kind: 'approve' });
+  expect(await pending).toMatchObject({ error: { code: 4001 } });
+  expect(f.confirm).not.toHaveBeenCalled();
+});
+
+it('preserves error 5700 for unsupported required capabilities before review', async () => {
+  const capabilities = { paymasterService: { optional: false } };
+  await expectDenied(
+    injected('wallet_sendCalls', [{ ...batch(), capabilities }]),
+    5700
+  );
+  await expectDenied(
+    injected('wallet_sendCalls', [
+      {
+        ...batch(),
+        calls: [{ ...batch().calls[0], capabilities }],
+      },
+    ]),
+    5700
+  );
+});
+
+it('checks every call and blocks a blacklisted spender in a later approval before review', async () => {
+  const spender = '0x' + '77'.repeat(20);
+  const request = batch();
+  request.calls[1].data =
+    '0x095ea7b3' + spender.slice(2).padStart(64, '0') + '1'.padStart(64, '0');
+  mockBlacklist
+    .mockResolvedValueOnce({ isBlacklisted: false })
+    .mockResolvedValueOnce({ isBlacklisted: false })
+    .mockImplementationOnce(async () => ({
+      isBlacklisted: true,
+      severity: 'high',
+    }));
+  await expectDenied(injected('wallet_sendCalls', [request]), 4100);
+  expect(
+    mockBlacklist.mock.calls.map(([address]) => address.toLowerCase())
+  ).toEqual([request.calls[0].to, request.calls[1].to, spender]);
+});
+
+it('checks the token and spender inside Permit2 approvals before batch review', async () => {
+  const spender = '0x' + '77'.repeat(20);
+  const token = '0x' + '44'.repeat(20);
+  const request = batch();
+  request.calls[1].data =
+    '0x87517c45' +
+    token.slice(2).padStart(64, '0') +
+    spender.slice(2).padStart(64, '0') +
+    '1'.padStart(64, '0') +
+    'ffffffff'.padStart(64, '0');
+  mockBlacklist
+    .mockResolvedValueOnce({ isBlacklisted: false })
+    .mockResolvedValueOnce({ isBlacklisted: false })
+    .mockResolvedValueOnce({ isBlacklisted: false })
+    .mockImplementationOnce(async () => ({
+      isBlacklisted: true,
+      severity: 'critical',
+    }));
+  await expectDenied(injected('wallet_sendCalls', [request]), 4100);
+  expect(
+    mockBlacklist.mock.calls.map(([address]) => address.toLowerCase())
+  ).toEqual([request.calls[0].to, request.calls[1].to, token, spender]);
+});
+
+it.each([57, 5700, 5757])(
+  'returns and shows the verified receipt for %i without starting another submission',
+  async (chainId) => {
+    const { id, chainId: hex } = batch(chainId);
+    const result = {
+      id,
+      version: '2.0.0',
+      chainId: hex,
+      status: 500,
+      atomic: true,
+      receipts: [
+        {
+          transactionHash: hash,
+          status: '0x0',
+          blockNumber: '0x2',
+          gasUsed: '0x100',
+          logs: [],
+        },
+      ],
+    };
+    mockStatus.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+    const f = injected('wallet_getCallsStatus', [id], chainId);
+    await expect(f.dispatch()).resolves.toEqual(result);
+    expect(f.createPopup).not.toHaveBeenCalled();
+    const g = injected('wallet_showCallsStatus', [id], chainId);
+    const popup = await g.begin(g.dispatch);
+    expect(g.createPopup).toHaveBeenCalledWith(
+      'tx/calls-status',
+      expect.objectContaining({
+        host,
+        eventName: 'wallet_showCallsStatus',
+        frameBatch: true,
+        callsStatus: result,
+      })
+    );
+    popup.acknowledgeStatus();
+    await expect(popup.pending).resolves.toBeNull();
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+    expect(mockLegacy).not.toHaveBeenCalled();
+    expect(g.wallet.recoverStoppedEoaCalls).not.toHaveBeenCalled();
+    expect(mockPrepare).not.toHaveBeenCalled();
+    expect(mockEligible).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['wallet_getCallsStatus', 'wallet_showCallsStatus'])(
+  'rejects unknown and malformed IDs for %s without recovery or popup',
+  async (method) => {
+    const f = injected(method, ['0x1234']);
+    mockStatus.mockResolvedValueOnce(undefined);
+    await expectDenied(f, 5730);
+    expect(f.wallet.recoverStoppedEoaCalls).not.toHaveBeenCalled();
+    expect(mockLegacy).toHaveBeenCalledWith(host, '0x1234');
+    for (const values of [
+      [],
+      ['unknown'],
+      ['0x'],
+      ['0x1', '0x2'],
+      ['0x' + 'af'.repeat(4097)],
+    ])
+      await expectDenied(injected(method, values), -32602);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockLegacy).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each([57, 5700, 5757])(
+  'omits atomic capability and refuses a protected account on %i',
+  async (chainId) => {
+    const request = batch(chainId);
+    mockEligible
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(Error('unavailable'));
+    const f = injected(
+      'wallet_getCapabilities',
+      [projected, [request.chainId]],
+      chainId
+    );
+    await expect(f.dispatch()).resolves.toEqual({
+      [request.chainId]: { paliFrame: { supported: true, type: '0x6' } },
+    });
+    expect(mockEligible).toHaveBeenCalledWith(
+      f.state.vault.activeNetwork,
+      projected
+    );
+    await expectDenied(injected('wallet_sendCalls', [request], chainId), 5760);
+    await expectDenied(
+      injected(
+        'wallet_sendCalls',
+        [{ ...request, atomicRequired: false }],
+        chainId
+      ),
+      4200
+    );
+  }
+);
+
+it.each(['wallet_getCapabilities', 'wallet_sendCalls'])(
+  'fails closed if authority changes during the %s account check',
+  async (method) => {
+    const f = injected(
+      method,
+      method === 'wallet_sendCalls' ? [batch()] : [projected]
+    );
+    mockEligible.mockImplementationOnce(async () => {
+      f.wallet.getWalletSessionGeneration.mockReturnValue(4);
+      return true;
+    });
+    await expectDenied(f, 4100);
+  }
+);
+
+it('never probes a filtered chain or opens a connection from capability discovery', async () => {
+  const f = injected('wallet_getCapabilities', [projected, ['0x1']]);
+  await expect(f.dispatch()).resolves.toEqual({});
+  const g = injected('wallet_getCapabilities', [projected]);
+  mockController().dapp.isConnected = () => false;
+  await expectDenied(g, 4100);
+  expect(mockEligible).not.toHaveBeenCalled();
+});
+
+it('keeps a known historical ID available without presenting it as a Frame rotation', async () => {
+  const result = {
+    version: '2.0.0',
+    id: '0xabc1',
+    atomic: true,
+    chainId: '0x1',
+    status: 500,
+    receipts: [
+      { transactionHash: hash, status: '0x0', logs: [{ data: '0xfeed' }] },
+    ],
+  };
+  const f = injected('wallet_showCallsStatus', [result.id]);
+  mockStatus.mockResolvedValueOnce(undefined);
+  mockLegacy.mockResolvedValueOnce({ chainId: 1 });
+  mockLegacyStatus.mockResolvedValueOnce(result);
+  const popup = await f.begin(f.dispatch);
+  expect(mockLegacy).toHaveBeenCalledWith(host, result.id);
+  expect(f.wallet.recoverStoppedEoaCalls).toHaveBeenCalledWith(
+    host,
+    result.id,
+    expect.any(Function)
+  );
+  const data = f.createPopup.mock.calls[0][1];
+  expect(data).not.toHaveProperty('frameBatch');
+  expect(data.callsStatus.receipts[0]).toEqual({
+    transactionHash: hash,
+    status: '0x0',
+    logs: [],
+  });
+  popup.acknowledgeStatus();
+  await expect(popup.pending).resolves.toBeNull();
+  expect(mockPrepare).not.toHaveBeenCalled();
 });

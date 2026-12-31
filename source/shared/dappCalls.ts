@@ -6,6 +6,7 @@ import {
 } from '../utils/requestPayloadBudget.ts';
 
 import { normalizeDappTransaction } from './dappTransaction.ts';
+import { supportsFrameCandidates } from './evmNetworks.ts';
 
 type DappCallCapabilities = Readonly<
   Record<string, Readonly<Record<string, unknown> & { optional: true }>>
@@ -35,6 +36,15 @@ const invalid = (message: string): never => {
 const unsupported = (code: 5700 | 5760, message: string): never => {
   throw new EthereumRpcErrorHandler(code, message);
 };
+
+// Match the public status RPC without normalizing the caller's identifier.
+export function isDappCallsId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= 8194 &&
+    /^0x[0-9a-fA-F]+$/.test(value)
+  );
+}
 
 // The batch sender cannot honor these per-call transaction constraints.
 const UNSUPPORTED_CALL_TRANSACTION_FIELDS = [
@@ -92,18 +102,9 @@ export function normalizeDappCallsRequest(input: unknown): DappCallsRequest {
     typeof request.atomicRequired !== 'boolean'
   )
     return invalid('Invalid atomicRequired');
-  if (
-    !Array.isArray(request.calls) ||
-    request.calls.length === 0 ||
-    request.calls.length > DAPP_REQUEST_LIMITS.calls
-  )
-    return invalid(`Expected between 1 and ${DAPP_REQUEST_LIMITS.calls} calls`);
-  if (
-    request.id !== undefined &&
-    (typeof request.id !== 'string' ||
-      !/^0x[0-9a-fA-F]+$/.test(request.id) ||
-      request.id.length > 8194)
-  )
+  if (!Array.isArray(request.calls) || request.calls.length === 0)
+    return invalid('Expected one or more calls');
+  if (request.id !== undefined && !isDappCallsId(request.id))
     return invalid(
       'wallet_sendCalls id must be a 0x-prefixed hex string of at most 4096 bytes.'
     );
@@ -118,6 +119,27 @@ export function normalizeDappCallsRequest(input: unknown): DappCallsRequest {
       BigInt(context.chainId) > BigInt(Number.MAX_SAFE_INTEGER))
   )
     return invalid('Invalid calls request chainId');
+  // Both hosts may normalize before selecting the account. Check the original
+  // v2 Frame fields before the legacy transaction parser can supply defaults
+  // or convert decimal quantities to valid-looking hex.
+  const frame = supportsFrameCandidates(Number(context.chainId));
+  if (request.calls.length > DAPP_REQUEST_LIMITS.calls)
+    throw new EthereumRpcErrorHandler(
+      frame ? 5740 : errorCodes.rpc.invalidParams,
+      `Expected at most ${DAPP_REQUEST_LIMITS.calls} calls`
+    );
+  const frameV2 = frame && request.version === '2.0.0';
+  if (frameV2) {
+    if (typeof request.atomicRequired !== 'boolean')
+      return invalid('Expected an atomicRequired boolean');
+    if (
+      typeof request.chainId !== 'string' ||
+      !/^0x[1-9a-fA-F][0-9a-fA-F]*$/.test(request.chainId)
+    )
+      return invalid('Expected a hexadecimal chainId without leading zeroes');
+    if (request.from !== undefined && !request.from.startsWith('0x'))
+      return invalid('Invalid Frame sender');
+  }
   const capabilities = readCapabilities(request.capabilities);
   const calls = request.calls.map((call: unknown): DappCall => {
     if (!call || typeof call !== 'object' || Array.isArray(call))
@@ -129,6 +151,16 @@ export function normalizeDappCallsRequest(input: unknown): DappCallsRequest {
     )
       return invalid('Unsupported call field');
     const fields = call as Record<string, unknown>;
+    if (frameV2) {
+      for (const key of ['to', 'data', 'value']) {
+        const value = fields[key];
+        if (
+          value !== undefined &&
+          (typeof value !== 'string' || !value.startsWith('0x'))
+        )
+          return invalid('Expected a hexadecimal call ' + key);
+      }
+    }
     const normalized = normalizeDappTransaction({
       to: fields.to,
       value: fields.value,

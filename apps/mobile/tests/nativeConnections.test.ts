@@ -166,7 +166,7 @@ function fixture(
   let activationWait: Promise<void> = Promise.resolve();
   let siteBlocked = false;
   let siteWait: Promise<void> = Promise.resolve();
-  let blacklistedAddress = false;
+  let blacklistedAddress: boolean | string = false;
   let selectedAccountId = options.utxo ? utxoAccountId : firstAccountId;
   const responses: unknown[] = [],
     emissions: unknown[] = [],
@@ -713,11 +713,11 @@ function fixture(
       await siteWait;
       return { isBlacklisted: siteBlocked };
     }),
-    checkAddress: async () => ({
-      isBlacklisted: blacklistedAddress,
-      severity: blacklistedAddress ? 'high' : 'low',
-      reason: blacklistedAddress ? 'Known malicious contract' : undefined,
-    }),
+    checkAddress: async address => {
+      const blocked = blacklistedAddress === true || blacklistedAddress === address;
+      return { isBlacklisted: blocked, severity: blocked ? 'high' : 'low',
+        reason: blocked ? 'Known malicious contract' : undefined };
+    },
     projectId: 'public-fixture-id',
     metadata: {
       name: 'Pali',
@@ -913,8 +913,8 @@ function fixture(
     blockSite() {
       siteBlocked = true;
     },
-    blockAddress() {
-      blacklistedAddress = true;
+    blockAddress(address?: string) {
+      blacklistedAddress = address ?? true;
     },
     setSiteWait(value: Promise<void>) {
       siteWait = value;
@@ -2014,9 +2014,8 @@ async function connectedFixture(
   return f;
 }
 
-for (const review of ['list', 'details'] as const) test(`a failed disconnect from the ${review} has one notice and a successful retry clears it`, async () => {
-  const f = await connectedFixture();
-  const host = screenFixture(new URL('../src/screens/NativeConnections.tsx', import.meta.url), 'NativeConnections', {
+function connectionScreen(component: 'NativeConnections' | 'NativeCallsStatus') {
+  return screenFixture(new URL('../src/screens/NativeConnections.tsx', import.meta.url), component, {
     '../connections/pairingLinks': { extractPairingUri },
     'react-native': { ActivityIndicator: 'ActivityIndicator', View: 'View', Switch: 'Switch', StyleSheet: { create: (value: unknown) => value },
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
@@ -2027,6 +2026,11 @@ for (const review of ['list', 'details'] as const) test(`a failed disconnect fro
     './DappSiteStatus': { DappSiteStatus: 'DappSiteStatus' },
     './ConnectionQrScanner': { ConnectionQrScanner: 'Scanner' },
   });
+}
+
+for (const review of ['list', 'details'] as const) test(`a failed disconnect from the ${review} has one notice and a successful retry clears it`, async () => {
+  const f = await connectedFixture();
+  const host = connectionScreen('NativeConnections');
   const render = () => screenElements(host.render({ controller: f.view, onBack() {} }));
   const notices = () => render().filter(element => element.type === 'Notice' && element.props.title === 'Connection unavailable');
   const disconnect = () => {
@@ -5677,3 +5681,183 @@ test('declining optional receiver keeps the original account and methods scoped 
     assert.equal(f.view.getSnapshot().sessions[0]?.receiver, undefined);
   } finally { await f.controller.dispose(); }
 });
+
+for (const registered of ['syscoin-nevm', 'syscoin-nevm-testnet', 'zksys']) {
+  test(registered + ' admits atomic calls only through a verified Frame namespace and scopes their status', async () => {
+    const { frameSiteController } = await import('./fixtures/frameSiteController.ts');
+    const sender = '0x' + '63'.repeat(20);
+    const hash = '0x' + '72'.repeat(32);
+    const id = '0x' + '39'.repeat(32);
+    const chainId = '0x' + Number(getNativeNetwork(registered).chainId).toString(16);
+    const spender = '0x' + '48'.repeat(20);
+    const approve = '0x095ea7b3' + spender.slice(2).padStart(64, '0') + '2'.padStart(64, '0');
+    const batch = {
+      version: '2.0.0', chainId, from: sender, atomicRequired: true,
+      calls: [{ to: frameTarget, value: '0x2' }, { to: '0x' + '47'.repeat(20), data: approve }],
+    };
+    const status = { version: '2.0.0', id, chainId, atomic: true, status: 100 } as const;
+    let signed = 0, probes = 0;
+    let eligible = true, reverted = false;
+    let requested: typeof batch & { id?: string } = batch;
+    const nevmFrame: NonNullable<NativeConnectionHost['nevmFrame']> = {
+      supportsMessages: true,
+      available: origin => origin === ORIGIN,
+      async batchEligible(input) {
+        probes++;
+        assert.equal(input.sender, sender);
+        assert.equal(input.networkId, registered);
+        assert.equal(input.origin, ORIGIN);
+        assert.equal(input.accountId, 'hd:60:0');
+        input.check();
+        return eligible;
+      },
+      async readBatchStatus(input) {
+        input.check();
+        assert.equal(input.sender, sender);
+        assert.equal(input.networkId, registered);
+        assert.equal(input.origin, ORIGIN);
+        assert.equal(input.accountId, 'hd:60:0');
+        if (input.id !== id) return;
+        return reverted ? { ...status, status: 500, receipts: [{
+          status: '0x0', transactionHash: hash, blockHash: '0x' + '15'.repeat(32),
+          blockNumber: '0x5', gasUsed: '0x5021', logs: [],
+        }] } : status;
+      },
+      async prepare({ request, approval, authentication, checkDocument, onBroadcast }) {
+        privateAuthentication.assertNativePrivateAuthentication(authentication);
+        approval.assertCurrent();
+        await checkDocument();
+        if (request.method !== 'eth_requestAccounts') {
+          assert.equal(request.method, 'wallet_sendCalls');
+          assert.equal(request.sender, sender);
+          assert.deepEqual(request.params, [requested]);
+          if (Object.hasOwn(requested, 'id')) throw Object.assign(Error('Duplicate'), { code: 5720 });
+        }
+        return {
+          view: { title: 'Review', description: 'Frame', rows: [{ label: 'Sender', value: sender }], button: 'Confirm' },
+          close() {},
+          async confirm() {
+            await checkDocument();
+            approval.assertCurrent();
+            if (request.method === 'eth_requestAccounts') return sender;
+            signed++;
+            onBroadcast(hash);
+            return id;
+          },
+        };
+      },
+    };
+    const f = fixture({ Controller: await frameSiteController(), registered, nevmFrame, capabilities: true, batch: true });
+    try {
+      await settle();
+      await f.view.pair('wc:fixture');
+      f.event({ type: 'proposal', proposal: { ...f.proposal, verification: verifiedBridge } });
+      const choose = () => f.view.approve(3, 'hd:60:0', registered, f.view.getSnapshot().revision);
+      await choose();
+      await choose();
+      assert(f.session.namespaces.eip155!.methods.includes('wallet_sendCalls'));
+      await messageRequest(f, 'wallet_getCapabilities', [sender, [chainId]], 50, verifiedBridge);
+      assert.deepEqual(f.responses.at(-1), { id: 50, result: { result: { [chainId]: {
+        paliFrame: { type: '0x6', supported: true }, atomic: { status: 'supported' },
+      } } } });
+      assert.equal(probes, 1);
+      await messageRequest(f, 'wallet_getCapabilities', [sender, ['0x1']], 65, verifiedBridge);
+      assert.deepEqual(f.responses.at(-1), { id: 65, result: { result: {} } });
+      await messageRequest(f, 'wallet_getCapabilities', [ADDRESS], 66, verifiedBridge);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 4100);
+      assert.equal(probes, 1);
+      eligible = false;
+      await messageRequest(f, 'wallet_getCapabilities', [sender], 67, verifiedBridge);
+      assert.equal((f.responses.at(-1) as any).result.result[chainId].atomic, undefined);
+      assert.equal(probes, 2);
+      eligible = true;
+      assert.equal(await messageRequest(f, 'wallet_sendCalls', [batch], 51, UNKNOWN), null);
+      assert.equal(await messageRequest(f, 'wallet_sendCalls', [{ ...batch, from: ADDRESS }], 52, verifiedBridge), null);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 4100);
+      assert.equal(await messageRequest(f, 'wallet_sendCalls', [{ ...batch, chainId: '0x1' }], 53, verifiedBridge), null);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5710);
+      assert.equal(await messageRequest(f, 'wallet_sendCalls',
+        [{ ...batch, calls: Array(9).fill(batch.calls[0]) }], 68, verifiedBridge), null);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5740);
+      assert.equal(await messageRequest(f, 'wallet_sendCalls', [{ ...batch, calls: [...batch.calls, { to: sender }] }], 54, verifiedBridge), null);
+      assert.equal(await messageRequest(f, 'wallet_sendCalls',
+        [{ ...batch, capabilities: { unknown: {} } }], 61, verifiedBridge), null);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5700);
+      const review = async (wireId: number) => {
+        const first = await messageRequest(f, 'wallet_sendCalls', [requested], wireId, verifiedBridge);
+        assert(first?.kind === 'nevm-frame' && !first.frame);
+        assert.equal(first.method, 'wallet_sendCalls');
+        await f.view.approveRequest(first.id, first.revision, false);
+        const preview = f.view.getSnapshot().signingReview;
+        assert(preview?.kind === 'nevm-frame' && preview.frame);
+        return preview;
+      };
+      const declined = await review(55);
+      await f.view.rejectRequest(declined.id);
+      const changed = await review(69);
+      eligible = false;
+      await f.view.approveRequest(changed.id, changed.revision, false);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5760);
+      eligible = true;
+      const approved = await review(56);
+      assert.equal(signed, 0);
+      await f.view.approveRequest(approved.id, approved.revision, false);
+      assert.equal(signed, 1);
+      assert.deepEqual(f.responses.at(-1), { id: 56, result: { result: { id } } });
+      await messageRequest(f, 'wallet_getCallsStatus', [id], 57, verifiedBridge);
+      assert.deepEqual(f.responses.at(-1), { id: 57, result: { result: status } });
+      await messageRequest(f, 'wallet_getCallsStatus', [hash], 58, verifiedBridge);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5730);
+      await messageRequest(f, 'wallet_showCallsStatus', [hash], 70, verifiedBridge);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5730);
+      assert.equal(f.view.getSnapshot().callsStatus, null);
+      // A later policy change must not hide the receipt of a prior operation.
+      eligible = false;
+      const beforeShow = f.responses.length;
+      await messageRequest(f, 'wallet_showCallsStatus', [id], 59, verifiedBridge);
+      const shown = f.view.getSnapshot().callsStatus;
+      assert(shown);
+      assert.equal(shown.frameSender, sender);
+      assert.deepEqual(shown.status, status);
+      assert.equal(f.responses.length, beforeShow);
+      const screen = connectionScreen('NativeCallsStatus');
+      try {
+        const render = () => screenElements(screen.render({ view: f.view.getSnapshot().callsStatus, controller: f.view }));
+        const visible = () => render().filter(e => e.type === 'Text').flatMap(e => e.children);
+        const pending = visible();
+        for (const field of [ORIGIN, sender, id, 'Pending']) assert(pending.includes(field), field);
+        await settle();
+        assert.deepEqual(f.responses.at(-1), { id: 59, result: { result: null } });
+        reverted = true;
+        render().find(e => e.type === 'Button' && e.props.title === 'Refresh')!.props.onPress();
+        await settle();
+        const failed = visible();
+        for (const field of [hash, 'Application calls reverted', 'Your Frame signing key rotated. Network fees still apply.'])
+          assert(failed.includes(field), field);
+        assert(!failed.includes('Transaction reverted'));
+        assert.equal(f.responses.length, beforeShow + 1);
+        render().find(e => e.type === 'Button' && e.props.title === 'Close')!.props.onPress();
+        assert.equal(f.view.getSnapshot().callsStatus, null);
+      } finally { screen.close(); }
+      eligible = true;
+      await messageRequest(f, 'wallet_getCallsStatus', ['invalid'], 62, verifiedBridge);
+      assert.equal((f.responses.at(-1) as any).result.error.code, -32602);
+      requested = { ...batch, id };
+      const duplicate = await messageRequest(f, 'wallet_sendCalls', [requested], 63, verifiedBridge);
+      assert(duplicate?.kind === 'nevm-frame');
+      await f.view.approveRequest(duplicate.id, duplicate.revision, false);
+      assert.equal((f.responses.at(-1) as any).result.error.code, 5720);
+      requested = { ...batch, version: '1.0' };
+      const legacyVersion = await review(64);
+      await f.view.approveRequest(legacyVersion.id, legacyVersion.revision, false);
+      assert.deepEqual(f.responses.at(-1), { id: 64, result: { result: id } });
+      requested = batch;
+      const blocked = await review(60);
+      f.blockAddress(spender);
+      await f.view.approveRequest(blocked.id, blocked.revision, false);
+      assert.equal(f.view.getSnapshot().signingReview?.advisories[0]?.address, spender);
+      assert.equal(signed, 2);
+      assert.equal(f.signatures.length + f.preparedTransactions.length, 0);
+    } finally { await f.controller.dispose(); }
+  });
+}

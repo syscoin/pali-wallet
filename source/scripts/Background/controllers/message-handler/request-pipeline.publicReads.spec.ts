@@ -477,6 +477,7 @@ it.each([
         [
           {
             version: '2.0.0',
+            atomicRequired: true,
             from: ACCOUNT,
             chainId: '0x' + chainId.toString(16),
             calls: [{ to: '0x' + '22'.repeat(20), value: '0x1' }, freeze],
