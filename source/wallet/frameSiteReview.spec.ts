@@ -282,3 +282,108 @@ it('keeps transfer recipients and authority changes distinct in the same batch',
     '2. All assets': 'Allow',
   });
 });
+
+const safe721 = 'safeTransferFrom(address,address,uint256)';
+const safe721Data = 'safeTransferFrom(address,address,uint256,bytes)';
+const safe1155 = 'safeTransferFrom(address,address,uint256,uint256,bytes)';
+const multi1155 =
+  'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)';
+const nft = new Interface(
+  [
+    safe721,
+    safe721Data,
+    safe1155,
+    multi1155,
+    'transferFrom(address,address,uint256)',
+  ].map((method) => 'function ' + method)
+);
+
+it.each([
+  {
+    method: safe721,
+    args: [MaxUint256],
+    standard: 'ERC-721',
+    fields: { 'Token ID': String(MaxUint256), Amount: '1' },
+  },
+  {
+    method: safe721Data,
+    args: [0, '0xcafe'],
+    standard: 'ERC-721',
+    fields: { 'Token ID': '0', Amount: '1', 'Receiver data': '2 bytes' },
+  },
+  {
+    method: safe1155,
+    args: [17, MaxUint256, '0x'],
+    standard: 'ERC-1155',
+    fields: {
+      'Token ID': '17',
+      Amount: String(MaxUint256),
+      'Receiver data': '0 bytes',
+    },
+  },
+  {
+    method: multi1155,
+    args: [[18, 18], [9, 3], '0xcafe'],
+    standard: 'ERC-1155',
+    fields: {
+      'Token ID 1': '18',
+      'Amount 1': '9',
+      'Token ID 2': '18',
+      'Amount 2': '3',
+    },
+  },
+])(
+  'shows $method in both single and atomic reviews',
+  ({ method, args, standard, fields }) => {
+    const data = nft.encodeFunctionData(method, [router, other, ...args]);
+    const action = call(token, data);
+    const single = frameSiteReview(origin, summary(action));
+    const batch = review([call(permit, '0x'), action]);
+    const expected = {
+      'Token contract': token,
+      'Requested method': method,
+      'Contract type': expect.stringContaining('Unverified ' + standard),
+      'Token sender': router,
+      Recipient: other,
+      'Call data': data,
+      ...fields,
+    };
+    for (const [label, value] of Object.entries(expected)) {
+      expect(single.rows).toContainEqual({ label, value });
+      expect(batch.fields['2. ' + label]).toEqual(value);
+    }
+    expect(single.rows).toContainEqual({ label: 'From', value: account });
+  }
+);
+
+it('warns without showing a partial NFT list or guessing the transfer standard', () => {
+  const many = Array.from({ length: 17 }, (_, index) => index);
+  const multi = (ids: number[], amounts: number[]) =>
+    nft.encodeFunctionData(multi1155, [account, other, ids, amounts, '0x']);
+  const limit = many.slice(0, 16);
+  const full = review([call(token, multi(limit, limit))]);
+  expect(full.fields['1. Token ID 16']).toBe('15');
+  const extra =
+    nft.encodeFunctionData(safe721Data, [account, other, 5, '0x']) + '00';
+  for (const data of [
+    extra,
+    multi([1, 2], [3]),
+    multi([], []),
+    multi(many, many),
+    multi([1], [2]).slice(0, 10),
+    nft.encodeFunctionData('transferFrom', [account, other, 1]),
+  ]) {
+    const single = frameSiteReview(origin, summary(call(token, data)));
+    expect(single.rows).toContainEqual({ label: 'Call data', value: data });
+    expect(single.rows).toContainEqual({
+      label: 'Contract call',
+      value: expect.stringMatching(/before approving/),
+    });
+    const { fields } = review([call(token, data)]);
+    expect(fields['1. Call data']).toBe(data);
+    expect(fields['1. Contract call']).toMatch(/before approving/);
+    expect(fields['1. Token ID 1']).toBeUndefined();
+    expect(fields['1. Token ID']).toBeUndefined();
+    expect(fields['1. Recipient']).toBeUndefined();
+  }
+});

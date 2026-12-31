@@ -29,6 +29,12 @@ it.each([
   ['ERR_PALI_NATIVE_JOB_TIMEOUT', 'job-timeout'],
   ['ERR_PALI_NATIVE_SDK_JOB_TIMEOUT', 'sdk-job-timeout'],
   ['ERR_PALI_NATIVE_DISPOSAL_TIMEOUT', 'disposal-timeout'],
+  ['ERR_PALI_NATIVE_PROCESS_TERMINATED', 'process-terminated'],
+  ['ERR_PALI_NATIVE_FOREGROUND_LOST', 'foreground-lost'],
+  ['ERR_PALI_NATIVE_INVOCATION_FAILED', 'invocation-failed'],
+  ['ERR_PALI_NATIVE_NAVIGATION_FAILED', 'navigation-failed'],
+  ['ERR_PALI_NATIVE_DOCUMENT_TIMEOUT', 'document-timeout'],
+  ['ERR_PALI_NATIVE_DRAIN_TIMEOUT', 'drain-timeout'],
 ])(
   'maps the exact native bridge sentinel %s without its private error',
   (code, expected) => {
@@ -53,6 +59,10 @@ it('refuses unknown, inherited, accessor and throwing-proxy fields without readi
     false,
     'job-timeout',
     { nativeExecutionCode: 'private input', code: 'private input' },
+    { code: 'ERR_PALI_NATIVE_WORKER_ERROR' },
+    { code: 'ERR_PALI_NATIVE_DRAIN_TIMEOUT ' },
+    { code: 'constructor' },
+    { code: { toString: getter } },
     Object.create({
       nativeExecutionCode: 'job-timeout',
       code: 'ERR_PALI_NATIVE_JOB_TIMEOUT',

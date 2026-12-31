@@ -4,6 +4,7 @@ import {
   MaxUint256,
   ZeroAddress,
   ZeroHash,
+  dataLength,
   dataSlice,
   formatEther,
   getAddress,
@@ -16,6 +17,7 @@ import {
   APPROVAL_METHOD_SIGNATURES,
   summarizeApproval,
 } from '../shared/approval.ts';
+import { decodeAssetTransfer } from '../shared/assetTransfer.ts';
 
 import { permit2Review, swapReview } from './frameSpendingReview.ts';
 import {
@@ -224,6 +226,51 @@ function deposit({ data, value }: Action, chainId: 57 | 5700) {
   }
 }
 
+function safeTransferReview({ target, data }: Action) {
+  const transfer = decodeAssetTransfer(data, target);
+  // transferFrom has the same selector for ERC-20 and ERC-721. Keep that
+  // ambiguous call on the raw review unless the standard can be verified.
+  if (
+    !transfer?.from ||
+    (transfer.method !== 'safeTransferFrom' &&
+      transfer.method !== 'safeBatchTransferFrom')
+  )
+    return;
+  const { method, decoded, items, standard } = transfer;
+  // Never summarize a prefix of a longer transfer as the entire request.
+  if (items.length > 16)
+    return [
+      row(
+        'Contract call',
+        'More than 16 token IDs requested. Check the full call data before approving.'
+      ),
+    ];
+  const rows = [
+    row('Requested method', method + '(' + decoded.types.join(',') + ')'),
+    row(
+      'Contract type',
+      'Unverified ' +
+        standard +
+        ' interface. Check the token contract and recipient.'
+    ),
+    row('Token contract', transfer.contract),
+    row('Token sender', transfer.from),
+    row('Recipient', transfer.recipient),
+  ];
+  for (const [index, item] of items.entries()) {
+    const suffix = method === 'safeBatchTransferFrom' ? ' ' + (index + 1) : '';
+    rows.push(
+      row('Token ID' + suffix, item.tokenId!),
+      row('Amount' + suffix, item.units)
+    );
+  }
+  if (decoded.types[decoded.types.length - 1] === 'bytes') {
+    const size = dataLength(decoded.inputs[decoded.inputs.length - 1]);
+    rows.push(row('Receiver data', size === 1 ? '1 byte' : size + ' bytes'));
+  }
+  return rows;
+}
+
 function describe(
   action: Action,
   chainId: number,
@@ -289,6 +336,8 @@ function describe(
       ),
     ];
   }
+  const transfer = safeTransferReview(action);
+  if (transfer) return transfer;
   const permission = permit2Review(data);
   if (permission) return permission;
   const approval = summarizeApproval(data, target);
