@@ -467,6 +467,11 @@ test('each signer gets a current state check, distinct keys and sufficient rollo
 const { sender } = prepareNativeAccountDeployment(pins, base.userSalt, base.initialOwner, 5757n);
 const tankCode = readFileSync(new URL('./eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
 
+test('5757 matches the reviewed Frame bootstrap CREATE2 address', () => {
+  // Keep this independent of the imported deployment pins so a profile change requires review.
+  assert.equal(sender, '0x264F5d630B6815bfa30B627f7Fd5A05E790CaE6D');
+});
+
 function rpcFixture() {
   const module = fixture({ epoch: 1n, now: 500n }, { ...config, account: sender });
   const { recovery } = module.pair;

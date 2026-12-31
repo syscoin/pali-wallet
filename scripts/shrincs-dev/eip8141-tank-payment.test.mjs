@@ -180,12 +180,12 @@ test('5757 defaults reproduce both signed payments at 1000 native per gas', asyn
       verify: (digest, proof) => key.verifyProof(getBytes(digest), getBytes(proof)),
     });
     // The Guardian implementation pin fixes the CREATE2 sender for both payments.
-    assert.equal(decodeFrameTransaction(signed.raw).sender, '0x7213ad899fb0d986b007ce4801bcd3867da7b976');
+    assert.equal(decodeFrameTransaction(signed.raw).sender, '0xdaeaa49da382debb033c8ef422cae37b5e0e6a4d');
     assert.equal(signed.id, id);
     return prepared.review.nextOwner;
   };
   const commitment = await sign(signer, 1455705n,
-    '0x166db43498f6f3d2717eaa0b0d42ddd54ab48ef620cbad02d5a6a72c3d8cf9d8');
+    '0x8f8c5a8154a9346d4b855faf6e9cbabbc4e146f5ecb5461c3e1128d907bd2f7e');
   Object.assign(state, { deployed: true, code: proxy, nonce: '0x2', rotation: 1n, commitment });
   const next = await createFixtureSigner(wasm, Buffer.alloc(48, 196), false, 'zksys');
   review.owner = review.nextOwner;
@@ -196,7 +196,7 @@ test('5757 defaults reproduce both signed payments at 1000 native per gas', asyn
   await assert.rejects(client.prepare(review), /fee cap does not fit/);
   review.fees.maxFee = reviewedFeeCap;
   await sign(successor, 959624n,
-    '0xbb38a1973ae3660f2b1cf7d9a3c28af2371ebad5d978d55a88ac21dada486ca7');
+    '0x4109afa7852da955d80417fce89e253b9a42a2086367b9e4802dacc9a8f9fac7');
 });
 
 test('5757 rejects explicit proof gas below the selected signature cost', async () => {
