@@ -112,9 +112,16 @@ export async function runSentryJob<T extends SentryCryptoResult>(
     eraseNativeSentryInput(job);
     const json = await Promise.race([pending, cancellation]);
     check();
-    const message = readNativeSentryMessage(json, id, job);
+    let message: ReturnType<typeof readNativeSentryMessage>;
+    try {
+      message = readNativeSentryMessage(json, id, job);
+    } catch {
+      throw nativeExecutionError('SENTRY_EXECUTION_FAILED', { nativeExecutionCode: 'invalid-reply' });
+    }
     if (message.type !== 'success')
-      throw new Error('SENTRY_EXECUTION_FAILED');
+      throw nativeExecutionError('SENTRY_EXECUTION_FAILED', {
+        nativeExecutionCode: message.type === 'error' ? 'worker-error' : 'invalid-reply',
+      });
     result = message.result as T;
   } catch (error) {
     if (revoked) throw recordNativeExecutionTiming(revocationError, nativeStartedAt, sdkStartedAt);
