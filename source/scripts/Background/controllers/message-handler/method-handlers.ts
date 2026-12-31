@@ -866,12 +866,13 @@ export class SysMethodHandler implements IMethodHandler {
               ethErrors.rpc.invalidParams('Supply one typed Sentry operation')
             );
           const assertGrant = dapp.captureApproval(host);
+          // Preparing the first request initializes wallet.sentryController.
+          // Track the wallet by reference so that lazy state cannot retire it.
           const readIdentity = () => {
             const current = store.getState();
             return JSON.stringify({
               root: current.vault.accounts?.HDAccount?.[0]?.xpub,
               session: wallet.getWalletSessionGeneration(),
-              wallet,
               account: current.vault.activeAccount,
               network: current.vault.activeNetwork,
               slip44: current.vaultGlobal.activeSlip44,
@@ -882,7 +883,11 @@ export class SysMethodHandler implements IMethodHandler {
             method,
             () => {
               assertGrant();
-              if (readIdentity() !== identity) throw requestCancelledError();
+              if (
+                getController().wallet !== wallet ||
+                readIdentity() !== identity
+              )
+                throw requestCancelledError();
             },
             context.originalRequest.signal
           );
