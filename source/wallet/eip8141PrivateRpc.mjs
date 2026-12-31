@@ -338,7 +338,7 @@ function pairFrameRpc(
         throw new Error('Native frame block changed during account reads');
       return state;
     }
-    return { header, hash, canonical };
+    return { header, hash, height, canonical };
   }
 
   async function readAccount(
@@ -352,7 +352,7 @@ function pairFrameRpc(
     receiptHeight = undefined
   ) {
     const sender = getAddress(senderAddress);
-    const { header, hash, canonical } = await accountBlock(blockHash, receiptHeight);
+    const { header, hash, height, canonical } = await accountBlock(blockHash, receiptHeight);
     const at = { blockHash: hash, requireCanonical: true };
     const [marker, factoryCode, implCode, code, count, balance] =
       await Promise.all([
@@ -413,6 +413,7 @@ function pairFrameRpc(
     const snapshot = {
       paidAsset,
       blockHash: hash,
+      height,
       deployed,
       nonce,
       ...(guardian && { guardian, timestamp }),

@@ -448,6 +448,7 @@ export type FrameSiteSummary = {
   nonce: bigint;
   rotation: bigint;
   sender: string;
+  signatureBytes?: number;
   signingHash: string;
   tip: bigint;
 };
@@ -513,6 +514,9 @@ export function frameSiteReview(
       ...details,
       ...(prior && !prior.signature
         ? [row('Earlier maximum fee', fee(prior.maxFee))]
+        : []),
+      ...(batch && review.signatureBytes === 548
+        ? [row('SHRINCS signature', 'Compact · 548 bytes')]
         : []),
       row('Maximum fee', fee(maxFee)),
       ...(chainId === 5757

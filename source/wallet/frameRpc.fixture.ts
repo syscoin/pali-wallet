@@ -80,6 +80,8 @@ function fixture(chainId: 57 | 5700 | 5757) {
       timestamp: '0x5',
       baseFeePerGas: '0x1',
     },
+    finalizedHeight: '',
+    resolvedHeight: '',
     deployed: false,
     rotation: 0,
     commitment: ZeroHash,
@@ -106,8 +108,15 @@ function fixture(chainId: 57 | 5700 | 5757) {
           frameFeeAsset: { kind: 'nativeSys' },
         };
       case 'eth_getBlockByNumber':
+        if (
+          state.finalizedHeight &&
+          (params[0] === 'finalized' || params[0] === state.finalizedHeight)
+        )
+          return { ...block, number: state.finalizedHeight };
         return params[0] === '0x0' ? { number: '0x0', hash: genesis } : block;
       case 'eth_getBlockByHash':
+        if (state.resolvedHeight)
+          return { ...block, number: state.resolvedHeight };
         return block;
       case 'eth_getStorageAt':
         return deploymentMarker;

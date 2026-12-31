@@ -5616,8 +5616,12 @@ export function createKeyringRuntimeFactory(
                           transaction: payment ? {
                             method: request.method, params: request.params, sender: request.sender, onBroadcast,
                             journal: { ...store, crypto: walletCrypto },
-                            slotsFor: request.method === 'eth_sendTransaction' && nevmFrameNetwork(network, origin)
+                            slotsFor: (request.method === 'wallet_sendCalls' && Number(network.chainId) !== 5757) ||
+                              (request.method === 'eth_sendTransaction' && nevmFrameNetwork(network, origin))
                               ? frameOwnerSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check)
+                              : undefined,
+                            guardianSlots: request.method === 'wallet_sendCalls' && Number(network.chainId) === 5757
+                              ? guardianHdSlots(dependencies.guardianSlotStore, verifiedIdentity?.pairFingerprint, phrase, check)(selected.index)
                               : undefined,
                           } : undefined,
                         });

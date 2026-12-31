@@ -4,7 +4,10 @@ import { canUseNevmWallet } from '../../../shared/nevmWalletPort';
 import { getFrameBatchStatus } from '../../../wallet/frameBatchStatus';
 import { openWeb3FrameMessage } from '../../../wallet/frameMessageService';
 import { openFrameSite } from '../../../wallet/frameSiteService';
-import { frameOwnerSlots } from '../../../wallet/guardianOrigin';
+import {
+  frameOwnerSlots,
+  guardianHdSlots,
+} from '../../../wallet/guardianOrigin';
 import { isLegacyEvmWalletKey } from '../../../wallet/legacyEvmWalletKey';
 import {
   openNevmWalletReview,
@@ -23,20 +26,27 @@ export { frameBatchEligible } from '../../../wallet/frameBatchEligibility';
 async function ownerSlots(
   host: GuardianWallet,
   phrase: string,
-  current: () => void
+  current: () => void,
+  guardianIndex?: number
 ) {
   const vault = await host.localVaultId?.(current);
   current();
   if (!vault) return;
   try {
     const factory = globalThis.indexedDB;
-    if (factory)
-      return frameOwnerSlots(
-        extensionUtxoCompactSuccessorStore(factory),
-        vault,
-        phrase,
-        current
-      );
+    if (factory) {
+      const storage = extensionUtxoCompactSuccessorStore(factory);
+      return guardianIndex === undefined
+        ? { slotsFor: frameOwnerSlots(storage, vault, phrase, current) }
+        : {
+            guardianSlots: guardianHdSlots(
+              storage,
+              vault,
+              phrase,
+              current
+            )(guardianIndex),
+          };
+    }
   } catch {
     // A browser storage policy can deny even reading the IndexedDB getter.
     current();
@@ -71,19 +81,24 @@ export async function prepareSite(
   options: Omit<Parameters<typeof openFrameSite>[0], 'run' | 'transaction'>,
   transaction?: Omit<
     NonNullable<Parameters<typeof openFrameSite>[0]['transaction']>,
-    'journal' | 'slotsFor'
+    'journal' | 'slotsFor' | 'guardianSlots'
   >
 ) {
-  const slotsFor =
+  const slots =
     transaction &&
-    transaction.method !== 'wallet_sendCalls' &&
-    nevmFrameNetwork(options.network, options.origin)
-      ? await ownerSlots(access, options.phrase, options.current)
+    (transaction.method === 'wallet_sendCalls' ||
+      nevmFrameNetwork(options.network, options.origin))
+      ? await ownerSlots(
+          access,
+          options.phrase,
+          options.current,
+          Number(options.network.chainId) === 5757 ? options.index : undefined
+        )
       : undefined;
   return openFrameSite({
     ...options,
     run: runShrincsPaymentJob,
-    transaction: transaction && { ...transaction, journal, slotsFor },
+    transaction: transaction && { ...transaction, journal, ...slots },
   });
 }
 
@@ -167,7 +182,7 @@ export async function openWalletPayment(
   let attempted: string | undefined;
   const review = await openNevmWalletReview({
     ...owner,
-    slotsFor: await ownerSlots(host, owner.phrase, current),
+    ...(await ownerSlots(host, owner.phrase, current)),
     onBroadcast(id) {
       attempted = id;
     },

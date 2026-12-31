@@ -384,8 +384,9 @@ function prepare(options, chainId, preview) {
   const ownerSuccessor = approvalOnly
     ? currentOwner
     : entries[0].next.commitment;
-  if (batch && entries[0].size !== 5777)
-    throw new Error('Frame batches require stateless signing');
+  if (batch && entries[0].size !== 5777 &&
+      !(entries[0].size === 548 && deployed && rotation > 0n))
+    throw new Error('Unsupported Frame batch proof');
   const approvalSuccessor =
     dual || approvalOnly
       ? entries.at(-1).next.commitment

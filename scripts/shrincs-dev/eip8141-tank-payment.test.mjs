@@ -144,7 +144,7 @@ test('5757 batches total native and token spends, sign once and verify partial f
   state.balance = '0x2';
   await assert.rejects(
     client.prepare({ ...input, signatureBytes: 548 }),
-    /stateless/
+    /Unsupported Frame batch proof/
   );
   await assert.rejects(
     client.prepare({

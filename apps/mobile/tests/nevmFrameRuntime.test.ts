@@ -73,9 +73,9 @@ const view = new Map([
 ] as const);
 const selectors = new Map([...view].map(([name, value]) => [id(name).slice(0, 10), toBeHex(value, 32)]));
 
-for (const [selectedNetwork, chain] of [
+for (const fresh of [false, true]) for (const [selectedNetwork, chain] of [
   ['syscoin-nevm', 57], ['syscoin-nevm-testnet', 5700], ['zksys', 5757],
-] as const) test(selectedNetwork + ' mobile HD review signs one atomic batch, checks receipts and retires previews on lock', async t => {
+] as const) test(selectedNetwork + (fresh ? ' fresh' : ' restored') + ' mobile HD reviews atomic batches, checks receipts and retires previews on lock', async t => {
   const genesis = chain === 5700 ? testGenesis : genesisHash;
   const chainId = toQuantity(chain);
   let outcome: '0x0' | '0x1' | undefined;
@@ -83,6 +83,12 @@ for (const [selectedNetwork, chain] of [
   let sentHash: string | undefined;
   let header = { number: '0x1', hash: blockHash, baseFeePerGas: toQuantity(10n ** 9n) };
   const sent: string[] = [], jobs: string[] = [];
+  const positions = new Map<string, string>();
+  let deployed: { sender: string; commitment: string } | undefined;
+  const ownerValue = (selector: string) => {
+    if (deployed && selector === id('ownerCommitment()').slice(0, 10)) return deployed.commitment;
+    return toBeHex(deployed && selector === id('ownerRotation()').slice(0, 10) ? 1 : 0, 32);
+  };
   function respond({ id, method, params }: { id: number; method: string; params: any[] }) {
     let result;
     if (method === 'eth_chainId') result = chainId;
@@ -90,10 +96,13 @@ for (const [selectedNetwork, chain] of [
       blockNumber: header.number, frameProfile: 'eip8141', type: '0x6', frameFeeAsset: { kind: 'nativeSys' } };
     else if (method === 'eth_getBlockByNumber') result = params[0] === '0x0' ? { number: '0x0', hash: genesis }
       : { ...header, gasLimit: toQuantity(30_000_000), transactions: [sentHash] };
+    else if (method === 'eth_getCode' && params[0].toLowerCase() === deployed?.sender)
+      result = '0x363d3d373d3d3d363d73' + guardianDeployment.implementation.slice(2) + '5af43d82803e903d91602b57fd5bf3';
     else if (method === 'eth_getCode') result = code.get(params[0].toLowerCase()) ?? '0x';
-    else if (method === 'eth_getTransactionCount') result = '0x0';
+    else if (method === 'eth_getTransactionCount') result = deployed ? '0x2' : '0x0';
     else if (method === 'eth_getBalance') result = toQuantity(10n ** 21n);
     else if (method === 'eth_getStorageAt') result = toBeHex(BigInt(params[0] === vault ? vaultImpl : relayImpl), 32);
+    else if (method === 'eth_call' && params[0].to.toLowerCase() === deployed?.sender) result = ownerValue(params[0].data);
     else if (method === 'eth_call') result = selectors.get(params[0].data);
     else if (method === 'eth_getRawTransactionByHash') {
       assert.equal(params[0], sentHash);
@@ -120,6 +129,14 @@ for (const [selectedNetwork, chain] of [
   const storage = new Map<string, string>();
   let locked = false;
   const factory = createKeyringRuntimeFactory({
+    guardianSlotStore: {
+      async update(key, change) {
+        const next = change(positions.get(key));
+        if (next === undefined) return false;
+        positions.set(key, next);
+        return true;
+      },
+    },
     nevmHistory: {
       async read(key) { return storage.get(key) ?? null; },
       async write(key, value) { storage.set(key, value); },
@@ -141,7 +158,7 @@ for (const [selectedNetwork, chain] of [
           if (call.method === 'eth_chainId') result = toQuantity(5757);
           else if (call.method === 'eth_getBlockByNumber' && call.params[0] === '0x0') result = { number: '0x0', hash: zksysGenesis };
           else if (call.method === 'eth_getBlockByHash' || call.method === 'eth_getBlockByNumber') result = { ...header, timestamp: '0x5', gasLimit: toQuantity(30_000_000), transactions: [sentHash] };
-          else if (call.method === 'eth_call') result = toBeHex(0, 32);
+          else if (call.method === 'eth_call') result = ownerValue(call.params[0].data);
           else if (call.method === 'eth_getStorageAt') result = '0xf720218fa28ba623de48c9dcd9154cc40bbd14e2ece3b88479e0ea898b23f720';
           else if (call.method === 'eth_getCode' && call.params[0].toLowerCase() === guardianDeployment.gasTank.address)
             result = readFileSync(new URL('../../../scripts/shrincs-dev/eip8141-tank-runtime.hex', import.meta.url), 'utf8').trim();
@@ -169,7 +186,8 @@ for (const [selectedNetwork, chain] of [
   } });
   try {
     await owner.initialize();
-    await owner.importPhrase(phrase);
+    if (fresh) await owner.create(12);
+    else await owner.importPhrase(phrase);
     await runtime.backup.confirm(await runtime.backup.fingerprint());
     await owner.refreshAuthenticatedMetadata();
     if (owner.getCatalogue()!.active.networkId !== selectedNetwork)
@@ -204,7 +222,7 @@ for (const [selectedNetwork, chain] of [
     assert.equal(sent.length, 0);
     const signatures = () => jobs.filter(job => job === 'signRegtestShrincsPayment').length;
     let stale: Awaited<ReturnType<typeof prepare>> | undefined;
-    if (chain === 57) {
+    if (chain === 57 && !fresh) {
       assert(frame.supportsMessages && frame.available(origin, 'personal_sign'));
       const message = await prepare('personal_sign',[bridgeLogin(origin,account.sender,57),account.sender],account.sender);
       assert.equal(message.view.rows.find(row => row.label === 'Frame account')?.value, account.sender);
@@ -328,6 +346,20 @@ for (const [selectedNetwork, chain] of [
       assert.equal(settled?.receipts?.[0]?.status, status);
     }
     outcome = undefined;
+    if (fresh) {
+      deployed = { sender: account.sender.toLowerCase(), commitment: '0x' + decoded.frames[3]!.data.slice(-64) };
+      const nextId = '0xabcd';
+      const successor = [{ ...batchParams[0], id: nextId }];
+      const next = await prepare('wallet_sendCalls', successor, account.sender);
+      assert(next.view.rows.some(row => row.value === 'Compact · 548 bytes'));
+      assert.equal(await next.confirm(), nextId);
+      const tx = decodeFrameTransaction(sent.at(-1)!);
+      assert.equal((tx.frames[0]!.data.length - 2) / 2, 64 + 48 + 548);
+      assert.equal(jobs.filter(job => job === 'signGuardianFrame').length, 1);
+      outcome = '0x1';
+      assert.equal((await frame.readBatchStatus!({ ...scope, id: nextId }))?.status, 200);
+      outcome = undefined;
+    }
     const staleBatch = await prepare('wallet_sendCalls', [{ ...batchParams[0], id: undefined }], account.sender);
     await owner.lock();
     if (stale) {
@@ -336,7 +368,7 @@ for (const [selectedNetwork, chain] of [
     }
     await assert.rejects(staleBatch.confirm());
     staleBatch.close();
-    assert.equal(sent.length, sentBefore + 1);
+    assert.equal(sent.length, sentBefore + (fresh ? 2 : 1));
     assert.equal(signatures(), prior + 1);
   } finally { await owner.dispose(); }
 });
