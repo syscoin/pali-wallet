@@ -236,13 +236,115 @@ it.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
   }
 );
 
+it.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
+  '%s identifies a padded maximum without changing the request',
+  async (method) => {
+    mockFlagged = false;
+    const value = '  ' + maximum(256) + ' \t';
+    const request = { ...permit, message: { ...permit.message, value } };
+    await prepare(method, request);
+    expect(screen.getByText('transactions.unlimited')).toBeVisible();
+    expect(screen.getByText(maximum(256)).textContent).toBe(maximum(256));
+    fireEvent.click(screen.getByRole('button', { name: 'send.data' }));
+    expect(
+      screen.getAllByText(JSON.stringify(request), {
+        normalizer: (text) => text,
+      })[0]
+    ).toBeVisible();
+    expect(request.message.value).toBe(value);
+  }
+);
+
+const transfer = (primaryType: string) => ({
+  primaryType,
+  domain: permit.domain,
+  types: {
+    EIP712Domain: permit.types.EIP712Domain,
+    [primaryType]: [
+      { name: 'from', type: 'address' },
+      { name: 'to', type: 'address' },
+      { name: 'value', type: 'uint256' },
+      { name: 'validAfter', type: 'uint256' },
+      { name: 'validBefore', type: 'uint256' },
+      { name: 'nonce', type: 'bytes32' },
+    ],
+  },
+  message: {
+    from: ACCOUNT,
+    to: genericAddresses.to,
+    value: maximum(256),
+    validAfter: 0,
+    validBefore: 1900000000,
+    nonce: '0x' + 'bc'.repeat(32),
+  },
+});
+
+it.each(['TransferWithAuthorization', 'ReceiveWithAuthorization'])(
+  '%s requires review of the recipient and transfer amount even on the Data tab',
+  async (primaryType) => {
+    mockFlagged = false;
+    const payload = transfer(primaryType);
+    const view = await prepare('eth_signTypedData_v4', payload);
+    const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+    expect(confirm).toBeDisabled();
+    expect(checkedAddresses()).toEqual([payload.message.to]);
+    expect(screen.getByText('send.transferAuthorizationWarning')).toBeVisible();
+    expect(screen.getByText('transactions.recipient')).toBeVisible();
+    for (const term of [
+      CONTRACT,
+      payload.message.to,
+      payload.message.value,
+      payload.message.nonce,
+    ])
+      expect(screen.getByText(term)).toBeVisible();
+    expect(screen.queryByText('transactions.unlimited')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'send.data' }));
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'send.details' }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'send.reviewTransfer' })
+    );
+    expect(confirm).toBeEnabled();
+    mockQuery = {
+      ...mockQuery,
+      1: { ...payload, message: { ...payload.message, to: spender } },
+    };
+    await act(async () => {
+      view.rerender(<EthSign />);
+    });
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(checkedAddresses()).toEqual([payload.message.to, spender]);
+  }
+);
+
+it('holds a transfer for the recipient warning', async () => {
+  const payload = transfer('TransferWithAuthorization');
+  await prepare('eth_signTypedData_v3', payload);
+  expect(screen.getByRole('alert')).toHaveTextContent(payload.message.to);
+  expect(screen.getByRole('checkbox')).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'buttons.confirm' })
+  ).toBeDisabled();
+});
+
+it('does not infer a token transfer from the name alone', async () => {
+  mockFlagged = false;
+  await prepare(
+    'eth_signTypedData_v4',
+    typedMessage('TransferWithAuthorization', { to: token })
+  );
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByText('send.transferAuthorizationWarning')).toBeNull();
+});
+
 it.each(['PermitSingle', 'PermitBatch'])(
   'shows each %s token and exact amount, and checks the spender',
   async (primaryType) => {
     const batch = primaryType === 'PermitBatch';
     const details = {
       token,
-      amount: maximum(160),
+      amount: batch ? '  0x' + 'f'.repeat(40) + ' ' : maximum(160),
       expiration: 1900000000,
       nonce: 0,
     };
@@ -283,7 +385,7 @@ it.each(['PermitSingle', 'PermitBatch'])(
       primaryType,
       CONTRACT,
       token,
-      maximum(160),
+      details.amount.trim(),
       '1900000001',
     ])
       expect(screen.getByText(value)).toBeVisible();
@@ -350,7 +452,7 @@ it('reports unavailable address checks before allowing a separate acknowledgment
   try {
     mockEmitter.mockRejectedValueOnce(new Error('lookup unavailable'));
     await prepare('eth_signTypedData_v4', permit);
-    expect(screen.getByText('send.spenderCheckFailed')).toBeVisible();
+    expect(screen.getByText('send.addressCheckFailed')).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'buttons.confirm' })
     ).toBeDisabled();

@@ -104,17 +104,28 @@ it.each([
   expect(result.warning).toBe(result.addresses[0]);
 });
 
-it('checks a prefixless spender in the blocklist address format', async () => {
-  const spender = '56'.repeat(20);
-  const checkAddress = jest.fn(async () => ({
-    isBlacklisted: false,
-    severity: 'low' as const,
-  }));
-  const result = await review('PermitSingle', { spender }, checkAddress);
-  expect(checkAddress).toHaveBeenCalledWith(`0x${spender}`);
-  expect(result.addresses).toEqual([]);
-  expect(result.warning).toBeUndefined();
-});
+it.each([
+  ['PermitSingle', 'spender'],
+  ['TransferWithAuthorization', 'to'],
+  ['ReceiveWithAuthorization', 'to'],
+])(
+  'checks a prefixless %s address in blocklist format',
+  async (primaryType, field) => {
+    const address = '56'.repeat(20);
+    const checkAddress = jest.fn(async () => ({
+      isBlacklisted: false,
+      severity: 'low' as const,
+    }));
+    const result = await review(
+      primaryType,
+      { [field]: address },
+      checkAddress
+    );
+    expect(checkAddress).toHaveBeenCalledWith(`0x${address}`);
+    expect(result.addresses).toEqual([]);
+    expect(result.warning).toBeUndefined();
+  }
+);
 
 it.each(['string', 'bytes20', 'undeclared'])(
   'does not misidentify a %s field as a spender address',

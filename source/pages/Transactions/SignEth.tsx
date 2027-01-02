@@ -298,15 +298,15 @@ const EthSign: React.FC<ISign> = () => {
   const currentTypedOrderRequestRef = React.useRef(typedOrderRequest);
   currentTypedOrderRequestRef.current = typedOrderRequest;
   const details = typedOrderRequest?.details;
-  const [spenderCheck, setSpenderCheck] = useState<{
+  const [addressCheck, setAddressCheck] = useState<{
     failed: boolean;
     request: typeof typedOrderRequest;
   }>();
   const [acknowledged, setAcknowledged] =
     useState<typeof typedOrderRequest>(null);
-  const waitingForCheck = spenderCheck?.request !== typedOrderRequest;
+  const waitingForCheck = addressCheck?.request !== typedOrderRequest;
   const needsReview = Boolean(
-    details?.spender &&
+    details?.target &&
       (waitingForCheck ||
         blacklistWarning.show ||
         acknowledged !== typedOrderRequest)
@@ -742,13 +742,13 @@ const EthSign: React.FC<ISign> = () => {
       .then(({ addresses }) => {
         if (!isCurrent()) return;
         if (addresses.length) setBlacklistedAddresses(addresses);
-        if (captured.details?.spender)
-          setSpenderCheck({ request: captured, failed: false });
+        if (captured.details?.target)
+          setAddressCheck({ request: captured, failed: false });
       })
       .catch((error) => {
         if (!isCurrent()) return;
-        if (captured.details?.spender)
-          setSpenderCheck({ request: captured, failed: true });
+        if (captured.details?.target)
+          setAddressCheck({ request: captured, failed: true });
         console.error('Error checking permit blacklist:', error);
       });
     return () => {
@@ -1047,7 +1047,9 @@ const EthSign: React.FC<ISign> = () => {
                 {getActionType()}
               </h1>
               <p className="text-sm text-gray-300 text-center mb-1">
-                {details?.spender
+                {details?.transfer
+                  ? t('send.transferAuthorizationWarning')
+                  : details?.target
                   ? t('send.spenderSignatureWarning')
                   : getMessageDescription()}
               </p>
@@ -1276,11 +1278,11 @@ const EthSign: React.FC<ISign> = () => {
                             {JSON.stringify(typedOrderRequest.modernData)}
                           </pre>
                         )}
-                        {details?.spender && (
+                        {details?.target && (
                           <>
-                            {!waitingForCheck && spenderCheck?.failed && (
+                            {!waitingForCheck && addressCheck?.failed && (
                               <p className="mt-3 text-sm text-yellow-200">
-                                {t('send.spenderCheckFailed')}
+                                {t('send.addressCheckFailed')}
                               </p>
                             )}
                             <label className="mt-4 flex items-start gap-2 text-sm font-medium text-white">
@@ -1301,7 +1303,9 @@ const EthSign: React.FC<ISign> = () => {
                                   )
                                 }
                               />
-                              {t('send.reviewSpender')}
+                              {details.transfer
+                                ? t('send.reviewTransfer')
+                                : t('send.reviewSpender')}
                             </label>
                           </>
                         )}

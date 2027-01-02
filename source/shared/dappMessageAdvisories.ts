@@ -39,12 +39,14 @@ export async function reviewDappMessageAdvisories({
 
   const targets: Array<{ address: string; field: string }> = [];
   const add = (field: string, address: unknown, excludeZero = false) => {
-    if (
-      typeof address === 'string' &&
-      address.startsWith('0x') &&
-      (!excludeZero || address !== ZERO_ADDRESS)
-    )
-      targets.push({ address, field });
+    if (typeof address !== 'string') return;
+    // The typed-data validator also accepts addresses without a hex prefix.
+    const target =
+      !address.startsWith('0x') && isAddress(address)
+        ? getAddress(address)
+        : address;
+    if (target.startsWith('0x') && (!excludeZero || target !== ZERO_ADDRESS))
+      targets.push({ address: target, field });
   };
 
   // Permit2 and other approvals share the spender field across primary types.
@@ -58,12 +60,7 @@ export async function reviewDappMessageAdvisories({
         (field) => field?.name === 'spender' && field.type === 'address'
       ))
   ) {
-    add(
-      'spender',
-      !spender.startsWith('0x') && isAddress(spender)
-        ? getAddress(spender)
-        : spender
-    );
+    add('spender', spender);
   }
 
   if (data.primaryType === 'ERC721Order') {

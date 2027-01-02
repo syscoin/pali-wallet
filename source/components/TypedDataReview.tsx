@@ -28,10 +28,18 @@ export function prepareTypedDataReview(data: TypedData) {
   const { primaryType, types } = data;
   const fields = typeof primaryType === 'string' && types?.[primaryType];
   if (!Array.isArray(fields)) return null;
-  const spender = fields.find(
-    ({ name, type }) => name === 'spender' && type === 'address'
-  );
   // A familiar type name alone does not establish the meaning of an amount.
+  const transfer =
+    (primaryType === 'TransferWithAuthorization' ||
+      primaryType === 'ReceiveWithAuthorization') &&
+    matches(
+      fields,
+      'address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce'
+    );
+  const target = fields.find(
+    ({ name, type }) =>
+      name === (transfer ? 'to' : 'spender') && type === 'address'
+  );
   const tokenPermit =
     primaryType === 'Permit' &&
     matches(
@@ -53,13 +61,17 @@ export function prepareTypedDataReview(data: TypedData) {
       types.PermitDetails,
       'address token,uint160 amount,uint48 expiration,uint48 nonce'
     );
-  return { data, spender, tokenPermit, allowance };
+  return { data, target, transfer, tokenPermit, allowance };
 }
 
 function maximum(value: unknown, bits: number) {
-  if (typeof value !== 'string' || !/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(value))
+  if (typeof value !== 'string') return false;
+  try {
+    // Compare the integer, independent of its spelling in the JSON request.
+    return BigInt(value) === (BigInt(1) << BigInt(bits)) - BigInt(1);
+  } catch {
     return false;
-  return BigInt(value) === (BigInt(1) << BigInt(bits)) - BigInt(1);
+  }
 }
 
 export function TypedDataReview({
@@ -68,7 +80,7 @@ export function TypedDataReview({
   review: NonNullable<ReturnType<typeof prepareTypedDataReview>>;
 }) {
   const { t } = useTranslation();
-  const { data, spender, tokenPermit, allowance } = review;
+  const { data, target, transfer, tokenPermit, allowance } = review;
   const { primaryType, domain, message, types } = data;
 
   // Follow the bounded type graph. Extra JSON properties remain in Data,
@@ -115,19 +127,26 @@ export function TypedDataReview({
         : allowance && parent === 'PermitDetails' && name === 'amount'
         ? 160
         : 0;
+    // ERC-3009 authorizes one exact payment, even at uint256.max.
+    const isAmount =
+      limit > 0 || (transfer && parent === primaryType && name === 'value');
+    const displayValue =
+      isAmount && typeof value === 'string' ? value.trim() : value;
     const contract =
       parent === 'EIP712Domain' &&
       name === 'verifyingContract' &&
       type === 'address';
     const token = parent === 'PermitDetails' && name === 'token' && allowance;
     const label =
-      field === spender
-        ? t('transactions.spender')
-        : token || (tokenPermit && contract)
+      field === target
+        ? transfer
+          ? t('transactions.recipient')
+          : t('transactions.spender')
+        : token || ((tokenPermit || transfer) && contract)
         ? t('assetTransfer.contract')
         : contract
         ? t('transactions.contract')
-        : limit
+        : isAmount
         ? t('privatePayment.baseAmount')
         : null;
     return (
@@ -148,7 +167,7 @@ export function TypedDataReview({
               {t('transactions.unlimited')}
             </strong>
           )}
-          {renderValue(type, value)}
+          {renderValue(type, displayValue)}
         </dd>
       </div>
     );
@@ -159,9 +178,10 @@ export function TypedDataReview({
     ({ name }) => name === 'verifyingContract'
   );
   const messageFields = types[primaryType];
-  const value = tokenPermit
-    ? messageFields.find(({ name }) => name === 'value')
-    : undefined;
+  const value =
+    tokenPermit || transfer
+      ? messageFields.find(({ name }) => name === 'value')
+      : undefined;
   return (
     <section
       aria-label={t('send.structuredData')}
@@ -171,16 +191,16 @@ export function TypedDataReview({
         <bdi>{primaryType}</bdi>
       </h2>
       <dl className="space-y-2">
-        {spender && renderField(primaryType, spender, message)}
+        {target && renderField(primaryType, target, message)}
         {verifier && renderField('EIP712Domain', verifier, domain)}
         {value && renderField(primaryType, value, message)}
         {messageFields
-          .filter((f) => f !== spender && f !== value)
+          .filter((f) => f !== target && f !== value)
           .map((f) => renderField(primaryType, f, message))}
       </dl>
       {domainFields.some((f) => f !== verifier) && (
         <>
-          <h3 className="font-medium">EIP712Domain</h3>
+          <h3 className="font-medium">{t('send.signingDomain')}</h3>
           <dl className="space-y-2">
             {domainFields
               .filter((f) => f !== verifier)
