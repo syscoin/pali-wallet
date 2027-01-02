@@ -1,6 +1,13 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import React from 'react';
 
 import { typedDataValidationMiddleware } from 'scripts/Background/controllers/message-handler/middleware/typedDataValidationMiddleware';
@@ -122,10 +129,7 @@ const typedMessage = (
   message,
 });
 
-const prepare = async (
-  method: string,
-  payload: ReturnType<typeof typedMessage>
-) => {
+const prepare = async (method: string, payload: object) => {
   // Exercise the same typed-data validation used before the real popup is
   // created, so the regression cannot depend on an inadmissible route payload.
   const admitted = jest.fn().mockResolvedValue(undefined);
@@ -182,6 +186,178 @@ afterEach(() => {
   cleanup();
   jest.clearAllTimers();
   jest.useRealTimers();
+});
+
+const spender = genericAddresses.recipient;
+const token = genericAddresses.to;
+const maximum = (bits: number) =>
+  BigInt('0x' + 'f'.repeat(bits / 4)).toString();
+const permit = {
+  ...typedMessage('Permit', {}),
+  types: {
+    ...typedMessage('Permit', {}).types,
+    Permit: [
+      { name: 'owner', type: 'address' },
+      { name: 'spender', type: 'address' },
+      { name: 'value', type: 'uint256' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'deadline', type: 'uint256' },
+    ],
+  },
+  message: {
+    owner: ACCOUNT,
+    spender,
+    value: maximum(256),
+    nonce: 0,
+    deadline: 1900000000,
+  },
+};
+
+it.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
+  '%s shows the permit on opening and requires a separate review',
+  async (method) => {
+    mockFlagged = false;
+    await prepare(method, permit);
+    expect(screen.getByText('Permit')).toBeVisible();
+    for (const value of [
+      spender,
+      CONTRACT,
+      ACCOUNT,
+      maximum(256),
+      '0',
+      '1900000000',
+    ])
+      expect(screen.getByText(value)).toBeVisible();
+    expect(screen.getByText('transactions.unlimited')).toBeVisible();
+    const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(confirm).toBeEnabled();
+  }
+);
+
+it.each(['PermitSingle', 'PermitBatch'])(
+  'shows each %s token and exact amount, and checks the spender',
+  async (primaryType) => {
+    const batch = primaryType === 'PermitBatch';
+    const details = {
+      token,
+      amount: maximum(160),
+      expiration: 1900000000,
+      nonce: 0,
+    };
+    const second = {
+      ...details,
+      token: genericAddresses.operator,
+      amount: '9007199254740993',
+    };
+    const data = typedMessage(primaryType, {});
+    await prepare('eth_signTypedData_v4', {
+      ...data,
+      types: {
+        ...data.types,
+        [primaryType]: [
+          {
+            name: 'details',
+            type: batch ? 'PermitDetails[]' : 'PermitDetails',
+          },
+          { name: 'spender', type: 'address' },
+          { name: 'sigDeadline', type: 'uint256' },
+        ],
+        PermitDetails: [
+          { name: 'token', type: 'address' },
+          { name: 'amount', type: 'uint160' },
+          { name: 'expiration', type: 'uint48' },
+          { name: 'nonce', type: 'uint48' },
+        ],
+      },
+      message: {
+        spender,
+        details: batch ? [details, second] : details,
+        sigDeadline: 1900000001,
+      },
+    });
+    expect(checkedAddresses()).toEqual([spender]);
+    expect(screen.getByRole('alert')).toHaveTextContent(spender);
+    for (const value of [
+      primaryType,
+      CONTRACT,
+      token,
+      maximum(160),
+      '1900000001',
+    ])
+      expect(screen.getByText(value)).toBeVisible();
+    expect(screen.getByText('transactions.unlimited')).toBeVisible();
+    if (batch) {
+      expect(screen.getByText(second.token)).toBeVisible();
+      expect(screen.getByText(second.amount)).toBeVisible();
+    }
+    expect(
+      screen.getByRole('button', { name: 'buttons.confirm' })
+    ).toBeDisabled();
+  }
+);
+
+it('does not carry approval across requests or allow confirmation ahead of the lookup', async () => {
+  mockFlagged = false;
+  const view = await prepare('eth_signTypedData_v4', permit);
+  fireEvent.click(screen.getByRole('checkbox'));
+  const confirm = screen.getByRole('button', { name: 'buttons.confirm' });
+  expect(confirm).toBeEnabled();
+  let finish!: (result: unknown) => void;
+  mockEmitter.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  mockQuery = {
+    ...mockQuery,
+    1: { ...permit, message: { ...permit.message, value: '0' } },
+  };
+  await act(async () => {
+    view.rerender(<EthSign />);
+  });
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.queryByText('transactions.unlimited')).toBeNull();
+  expect(confirm).toBeDisabled();
+  await act(async () => finish({ isBlacklisted: false, severity: 'low' }));
+  expect(confirm).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(confirm).toBeEnabled();
+});
+
+it('keeps unfamiliar terms visible without assuming a standard allowance from the type name', async () => {
+  mockFlagged = false;
+  await prepare('eth_signTypedData_v4', {
+    ...permit,
+    types: {
+      ...permit.types,
+      Permit: permit.types.Permit.filter(({ name }) => name !== 'deadline'),
+    },
+    message: { ...permit.message, deadline: 123456789 },
+  });
+  expect(screen.getByText(maximum(256))).toBeVisible();
+  expect(screen.queryByText('123456789')).not.toBeInTheDocument();
+  expect(screen.queryByText('transactions.unlimited')).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+});
+
+it('reports unavailable address checks before allowing a separate acknowledgment', async () => {
+  const errorLog = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  try {
+    mockEmitter.mockRejectedValueOnce(new Error('lookup unavailable'));
+    await prepare('eth_signTypedData_v4', permit);
+    expect(screen.getByText('send.spenderCheckFailed')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'buttons.confirm' })
+    ).toBeDisabled();
+    expect(screen.getByRole('checkbox')).toBeEnabled();
+  } finally {
+    errorLog.mockRestore();
+  }
 });
 
 it('keeps the known Permit spender high-risk advisory', async () => {
@@ -272,7 +448,9 @@ it('discards an old lookup after the request changes', async () => {
     ...mockQuery,
     1: typedMessage('Permit', { spender: genericAddresses.delegate }),
   };
-  view.rerender(<EthSign />);
+  await act(async () => {
+    view.rerender(<EthSign />);
+  });
   await waitFor(() =>
     expect(checkedAddresses()).toEqual([
       genericAddresses.recipient,
@@ -317,7 +495,9 @@ it('clears a prior warning on request change while its later lookup is pending',
     ...mockQuery,
     1: typedMessage('Permit', { spender: genericAddresses.to }),
   };
-  view.rerender(<EthSign />);
+  await act(async () => {
+    view.rerender(<EthSign />);
+  });
   await waitFor(() => expect(checkedAddresses()).toHaveLength(3));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await act(async () => rejectLater(new Error('old lookup failed')));
@@ -335,8 +515,12 @@ describe.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
       expect(screen.getByRole('alert')).toHaveTextContent(
         'blacklist.blacklistHighRisk'
       );
-      for (const address of Object.values(genericAddresses))
-        expect(screen.getByText(address, { exact: true })).toBeVisible();
+      for (const address of Object.values(genericAddresses)) {
+        const matches = screen.getAllByText(address, { exact: true });
+        // Both the signed fields and the address advisory identify the target.
+        expect(matches).toHaveLength(2);
+        matches.forEach((element) => expect(element).toBeVisible());
+      }
     });
 
     it('checks every address without inventing a warning for safe results', async () => {

@@ -1,3 +1,5 @@
+import { getAddress, isAddress } from 'ethers/address';
+
 import type { IBlacklistCheckResult } from '../types/security.ts';
 
 export type DappAddressAdvisory = Readonly<{
@@ -45,8 +47,24 @@ export async function reviewDappMessageAdvisories({
       targets.push({ address, field });
   };
 
-  if (data.primaryType === 'Permit' && message.spender)
-    targets.push({ address: message.spender, field: 'spender' });
+  // Permit2 and other approvals share the spender field across primary types.
+  // Only a declared address is signed, even if the input contains extra fields.
+  const fields = data.types?.[data.primaryType];
+  const spender = message.spender;
+  if (
+    typeof spender === 'string' &&
+    (!Array.isArray(fields) ||
+      fields.some(
+        (field) => field?.name === 'spender' && field.type === 'address'
+      ))
+  ) {
+    add(
+      'spender',
+      !spender.startsWith('0x') && isAddress(spender)
+        ? getAddress(spender)
+        : spender
+    );
+  }
 
   if (data.primaryType === 'ERC721Order') {
     add('maker', message.maker);
