@@ -128,6 +128,11 @@ for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4']) {
         JSON.stringify(data),
       ]);
       const popup = await popupFor(wallet.context, dapp, id);
+      const details = popup.getByRole('region', {
+        name: en.send.structuredData,
+      });
+      await expect(details.getByText('Test', { exact: true })).toBeVisible();
+      await expect(details.getByText('1', { exact: true })).toBeVisible();
       await popup.getByRole('button', { name: 'Data', exact: true }).click();
       await expect(
         popup.getByText('Structured Data', { exact: true })
@@ -146,6 +151,161 @@ for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4']) {
     });
   });
 }
+
+for (const method of ['eth_signTypedData_v3', 'eth_signTypedData_v4']) {
+  test(`${method} Permit review shows the spending terms before confirmation`, async ({}, info) => {
+    test.setTimeout(120000);
+    await withWallet(`permit-review-${method}`, async (wallet, origin) => {
+      const { dapp, address } = await connect(wallet, origin);
+      const verifyingContract = `0x${'77'.repeat(20)}`;
+      const spender = `0x${'33'.repeat(20)}`;
+      const unlimited = method === 'eth_signTypedData_v4';
+      const value = unlimited
+        ? BigInt('0x' + 'ff'.repeat(32)).toString()
+        : '9007199254740993';
+      const permit = {
+        types: {
+          EIP712Domain: [
+            { name: 'name', type: 'string' },
+            { name: 'version', type: 'string' },
+            { name: 'chainId', type: 'uint256' },
+            { name: 'verifyingContract', type: 'address' },
+          ],
+          Permit: [
+            { name: 'owner', type: 'address' },
+            { name: 'spender', type: 'address' },
+            { name: 'value', type: 'uint256' },
+            { name: 'nonce', type: 'uint256' },
+            { name: 'deadline', type: 'uint256' },
+          ],
+        },
+        primaryType: 'Permit',
+        domain: {
+          name: 'Test Token',
+          version: '1',
+          chainId: 5700,
+          verifyingContract,
+        },
+        message: {
+          owner: address,
+          spender,
+          value: unlimited ? '  ' + value + ' ' : value,
+          nonce: 0,
+          deadline: 2000000000,
+        },
+      };
+      const id = await startRequest(dapp, method, [
+        address,
+        JSON.stringify(permit),
+      ]);
+      const popup = await popupFor(wallet.context, dapp, id);
+      await expect(
+        popup.getByText(en.transactions.unlimited, { exact: true })
+      ).toHaveCount(unlimited ? 1 : 0);
+      for (const term of ['Permit', verifyingContract, spender, value]) {
+        await expect(popup.getByText(term, { exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+      }
+      const confirm = popup.getByRole('button', {
+        name: en.buttons.confirm,
+        exact: true,
+      });
+      const review = popup.getByRole('checkbox');
+      await expect(review).not.toBeChecked();
+      await expect(confirm).toBeDisabled();
+      await capture(popup, info, 'permit-review');
+      await review.check();
+      await expect(confirm).toBeEnabled();
+      const canceled = await dismissRejectedApproval({
+        click: () =>
+          popup
+            .getByRole('button', { name: en.buttons.cancel, exact: true })
+            .click(),
+        isClosed: () => popup.isClosed(),
+        settle: () => settle(dapp, id),
+      });
+      expect(canceled.error?.code).toBe(4001);
+    });
+  });
+}
+
+test('TransferWithAuthorization needs recipient review from either tab', async ({}, info) => {
+  test.setTimeout(120000);
+  await withWallet('review-transfer-authorization', async (wallet, origin) => {
+    const { dapp, address } = await connect(wallet, origin);
+    const to = '0x' + '33'.repeat(20);
+    const verifyingContract = '0x' + '77'.repeat(20);
+    const value = '9007199254740993';
+    const request = {
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'version', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+          { name: 'verifyingContract', type: 'address' },
+        ],
+        TransferWithAuthorization: [
+          { name: 'from', type: 'address' },
+          { name: 'to', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'validAfter', type: 'uint256' },
+          { name: 'validBefore', type: 'uint256' },
+          { name: 'nonce', type: 'bytes32' },
+        ],
+      },
+      primaryType: 'TransferWithAuthorization',
+      domain: {
+        name: 'Test Token',
+        version: '1',
+        chainId: 5700,
+        verifyingContract,
+      },
+      message: {
+        from: address,
+        to,
+        value,
+        validAfter: 0,
+        validBefore: 2000000000,
+        nonce: '0x' + 'bc'.repeat(32),
+      },
+    };
+    const id = await startRequest(dapp, 'eth_signTypedData_v4', [
+      address,
+      JSON.stringify(request),
+    ]);
+    const popup = await popupFor(wallet.context, dapp, id);
+    const confirm = popup.getByRole('button', {
+      name: en.buttons.confirm,
+      exact: true,
+    });
+    for (const term of [to, verifyingContract, value]) {
+      await expect(popup.getByText(term, { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+    await expect(confirm).toBeDisabled();
+    await capture(popup, info, 'transfer-authorization');
+    await popup
+      .getByRole('button', { name: en.send.data, exact: true })
+      .click();
+    await expect(confirm).toBeDisabled();
+    await popup
+      .getByRole('button', { name: en.send.details, exact: true })
+      .click();
+    await popup.getByRole('checkbox', { name: en.send.reviewTransfer }).check();
+    await expect(confirm).toBeEnabled();
+    const canceled = await dismissRejectedApproval({
+      click: () =>
+        popup
+          .getByRole('button', { name: en.buttons.cancel, exact: true })
+          .click(),
+      isClosed: () => popup.isClosed(),
+      settle: () => settle(dapp, id),
+    });
+    expect(canceled.error?.code).toBe(4001);
+  });
+});
 
 test('personal_sign handles canonical address-shaped messages and unambiguous legacy order', async ({}, info) => {
   test.setTimeout(120000);

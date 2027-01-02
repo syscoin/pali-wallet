@@ -69,6 +69,85 @@ it.each(['eth_signTypedData_v3', 'eth_signTypedData_v4'])(
   }
 );
 
+it.each([
+  'PermitSingle',
+  'PermitBatch',
+  'PermitTransferFrom',
+  'PermitBatchTransferFrom',
+  'PermitWitnessTransferFrom',
+  'PermitBatchWitnessTransferFrom',
+  'CustomAllowance',
+])('warns once for a listed %s spender', async (primaryType) => {
+  const spender = `0x${'34'.repeat(20)}`;
+  const onWarning = jest.fn();
+  const checkAddress = jest.fn(async () => flagged);
+  const result = await reviewDappMessageAdvisories({
+    method: 'eth_signTypedData_v4',
+    typedData: {
+      primaryType,
+      types: { [primaryType]: [{ name: 'spender', type: 'address' }] },
+      message: { spender },
+    },
+    assertCurrent: jest.fn(),
+    checkAddress,
+    onWarning,
+  });
+  expect(checkAddress).toHaveBeenCalledTimes(1);
+  expect(checkAddress).toHaveBeenCalledWith(spender);
+  expect(onWarning).toHaveBeenCalledTimes(1);
+  expect(onWarning).toHaveBeenCalledWith({
+    field: 'spender',
+    address: spender,
+    reason: flagged.reason,
+    severity: flagged.severity,
+  });
+  expect(result.warning).toBe(result.addresses[0]);
+});
+
+it.each([
+  ['PermitSingle', 'spender'],
+  ['TransferWithAuthorization', 'to'],
+  ['ReceiveWithAuthorization', 'to'],
+])(
+  'checks a prefixless %s address in blocklist format',
+  async (primaryType, field) => {
+    const address = '56'.repeat(20);
+    const checkAddress = jest.fn(async () => ({
+      isBlacklisted: false,
+      severity: 'low' as const,
+    }));
+    const result = await review(
+      primaryType,
+      { [field]: address },
+      checkAddress
+    );
+    expect(checkAddress).toHaveBeenCalledWith(`0x${address}`);
+    expect(result.addresses).toEqual([]);
+    expect(result.warning).toBeUndefined();
+  }
+);
+
+it.each(['string', 'bytes20', 'undeclared'])(
+  'does not misidentify a %s field as a spender address',
+  async (type) => {
+    const checkAddress = jest.fn(async () => flagged);
+    await reviewDappMessageAdvisories({
+      method: 'eth_signTypedData_v4',
+      typedData: {
+        primaryType: 'Message',
+        types: {
+          Message: type === 'undeclared' ? [] : [{ name: 'spender', type }],
+        },
+        message: { spender: `0x${'12'.repeat(20)}` },
+      },
+      assertCurrent: jest.fn(),
+      checkAddress,
+      onWarning: jest.fn(),
+    });
+    expect(checkAddress).not.toHaveBeenCalled();
+  }
+);
+
 it('preserves ERC721Order maker, nonzero taker, fee recipients and generic fields', async () => {
   const result = await review('ERC721Order', {
     maker: ADDRESS,

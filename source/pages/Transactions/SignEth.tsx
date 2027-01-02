@@ -16,6 +16,10 @@ import {
 } from 'components/index';
 import { LoadingComponent, PqSigningOverlay } from 'components/Loading';
 import { ToastActionFooter } from 'components/ToastActionFooter';
+import {
+  prepareTypedDataReview,
+  TypedDataReview,
+} from 'components/TypedDataReview';
 import { TypedOrderReview } from 'components/TypedOrderReview/TypedOrderReview';
 import { useQueryData, useUtils } from 'hooks/index';
 import { useController } from 'hooks/useController';
@@ -258,6 +262,7 @@ const EthSign: React.FC<ISign> = () => {
       return {
         legacyFields: null,
         modernData,
+        details: prepareTypedDataReview(modernData),
         error: null,
         review: getTypedOrderReview(modernData),
       };
@@ -292,6 +297,20 @@ const EthSign: React.FC<ISign> = () => {
   ]);
   const currentTypedOrderRequestRef = React.useRef(typedOrderRequest);
   currentTypedOrderRequestRef.current = typedOrderRequest;
+  const details = typedOrderRequest?.details;
+  const [addressCheck, setAddressCheck] = useState<{
+    failed: boolean;
+    request: typeof typedOrderRequest;
+  }>();
+  const [acknowledged, setAcknowledged] =
+    useState<typeof typedOrderRequest>(null);
+  const waitingForCheck = addressCheck?.request !== typedOrderRequest;
+  const needsReview = Boolean(
+    details?.target &&
+      (waitingForCheck ||
+        blacklistWarning.show ||
+        acknowledged !== typedOrderRequest)
+  );
 
   const getHydratedSmartAccountMetadata =
     async (): Promise<ISmartAccountMetadata> => {
@@ -408,7 +427,11 @@ const EthSign: React.FC<ISign> = () => {
   const onSubmit = async () => {
     if (!mountedRef.current || signingRef.current !== 'ready' || confirmed)
       return;
-    if (typedOrderRequest !== currentTypedOrderRequestRef.current) return;
+    if (
+      typedOrderRequest !== currentTypedOrderRequestRef.current ||
+      needsReview
+    )
+      return;
     if (typedOrderRequest?.error) {
       setErrorMsg(typedOrderRequest.error);
       return;
@@ -719,10 +742,14 @@ const EthSign: React.FC<ISign> = () => {
       .then(({ addresses }) => {
         if (!isCurrent()) return;
         if (addresses.length) setBlacklistedAddresses(addresses);
+        if (captured.details?.target)
+          setAddressCheck({ request: captured, failed: false });
       })
       .catch((error) => {
-        if (isCurrent())
-          console.error('Error checking permit blacklist:', error);
+        if (!isCurrent()) return;
+        if (captured.details?.target)
+          setAddressCheck({ request: captured, failed: true });
+        console.error('Error checking permit blacklist:', error);
       });
     return () => {
       cancelled = true;
@@ -1002,19 +1029,29 @@ const EthSign: React.FC<ISign> = () => {
           {/* Main scrollable content area */}
           <div className="flex-1 overflow-y-auto pb-20 remove-scrollbar">
             {/* Header Section */}
-            <div className="flex flex-col w-full items-center justify-center mb-8 px-6 py-8">
-              <div className="w-16 h-16 relative p-4 mb-6 rounded-full bg-gradient-to-r from-[#284F94] from-[25.72%] to-[#FE0077] to-[141.55%]">
-                <img
-                  className="absolute inset-0 w-full h-full p-4"
-                  src="/assets/all_assets/signature.svg"
-                  alt=""
-                />
-              </div>
+            <div
+              className={`flex flex-col w-full items-center justify-center px-6 ${
+                typedOrderRequest?.modernData ? 'py-4' : 'mb-8 py-8'
+              }`}
+            >
+              {!typedOrderRequest?.modernData && (
+                <div className="w-16 h-16 relative p-4 mb-6 rounded-full bg-gradient-to-r from-[#284F94] from-[25.72%] to-[#FE0077] to-[141.55%]">
+                  <img
+                    className="absolute inset-0 w-full h-full p-4"
+                    src="/assets/all_assets/signature.svg"
+                    alt=""
+                  />
+                </div>
+              )}
               <h1 className="text-center text-xl font-semibold text-white mb-2">
                 {getActionType()}
               </h1>
               <p className="text-sm text-gray-300 text-center mb-1">
-                {getMessageDescription()}
+                {details?.transfer
+                  ? t('send.transferAuthorizationWarning')
+                  : details?.target
+                  ? t('send.spenderSignatureWarning')
+                  : getMessageDescription()}
               </p>
               <p className="w-full min-w-0 text-center text-xs text-gray-400 [overflow-wrap:anywhere]">
                 {t('send.from')} <span className="font-medium">{host}</span>
@@ -1232,6 +1269,48 @@ const EthSign: React.FC<ISign> = () => {
               <div className="bg-gray-800 rounded-lg p-4 min-h-[120px]">
                 {state === 'Details' ? (
                   <>
+                    {typedOrderRequest?.modernData && (
+                      <div className="mb-4 border-b border-gray-600 pb-4">
+                        {details ? (
+                          <TypedDataReview review={details} />
+                        ) : (
+                          <pre className="whitespace-pre-wrap text-xs text-white [overflow-wrap:anywhere]">
+                            {JSON.stringify(typedOrderRequest.modernData)}
+                          </pre>
+                        )}
+                        {details?.target && (
+                          <>
+                            {!waitingForCheck && addressCheck?.failed && (
+                              <p className="mt-3 text-sm text-yellow-200">
+                                {t('send.addressCheckFailed')}
+                              </p>
+                            )}
+                            <label className="mt-4 flex items-start gap-2 text-sm font-medium text-white">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 shrink-0"
+                                disabled={
+                                  waitingForCheck ||
+                                  blacklistWarning.show ||
+                                  loading
+                                }
+                                checked={acknowledged === typedOrderRequest}
+                                onChange={(event) =>
+                                  setAcknowledged(
+                                    event.target.checked
+                                      ? typedOrderRequest
+                                      : null
+                                  )
+                                }
+                              />
+                              {details.transfer
+                                ? t('send.reviewTransfer')
+                                : t('send.reviewSpender')}
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    )}
                     <AccountDetailsSignature />
                     <SignatureDetails />
                   </>
@@ -1267,6 +1346,7 @@ const EthSign: React.FC<ISign> = () => {
                 type="submit"
                 disabled={
                   confirmed ||
+                  needsReview ||
                   Boolean(personalSignReview?.error || typedOrderRequest?.error)
                 }
                 loading={loading}
